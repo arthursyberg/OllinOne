@@ -4,6 +4,7 @@ package integration
 
 import (
 	"net/http"
+	neturl "net/url"
 	"os/exec"
 	"strings"
 	"testing"
@@ -117,6 +118,18 @@ func TestUninstallKeepsAppDataAndReinstallPicksItUp(t *testing.T) {
 	url, otherURL := "https://notes."+harness.DefaultHost, "https://other."+harness.DefaultHost
 	writeNotesData(t, c, url)
 	before := readNotesData(t, c, url)
+	// The App's sign-in client is registered: the Hub would sign a User
+	// into it.
+	signIn := url + "/auth/callback"
+	authorize := func() *harness.Response {
+		q := neturl.Values{"client_id": {notesID}, "redirect_uri": {signIn}, "response_type": {"code"},
+			"scope": {"openid"}, "state": {"st"}, "code_challenge": {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"},
+			"code_challenge_method": {"S256"}}
+		return admin.Get("/oidc/authorize?" + q.Encode())
+	}
+	if r := authorize(); r.StatusCode >= 400 {
+		t.Fatalf("authorizing the installed App: %s %s", r.Status, r.Body)
+	}
 	creds := map[string]string{}
 	for _, k := range []string{"DATABASE", "USER", "PASSWORD"} {
 		creds[k], _ = appEnv(t, c, url, "OLLINONE_POSTGRES_MAIN_"+k)
@@ -140,6 +153,10 @@ func TestUninstallKeepsAppDataAndReinstallPicksItUp(t *testing.T) {
 	}
 	if appAnswers(t, hub, url+"/healthz") {
 		t.Fatal("the Uninstalled App's address still answers")
+	}
+	// Nor does it have a sign-in client any more.
+	if r := authorize(); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("authorizing the Uninstalled App: %s, Location %q", r.Status, r.Header.Get("Location"))
 	}
 	if r := uninstall(admin, notesID, nil); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("Uninstalling it again: %s %s", r.Status, r.Body)

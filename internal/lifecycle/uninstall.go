@@ -70,7 +70,8 @@ func (l *Lifecycle) Uninstall(ctx context.Context, appID string, purge bool) err
 	// The record goes first: from then on the App is Uninstalled, and
 	// anything left of it below is an orphan Recover removes.
 	err = pgx.BeginFunc(ctx, l.db, func(tx pgx.Tx) error {
-		// Its settings, and its sign-in client, go with it.
+		// Its settings, and its sign-in client with every token issued
+		// to it, go with it (ON DELETE CASCADE).
 		if _, err := tx.Exec(ctx, `DELETE FROM apps WHERE id = $1 AND state = 'installed'`, appID); err != nil {
 			return err
 		}

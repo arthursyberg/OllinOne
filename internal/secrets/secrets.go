@@ -234,10 +234,8 @@ func (s *Store) Kept(ctx context.Context, appID string) ([]Sealed, error) {
 // of the same name, so the App Data restored with them opens again. Each
 // must open with the Hub's key, or none is written.
 func (s *Store) Restore(ctx context.Context, appID string, kept []Sealed) error {
-	for _, x := range kept {
-		if _, err := s.box.Open(label(appID, x.Name), x.Sealed); err != nil {
-			return fmt.Errorf("secrets: %s does not open with this Hub's key: %w", x.Name, err)
-		}
+	if err := s.Verify(appID, kept); err != nil {
+		return err
 	}
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		for _, x := range kept {
@@ -249,4 +247,27 @@ func (s *Store) Restore(ctx context.Context, appID string, kept []Sealed) error 
 		}
 		return nil
 	})
+}
+
+// Verify checks that every secret Kept returned for the App opens with
+// the Hub's key, as a test restore does without writing them back.
+func (s *Store) Verify(appID string, kept []Sealed) error {
+	for _, x := range kept {
+		if _, err := s.box.Open(label(appID, x.Name), x.Sealed); err != nil {
+			return fmt.Errorf("secrets: %s does not open with this Hub's key: %w", x.Name, err)
+		}
+	}
+	return nil
+}
+
+// SealHub seals a secret of the Hub's own, such as a backup destination's
+// password, which the module that owns it keeps with its settings. name
+// says what it is; App ids are never empty, so it cannot open as an App's.
+func (s *Store) SealHub(name, value string) []byte {
+	return s.box.Seal(label("", "hub:"+name), value)
+}
+
+// OpenHub opens a secret SealHub sealed for name.
+func (s *Store) OpenHub(name string, sealed []byte) (string, error) {
+	return s.box.Open(label("", "hub:"+name), sealed)
 }

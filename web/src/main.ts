@@ -7,6 +7,7 @@ import {
   type AppRestriction,
   type AppSetting,
   type AppStatus,
+  type Destination,
   type Device,
   type InstalledApp,
   type KeptData,
@@ -478,8 +479,14 @@ async function showBackups(user: User, notice = "") {
   let data;
   let installed: InstalledApp[] = [];
   let kept: KeptData[] = [];
+  let dests: { destinations: Destination[]; filesystems: string[] };
   try {
-    [data, { apps: installed }, { keptData: kept }] = await Promise.all([api.backups(), api.apps(), api.keptData()]);
+    [data, { apps: installed }, { keptData: kept }, dests] = await Promise.all([
+      api.backups(),
+      api.apps(),
+      api.keptData(),
+      api.destinations(),
+    ]);
   } catch (err) {
     body.replaceChildren(h("p", { class: "error" }, errorText(err)));
     return;
@@ -497,8 +504,8 @@ async function showBackups(user: User, notice = "") {
     err,
   );
   const status = data.lastSuccessAt
-    ? `Every night the Hub backs up all Apps' data and its own state, encrypted, to its own disk. Last successful backup: ${when(data.lastSuccessAt)}.`
-    : "Every night the Hub backs up all Apps' data and its own state, encrypted, to its own disk. No backup has been taken yet.";
+    ? `Every night the Hub backs up all Apps' data and its own state, encrypted, to its own disk and to every destination below. Last successful backup to its disk: ${when(data.lastSuccessAt)}.`
+    : "Every night the Hub backs up all Apps' data and its own state, encrypted, to its own disk and to every destination below. No backup has been taken yet.";
   const entries = data.backups.map((b) => {
     const pick = h("select", { name: "app" }, ...b.apps.map((id) => h("option", { value: id }, names.get(id) ?? id)));
     const rerr = h("p", { class: "error" });
@@ -528,9 +535,187 @@ async function showBackups(user: User, notice = "") {
       : []),
     h("p", { class: "actions" }, now),
     err,
+    destinationsSection(user, dests.destinations, dests.filesystems, names),
+    h("h3", {}, "Backups on the Hub's disk"),
     h("p", {}, "Kept: the last backup of each of 7 days, 4 weeks and 12 months."),
     data.backups.length ? h("ul", { class: "backups" }, ...entries) : h("p", {}, "No backups yet."),
   );
+}
+
+// destinationsSection lists where backups go, with how backing up to each
+// and test-restoring from it went, and lets an Admin add, replace or
+// remove the external drive or share and the bucket. The Hub tests each
+// before saving it.
+function destinationsSection(
+  user: User,
+  destinations: Destination[],
+  filesystems: string[],
+  names: Map<string, string>,
+): HTMLElement {
+  const sampleName = (app: string) => (app === "hub" ? "the Hub's own state" : (names.get(app) ?? app));
+  const items = destinations.map((d) => {
+    const lines: HTMLElement[] = [h("p", {}, capitalize(d.description))];
+    lines.push(h("p", { class: "meta" }, `Last successful backup: ${when(d.lastSuccessAt)}`));
+    if (d.lastError && (!d.lastSuccessAt || (d.lastFailureAt ?? "") > d.lastSuccessAt))
+      lines.push(h("p", { class: "error" }, `The last backup here failed: ${d.lastError}`));
+    if (d.lastTestAt)
+      lines.push(
+        d.lastTestError
+          ? h("p", { class: "error" }, `The test restore of ${when(d.lastTestAt)} failed: ${d.lastTestError}`)
+          : h("p", { class: "meta" }, `Test-restored ${sampleName(d.lastTestApp)} on ${when(d.lastTestAt)}: it came back intact.`),
+      );
+    if (d.name !== "hub-disk") {
+      const rerr = h("p", { class: "error" });
+      lines.push(
+        h(
+          "p",
+          { class: "actions" },
+          button(
+            "Stop backing up here",
+            async () => {
+              if (!confirm(`Stop backing up to ${d.description}? The backups already there stay.`)) return;
+              await api.removeDestination(d.name);
+              await showBackups(user, `Backups no longer go to ${d.description}.`);
+            },
+            rerr,
+          ),
+        ),
+        rerr,
+      );
+    }
+    return h("li", {}, ...lines);
+  });
+  const terr = h("p", { class: "error" });
+  const test = button(
+    "Test restore now",
+    async () => {
+      const { results } = await api.testRestore();
+      const failed = results.filter((r) => !r.ok);
+      await showBackups(
+        user,
+        failed.length
+          ? `The test restore failed for ${failed
+              .map((r) => destinations.find((d) => d.name === r.destination)?.description ?? r.destination)
+              .join(" and ")}; see below.`
+          : results.length
+            ? "Every destination test-restored intact."
+            : "There is no backup to test yet.",
+      );
+    },
+    terr,
+  );
+  const external = destinations.find((d) => d.name === "external");
+  const bucket = destinations.find((d) => d.name === "bucket");
+  return h(
+    "section",
+    {},
+    h("h3", {}, "Where backups go"),
+    h(
+      "p",
+      {},
+      "Keep copies off this machine too: on a drive or a share on your network, and in a bucket you own with an S3-compatible provider such as Backblaze B2. Every week the Hub checks each place and restores a sampled App from it, to prove the backups can be read back.",
+    ),
+    h("ul", { class: "backups" }, ...items),
+    h("p", { class: "actions" }, test),
+    terr,
+    h("details", {}, h("summary", {}, external ? "Replace the drive or share" : "Add a drive or share"), externalForm(user, filesystems, external)),
+    h("details", {}, h("summary", {}, bucket ? "Replace the bucket" : "Add a bucket"), bucketForm(user, bucket)),
+  );
+}
+
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+// input is a labelled text box, filled in with value; optional ones may
+// stay empty.
+function input(label: string, name: string, value = "", opts: { type?: string; optional?: boolean; hint?: string } = {}) {
+  const el = h("input", { name, type: opts.type ?? "text", autocomplete: "off" });
+  el.value = value;
+  if (!opts.optional) el.required = true;
+  return h("label", {}, label, el, ...(opts.hint ? [h("span", { class: "meta" }, opts.hint)] : []));
+}
+
+function externalForm(user: User, filesystems: string[], current?: Destination): HTMLElement {
+  const kind = h(
+    "select",
+    { name: "kind" },
+    h("option", { value: "drive" }, "A drive plugged into this machine"),
+    h("option", { value: "smb" }, "A Windows or NAS share (SMB)"),
+    h("option", { value: "nfs" }, "An NFS share"),
+    h("option", { value: "folder" }, "A folder where a drive or share is already mounted"),
+  );
+  if (current) kind.value = current.kind;
+  const fs = h("select", { name: "filesystem" }, ...filesystems.map((f) => h("option", { value: f }, f)));
+  fs.value = current?.filesystem ?? "exfat";
+  const groups: Record<string, HTMLElement> = {
+    drive: h(
+      "div",
+      {},
+      input("Drive label", "label", current?.label, { hint: "The drive's name, as your computer shows it." }),
+      h("label", {}, "Filesystem", fs),
+    ),
+    smb: h(
+      "div",
+      {},
+      input("Server", "server", current?.kind === "smb" ? current.server : ""),
+      input("Share", "share", current?.kind === "smb" ? current.share : ""),
+      input("User name", "username", current?.username),
+      input("Password", "password", "", {
+        type: "password",
+        optional: current?.kind === "smb",
+        hint: current?.kind === "smb" ? "Leave empty to keep the saved password." : "",
+      }),
+    ),
+    nfs: h(
+      "div",
+      {},
+      input("Server", "server", current?.kind === "nfs" ? current.server : ""),
+      input("Exported folder", "share", current?.kind === "nfs" ? current.share : "", { hint: "Such as /srv/backups." }),
+    ),
+    folder: h("div", {}, input("Folder", "path", current?.path, { hint: "Such as /mnt/backups, on this machine." })),
+  };
+  const sync = () => {
+    for (const [k, g] of Object.entries(groups)) {
+      g.hidden = k !== kind.value;
+      for (const el of g.querySelectorAll("input, select")) (el as HTMLInputElement).disabled = k !== kind.value;
+    }
+  };
+  kind.addEventListener("change", sync);
+  sync();
+  return form([h("label", {}, "What is it?", kind), ...Object.values(groups)], "Test and save", async (d) => {
+    await api.setDestination("external", formSettings(d));
+    await showBackups(user, "The Hub reached it, checked it and will back up there every night.");
+  });
+}
+
+function bucketForm(user: User, current?: Destination): HTMLElement {
+  return form(
+    [
+      input("Endpoint", "endpoint", current?.endpoint, { hint: "Your provider's S3 address, such as https://s3.us-west-004.backblazeb2.com." }),
+      input("Bucket", "bucket", current?.bucket, { hint: "Create it with your provider first." }),
+      input("Folder in the bucket", "prefix", current?.prefix ?? "ollinone", { optional: true }),
+      input("Region", "region", current?.region, { optional: true }),
+      input("Access key id", "accessKeyId", current?.accessKeyId),
+      input("Secret access key", "secretAccessKey", "", {
+        type: "password",
+        optional: !!current,
+        hint: current ? "Leave empty to keep the saved key." : "",
+      }),
+      h("input", { type: "hidden", name: "kind", value: "s3" }),
+    ],
+    "Test and save",
+    async (d) => {
+      await api.setDestination("bucket", formSettings(d));
+      await showBackups(user, "The Hub reached the bucket, checked it and will back up there every night.");
+    },
+  );
+}
+
+function formSettings(d: FormData): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of d.entries()) if (typeof v === "string") out[k] = v;
+  return out;
 }
 
 const stateText: Record<AppStatus["state"], string> = {

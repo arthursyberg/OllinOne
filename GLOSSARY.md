@@ -106,6 +106,14 @@ _Avoid_: Remove, delete
 The printed set of emergency keys an **Admin** keeps outside the **Hub**: a recovery code for regaining **Admin** access, the backup encryption key, and the disk's recovery key. Without it, backups of **App Data** cannot be restored.
 _Avoid_: Backup key, recovery code, recovery sheet
 
+**Backup Destination**:
+A place a **Hub** writes its nightly backups to: its own disk always, plus at most one external drive or network share and one S3-compatible bucket the **Admin** owns. Each holds the backups on its own, encrypted with the backup key from the **Recovery Kit**, and is tested before it is saved.
+_Avoid_: Repository, target, backup location
+
+**Test Restore**:
+The weekly proof that a **Backup Destination**'s backups can be read back: the **Hub** checks the destination's integrity, restores a sampled **App**'s **App Data** from its latest backup into a scratch area and checks it, without touching the **App** itself. A failed **Test Restore** is an **Alert**.
+_Avoid_: Restore test, backup verification, drill
+
 **Purge**:
 Permanently destroying an **App**'s **App Data**, either while it is **Uninstalled** or later, for an **App** that was **Uninstalled** with its data kept.
 _Avoid_: Wipe, delete data

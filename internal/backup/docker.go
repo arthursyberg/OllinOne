@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -18,7 +19,7 @@ import (
 // started through the Docker engine the Hub owns. The container mounts the
 // repository, the staging area the Hub writes dumps to, and the volumes
 // holding Apps' files, which the Hub itself never mounts. It has no
-// network.
+// network, unless its repository is a bucket it reaches over the Internet.
 
 // ResticImage is the restic release the Hub runs, pinned by digest.
 const ResticImage = "restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a"
@@ -42,28 +43,37 @@ type resticResult struct {
 	Code   int
 	Stdout []byte
 	Stderr []byte
+	// Stopped says restic was stopped because ctx ended first, as when a
+	// destination keeps refusing it and restic keeps retrying.
+	Stopped bool
 }
 
 // restic exit codes (see docs/research/40-restic.md).
 const (
 	resticNoRepository = 10
+	resticWrongKey     = 12
 )
 
 // err describes a failed restic command, or is nil when it succeeded.
 func (r resticResult) err(what string) error {
-	if r.Code == 0 {
+	if r.Code == 0 && !r.Stopped {
 		return nil
 	}
 	msg := strings.TrimSpace(string(r.Stderr))
 	if i := strings.LastIndex(msg, "\n"); i >= 0 {
 		msg = msg[i+1:]
 	}
+	if r.Stopped {
+		return fmt.Errorf("backup: restic %s did not finish in time: %s", what, msg)
+	}
 	return fmt.Errorf("backup: restic %s failed (exit code %d): %s", what, r.Code, msg)
 }
 
 // runRestic runs restic with args in a fresh container and returns how it
-// went; an error means the container could not be run at all.
-func (d *docker) runRestic(ctx context.Context, env []string, mounts []volumeMount, args ...string) (resticResult, error) {
+// went; an error means the container could not be run at all. If ctx ends
+// first, restic is interrupted and the result says it was Stopped.
+// network is "none" or the Docker network to reach the repository on.
+func (d *docker) runRestic(ctx context.Context, env []string, mounts []volumeMount, network string, args ...string) (resticResult, error) {
 	var res resticResult
 	if err := d.ensureImage(ctx, ResticImage); err != nil {
 		return res, err
@@ -83,7 +93,7 @@ func (d *docker) runRestic(ctx context.Context, env []string, mounts []volumeMou
 			Labels:     map[string]string{"ollinone.instance": d.instance, "ollinone.backup": "runner"},
 		},
 		HostConfig: &container.HostConfig{
-			NetworkMode:    "none",
+			NetworkMode:    container.NetworkMode(network),
 			SecurityOpt:    []string{"no-new-privileges:true"},
 			ReadonlyRootfs: true,
 			Tmpfs:          map[string]string{"/tmp": "rw,nosuid,nodev,size=256m"},
@@ -94,16 +104,27 @@ func (d *docker) runRestic(ctx context.Context, env []string, mounts []volumeMou
 	if err != nil {
 		return res, fmt.Errorf("backup: creating the backup runner: %w", err)
 	}
-	defer d.cli.ContainerRemove(context.WithoutCancel(ctx), c.ID, client.ContainerRemoveOptions{Force: true})
+	stop := ctx
+	ctx = context.WithoutCancel(ctx)
+	defer d.cli.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: true})
 	wait := d.cli.ContainerWait(ctx, c.ID, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
 	if _, err := d.cli.ContainerStart(ctx, c.ID, client.ContainerStartOptions{}); err != nil {
 		return res, fmt.Errorf("backup: starting the backup runner: %w", err)
 	}
-	select {
-	case w := <-wait.Result:
-		res.Code = int(w.StatusCode)
-	case err := <-wait.Error:
-		return res, fmt.Errorf("backup: waiting for the backup runner: %w", err)
+	for done := false; !done; {
+		select {
+		case w := <-wait.Result:
+			res.Code = int(w.StatusCode)
+			done = true
+		case err := <-wait.Error:
+			return res, fmt.Errorf("backup: waiting for the backup runner: %w", err)
+		case <-stop.Done():
+			res.Stopped = true
+			stop = context.Background()
+			if _, err := d.cli.ContainerKill(ctx, c.ID, client.ContainerKillOptions{Signal: "SIGKILL"}); err != nil {
+				return res, fmt.Errorf("backup: stopping the backup runner: %w", err)
+			}
+		}
 	}
 	logs, err := d.cli.ContainerLogs(ctx, c.ID, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true})
 	if err != nil {
@@ -143,6 +164,31 @@ func (d *docker) ensureVolume(ctx context.Context, name string) error {
 		Labels: map[string]string{"ollinone.instance": d.instance, "ollinone.backup": "repository"},
 	})
 	return err
+}
+
+// createVolume creates a volume of Docker's local driver with these
+// options (a bind of a host folder, or a drive or network share Docker
+// mounts when a container uses it), replacing any volume of that name.
+func (d *docker) createVolume(ctx context.Context, name string, opts map[string]string) error {
+	if err := d.removeVolume(ctx, name); err != nil {
+		return err
+	}
+	_, err := d.cli.VolumeCreate(ctx, client.VolumeCreateOptions{
+		Name:       name,
+		Driver:     "local",
+		DriverOpts: opts,
+		Labels:     map[string]string{"ollinone.instance": d.instance, "ollinone.backup": "destination"},
+	})
+	return err
+}
+
+// removeVolume removes the volume called name, if there is one.
+func (d *docker) removeVolume(ctx context.Context, name string) error {
+	_, err := d.cli.VolumeRemove(ctx, name, client.VolumeRemoveOptions{Force: true})
+	if err != nil && !cerrdefs.IsNotFound(err) {
+		return err
+	}
+	return nil
 }
 
 // platformContainer finds a container of this Hub's platform by its

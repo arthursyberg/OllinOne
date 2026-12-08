@@ -32,12 +32,16 @@ const (
 	// UpdateRollbackFailed: a Release failed to start and the previous one
 	// could not be started again. Subject: the failed Release's version.
 	UpdateRollbackFailed Kind = "update_rollback_failed"
-	// BackupFailed: the last backup to a repository failed. Subject: the
-	// repository ("hub-disk").
+	// BackupFailed: the last backup to a Backup Destination failed.
+	// Subject: the destination ("hub-disk", "external" or "bucket").
 	BackupFailed Kind = "backup_failed"
-	// BackupOverdue: no backup to a repository has succeeded for over a
-	// day. Subject: the repository.
+	// BackupOverdue: no backup to a Backup Destination has succeeded for
+	// over a day. Subject: the destination.
 	BackupOverdue Kind = "backup_overdue"
+	// TestRestoreFailed: the last integrity check of a Backup
+	// Destination, or the test restore from it, failed. Subject: the
+	// destination.
+	TestRestoreFailed Kind = "test_restore_failed"
 )
 
 // Alert is one open problem.

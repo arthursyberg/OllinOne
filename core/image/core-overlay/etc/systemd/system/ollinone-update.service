@@ -1,0 +1,15 @@
+# Moves the platform to the newest OllinOne Release and rolls it back if
+# it fails to start (core/updater). Started by ollinone-update.timer.
+[Unit]
+Description=OllinOne update (the Hub and its services)
+Requires=docker.service
+After=ollinone.service network-online.target
+Wants=network-online.target
+RequiresMountsFor=/var/lib/ollinone /var/lib/docker
+ConditionPathExists=/opt/ollinone/compose.yaml
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/ollinone/update.env
+ExecStart=/usr/local/sbin/ollinone-update
+TimeoutStartSec=1h

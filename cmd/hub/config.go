@@ -71,6 +71,9 @@ type config struct {
 	// OLLINONE_DISK_RECOVERY_KEY_FILE: the data disk's recovery key, left by
 	// the Core installer for the Recovery Kit; absent off a Core.
 	DiskRecoveryKeyFile string
+	// OLLINONE_UPDATE_STATUS_FILE: the Core's update status, written by
+	// ollinone-update; absent off a Core.
+	UpdateStatusFile string
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -100,6 +103,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		ValkeyPasswordFile:  get("OLLINONE_VALKEY_PASSWORD_FILE", "/run/valkey-admin/hub-password"),
 		SecretsKeyFile:      get("OLLINONE_SECRETS_KEY_FILE", "/var/lib/ollinone/hub/secrets.key"),
 		DiskRecoveryKeyFile: get("OLLINONE_DISK_RECOVERY_KEY_FILE", "/run/ollinone/core/disk-recovery-key"),
+		UpdateStatusFile:    get("OLLINONE_UPDATE_STATUS_FILE", "/run/ollinone/core/updates.json"),
 	}
 	timeout, err := time.ParseDuration(get("OLLINONE_APP_START_TIMEOUT", "3m"))
 	if err != nil || timeout <= 0 {

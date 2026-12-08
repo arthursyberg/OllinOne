@@ -48,6 +48,7 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `OLLINONE_DB_PASSWORD` | `hub` | Password of the Hub's PostgreSQL user. The Hub signs in over a Unix socket only it shares with PostgreSQL; `postgres/pg_hba.conf` refuses this user over the network, which every App can reach. |
 | `OLLINONE_HTTPS_PUBLISH` / `OLLINONE_HTTP_PUBLISH` | `443:443` / `80:80` | Docker port publishing for Caddy. |
 | `OLLINONE_HUB_IMAGE` | `ollinone/hub:dev` | Hub image to run. |
+| `OLLINONE_POSTGRES_IMAGE` / `OLLINONE_CADDY_IMAGE` | `postgres:17-alpine` / `caddy:2.11.9-alpine` | PostgreSQL and Caddy images to run. On a Core, these and `OLLINONE_HUB_IMAGE` come from the running Release (see `core/README.md`). |
 | `OLLINONE_APP_DOMAIN` | first name in `OLLINONE_HUB_HOSTS` | Apps are served at `<app>.<domain>`. The names must resolve to this machine (a wildcard DNS entry for `*.<domain>` is easiest). |
 | `OLLINONE_OFFICIAL_SOURCE` / `OLLINONE_COMMUNITY_SOURCE` | *(none)* | Git URLs of the Sources the Shop lists. A path on the Hub's disk must be a bare repository. |
 | `OLLINONE_APP_START_TIMEOUT` | `3m` | How long a new App may take to pass its health check before its install is rolled back. |
@@ -61,7 +62,11 @@ The Hub process itself also reads `OLLINONE_DATABASE_URL`, `OLLINONE_LISTEN`,
 `OLLINONE_CADDY_ADMIN`, `OLLINONE_CADDY_HTTPS`, `OLLINONE_INSTANCE`,
 `OLLINONE_HUB_UPSTREAM`, `OLLINONE_PKI_DIR`, `OLLINONE_TRUSTED_PROXIES`,
 `OLLINONE_SOURCES_CACHE`, `OLLINONE_DATA_DISK_PATH` and `OLLINONE_DISK_RECOVERY_KEY_FILE`, which
-`compose.yaml` sets or defaults (see `cmd/hub/config.go`).
+`compose.yaml` sets or defaults, and `OLLINONE_UPDATE_STATUS_FILE`
+(default `/run/ollinone/core/updates.json`, the Core's update status) (see `cmd/hub/config.go`).
+The Hub and Caddy have health checks. The Hub is healthy once it has
+configured Caddy and reaches its database (`GET /api/v1/health` answers 200);
+a Core rolls back an update whose containers do not get healthy.
 
 ## The home network
 

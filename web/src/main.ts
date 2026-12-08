@@ -301,7 +301,7 @@ function showPasswordReset(token: string) {
   );
 }
 
-function nav(user: User, current: "home" | "security" | "users" | "shop" | "manage"): HTMLElement {
+function nav(user: User, current: "home" | "security" | "users" | "shop" | "manage" | "updates"): HTMLElement {
   const items: [string, typeof current, () => void][] = [
     ["Home", "home", () => showHome(user)],
     ["Your security", "security", () => showSecurity(user)],
@@ -310,6 +310,7 @@ function nav(user: User, current: "home" | "security" | "users" | "shop" | "mana
     items.push(["Shop", "shop", () => showShop(user)]);
     items.push(["Manage Apps", "manage", () => showManageApps(user)]);
     items.push(["Users", "users", () => showUsers(user)]);
+    items.push(["Updates", "updates", () => showUpdates(user)]);
   }
   const signOut = button("Sign out", async () => {
     await api.signOut();
@@ -491,6 +492,60 @@ function settingValues(settings: AppSetting[], data: FormData): SettingValues {
     else if (typeof raw === "string" && raw !== "") out[s.key] = s.type === "number" ? Number(raw) : raw;
   }
   return out;
+}
+
+const outcomes: Record<string, string> = {
+  updated: "Updated",
+  "rolled-back": "Failed, rolled back",
+  "rollback-failed": "Failed, rollback failed",
+};
+
+async function showUpdates(user: User) {
+  let u;
+  try {
+    u = await api.updates();
+  } catch (err) {
+    return show(nav(user, "updates"), h("p", { class: "error" }, errorText(err)));
+  }
+  const name = (v: string) => (v ? `OllinOne ${v}` : "as installed");
+  const check = u.checkedAt
+    ? `Last checked for updates ${when(u.checkedAt)}${u.checkError ? `: ${u.checkError}` : "."}`
+    : "The Core has not checked for updates yet.";
+  show(
+    nav(user, "updates"),
+    h("h2", {}, "Updates"),
+    h("p", {}, `This Hub runs ${u.release ? `OllinOne ${u.release}` : "the release it was installed with"}.`),
+    h(
+      "p",
+      {},
+      "The Core installs OllinOne updates by itself every night, and rolls an update back if the Hub does not start properly with it. " +
+        "Debian security updates install by themselves too. Checking for updates is the only time the Core contacts OllinOne, and it sends nothing about you.",
+    ),
+    h("p", { class: u.checkError ? "error" : "" }, check),
+    h("h2", {}, "History"),
+    u.history.length === 0
+      ? h("p", {}, "No updates yet.")
+      : h(
+          "table",
+          {},
+          h("thead", {}, h("tr", {}, ...["When", "From", "To", "Result", "Details"].map((t) => h("th", {}, t)))),
+          h(
+            "tbody",
+            {},
+            ...u.history.map((e) =>
+              h(
+                "tr",
+                {},
+                h("td", {}, when(e.finishedAt)),
+                h("td", {}, name(e.from)),
+                h("td", {}, name(e.to)),
+                h("td", {}, outcomes[e.outcome] ?? e.outcome),
+                h("td", {}, e.reason ?? e.notes ?? ""),
+              ),
+            ),
+          ),
+        ),
+  );
 }
 
 function shopEntry(app: ShopApp, user: User): HTMLElement {

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/store"
 	"github.com/arthursyberg/OllinOne/internal/trust"
+	"github.com/arthursyberg/OllinOne/internal/updates"
 	"github.com/arthursyberg/OllinOne/web"
 )
 
@@ -129,6 +131,8 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	problems := alerts.New(db)
+	var caddyConfigured atomic.Bool
+	updateStatus := updates.Reader{Path: cfg.UpdateStatusFile}
 	handler := api.New(api.Deps{
 		Web:                 web.Dist(),
 		Trust:               trustGuide,
@@ -139,7 +143,16 @@ func run(log *slog.Logger) error {
 		Home:                home,
 		Proxies:             homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
 		DiskRecoveryKeyFile: cfg.DiskRecoveryKeyFile,
-		Log:                 log,
+		Updates:             updateStatus,
+		Ready: func(ctx context.Context) error {
+			if !caddyConfigured.Load() {
+				return errors.New("caddy is not configured yet")
+			}
+			ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			return db.Ping(ctx)
+		},
+		Log: log,
 	})
 	srv := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
@@ -154,11 +167,15 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	caddyConfigured.Store(true)
+	caddyConfigured.Store(true)
 	log.Info("caddy configured")
 	// Watch Apps' health and the data disk's free space, raising Alerts.
 	go apps.Watch(ctx, cfg.CheckInterval, problems)
 	dataDisk := &alerts.DiskWatcher{Path: cfg.DataDiskPath, AlertPercent: cfg.DiskAlertPercent, Alerts: problems, Log: log}
 	go dataDisk.Run(ctx, cfg.CheckInterval)
+	coreUpdates := &updates.Watcher{Status: updateStatus, Alerts: problems, Log: log}
+	go coreUpdates.Run(ctx, cfg.CheckInterval)
 	go func() {
 		if err := shop.Refresh(ctx); err != nil {
 			log.Warn("fetching Sources", "err", err)

@@ -57,6 +57,24 @@ export interface SetupStarted {
   recoveryKit: { recoveryCode: string; diskRecoveryKey?: string };
 }
 
+export interface Update {
+  from: string;
+  to: string;
+  notes?: string;
+  startedAt: string;
+  finishedAt: string;
+  outcome: "updated" | "rolled-back" | "rollback-failed";
+  reason?: string;
+}
+
+export interface Updates {
+  // null until the Core first updates: it runs what it was installed with.
+  release: string | null;
+  checkedAt: string | null;
+  checkError?: string;
+  history: Update[];
+}
+
 export interface ShopApp {
   id: string;
   name: string;
@@ -170,6 +188,9 @@ export const api = {
   createInvite: () => call<Link>("POST", "/invites"),
   revokeInvite: (id: number) => call<void>("DELETE", `/invites/${id}`),
 
+  updates: () => call<Updates>("GET", "/updates"),
+  alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
+
   shop: () => call<{ apps: ShopApp[] }>("GET", "/shop"),
   apps: () => call<{ apps: InstalledApp[] }>("GET", "/apps"),
   install: (appId: string, settings: SettingValues = {}) =>
@@ -179,5 +200,4 @@ export const api = {
     call<{ app: AppStatus }>("POST", `/apps/${encodeURIComponent(id)}/${action}`),
   appLogs: (id: string, tail = 200) =>
     call<{ lines: LogLine[] }>("GET", `/apps/${encodeURIComponent(id)}/logs?tail=${tail}`),
-  alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
 };

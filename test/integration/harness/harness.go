@@ -166,6 +166,21 @@ func (h *Hub) Restart(t testing.TB, services ...string) {
 	h.waitReady(t)
 }
 
+// WaitReady waits until the Hub answers over HTTPS again, for example
+// after the Core swapped its containers.
+func (h *Hub) WaitReady(t testing.TB) {
+	t.Helper()
+	h.waitReady(t)
+}
+
+// ComposeEnv is the environment the stack's Compose commands run with:
+// with Project, what a Core's own tools need to drive this stack as if it
+// were the Core's platform.
+func (h *Hub) ComposeEnv() []string { return append([]string{}, h.env...) }
+
+// Image is the Hub image the stack was started with.
+func (h *Hub) Image(t testing.TB) string { return hubImage(t) }
+
 // Compose runs a docker compose command against this stack.
 func (h *Hub) Compose(t testing.TB, args ...string) string {
 	t.Helper()

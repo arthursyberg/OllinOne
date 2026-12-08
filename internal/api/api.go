@@ -4,6 +4,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/trust"
+	"github.com/arthursyberg/OllinOne/internal/updates"
 )
 
 // Prefix is the path every API endpoint lives under.
@@ -42,7 +44,13 @@ type Deps struct {
 	// disk's recovery key. When the file exists, first-run setup adds the
 	// key to the Recovery Kit.
 	DiskRecoveryKeyFile string
-	Log                 *slog.Logger
+	// Updates is the Core's update status.
+	Updates updates.Reader
+	// Ready reports whether the Hub can serve: the health endpoint fails
+	// until it returns nil, and the Core rolls back an update whose Hub
+	// never gets there. Nil means always ready.
+	Ready func(context.Context) error
+	Log   *slog.Logger
 }
 
 // New returns the Hub's HTTP handler: the API plus the front end.
@@ -55,6 +63,7 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET "+trust.GuidePath, d.Trust)
 	mux.Handle("GET "+trust.GuidePath+"/", d.Trust)
 	s.routesRunning(mux)
+	s.routesUpdates(mux)
 	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")
 	}))
@@ -66,7 +75,13 @@ type server struct {
 	Deps
 }
 
-func (s *server) health(w http.ResponseWriter, _ *http.Request) {
+func (s *server) health(w http.ResponseWriter, r *http.Request) {
+	if s.Ready != nil {
+		if err := s.Ready(r.Context()); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "starting"})
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

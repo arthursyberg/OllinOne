@@ -26,6 +26,12 @@ const (
 	// DiskNearlyFull: the disk holding App Data is nearly full. Subject:
 	// the disk.
 	DiskNearlyFull Kind = "disk_nearly_full"
+	// UpdateRolledBack: a Release failed to start and the Core went back
+	// to the previous one. Subject: the failed Release's version.
+	UpdateRolledBack Kind = "update_rolled_back"
+	// UpdateRollbackFailed: a Release failed to start and the previous one
+	// could not be started again. Subject: the failed Release's version.
+	UpdateRollbackFailed Kind = "update_rollback_failed"
 )
 
 // Alert is one open problem.

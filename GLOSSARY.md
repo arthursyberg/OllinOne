@@ -12,6 +12,10 @@ _Avoid_: OS, base image, host
 The web app a **Core** serves, where **Users** sign in and an **Admin** manages **Apps**. One **Hub** serves one household or small team.
 _Avoid_: Dashboard, server, instance, tenant
 
+**Release**:
+A numbered version of everything a **Core** runs besides Debian: the **Hub** and the services it needs, published and signed by OllinOne. A **Core** moves to a newer **Release** by itself and goes back to the previous one if the new one fails to start.
+_Avoid_: Version bundle, platform version, Core version
+
 **Alert**:
 A problem with a **Hub** that an **Admin** should know about, such as an **App** that keeps failing its health check, a nearly full disk or a failed backup. Every **Alert** sits in one list in the **Hub**, and stays there until the problem is gone; the **Hub** sends no email.
 _Avoid_: Notification, warning, incident

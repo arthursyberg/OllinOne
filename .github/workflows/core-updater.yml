@@ -1,0 +1,31 @@
+name: Core updater
+
+on:
+  pull_request:
+    paths:
+      - "core/updater/**"
+      - ".github/workflows/core-updater.yml"
+  push:
+    branches: [main]
+    paths:
+      - "core/updater/**"
+      - ".github/workflows/core-updater.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Updater tests
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: core/updater
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/updater/go.mod
+      - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test ./...

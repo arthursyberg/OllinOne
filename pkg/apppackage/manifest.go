@@ -69,6 +69,7 @@ type Web struct {
 type Needs struct {
 	Databases []Database `yaml:"databases"`
 	Storage   []Storage  `yaml:"storage"`
+	Secrets   []Secret   `yaml:"secrets"`
 }
 
 // Database is one database the Hub creates for the App.
@@ -79,6 +80,13 @@ type Database struct {
 
 // Storage is one named file-storage area the Hub creates for the App.
 type Storage struct {
+	Name string `yaml:"name"`
+}
+
+// Secret is one random key the Hub generates for the App, such as a key
+// for signing its own cookies. It is App Data: installing the App again
+// finds the same value.
+type Secret struct {
 	Name string `yaml:"name"`
 }
 

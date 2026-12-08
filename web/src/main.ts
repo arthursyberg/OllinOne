@@ -1,6 +1,18 @@
 import "./style.css";
 import qrcode from "qrcode-generator";
-import { api, ApiError, type AppStatus, type InstalledApp, type Link, type SetupStarted, type ShopApp, type SignInRequest, type User } from "./api";
+import {
+  api,
+  ApiError,
+  type AppSetting,
+  type AppStatus,
+  type InstalledApp,
+  type Link,
+  type SettingValues,
+  type SetupStarted,
+  type ShopApp,
+  type SignInRequest,
+  type User,
+} from "./api";
 
 const app = document.getElementById("app")!;
 
@@ -460,24 +472,48 @@ async function showManageApps(user: User) {
   }
 }
 
+// settingInput is the field for one of an App's settings, filled in with
+// its default.
+function settingInput(s: AppSetting): HTMLElement {
+  const input = h("input", { name: s.key });
+  switch (s.type) {
+    case "boolean":
+      input.type = "checkbox";
+      input.checked = s.default === true;
+      return h("label", { class: "check" }, input, ` ${s.label}`);
+    case "number":
+      input.type = "number";
+      input.step = "any";
+      break;
+    case "secret":
+      input.type = "password";
+      input.autocomplete = "off";
+      break;
+    default:
+      input.type = "text";
+  }
+  if (s.default !== undefined) input.value = String(s.default);
+  if (s.required) input.required = true;
+  return h("label", {}, s.label + (s.required ? "" : " (optional)"), input);
+}
+
+// settingValues reads the settings form: a field left empty is not sent,
+// so the App gets the setting's default, if it has one.
+function settingValues(settings: AppSetting[], data: FormData): SettingValues {
+  const out: SettingValues = {};
+  for (const s of settings) {
+    const raw = data.get(s.key);
+    if (s.type === "boolean") out[s.key] = raw !== null;
+    else if (typeof raw === "string" && raw !== "") out[s.key] = s.type === "number" ? Number(raw) : raw;
+  }
+  return out;
+}
+
 function shopEntry(app: ShopApp, user: User): HTMLElement {
   const status = h("p", { class: "error", role: "alert" });
   const install = h("button", { type: "button" }, app.installed ? "Installed" : "Install");
   install.disabled = app.installed;
-  install.addEventListener("click", async () => {
-    install.disabled = true;
-    install.textContent = "Installing…";
-    status.textContent = "";
-    try {
-      await api.install(app.id);
-      showHome(user);
-    } catch (err) {
-      status.textContent = errorText(err);
-      install.textContent = "Install";
-      install.disabled = false;
-    }
-  });
-  return h(
+  const entry = h(
     "li",
     {},
     h("strong", {}, app.name),
@@ -488,6 +524,31 @@ function shopEntry(app: ShopApp, user: User): HTMLElement {
     install,
     status,
   );
+  const run = async (settings: SettingValues) => {
+    await api.install(app.id, settings);
+    showHome(user);
+  };
+  install.addEventListener("click", async () => {
+    // An App with settings asks for them first; the form's own button
+    // installs it.
+    if (app.settings.length > 0) {
+      const f = form(app.settings.map(settingInput), "Install", (data) => run(settingValues(app.settings, data)));
+      install.replaceWith(h("section", { class: "settings" }, h("h3", {}, `Settings for ${app.name}`), f));
+      status.remove();
+      return;
+    }
+    install.disabled = true;
+    install.textContent = "Installing…";
+    status.textContent = "";
+    try {
+      await run({});
+    } catch (err) {
+      status.textContent = errorText(err);
+      install.textContent = "Install";
+      install.disabled = false;
+    }
+  });
+  return entry;
 }
 
 async function showShop(user: User) {

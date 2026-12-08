@@ -67,7 +67,19 @@ export interface ShopApp {
   author: string;
   source: "official" | "community";
   installed: boolean;
+  settings: AppSetting[];
 }
+
+// AppSetting is a setting the App Package asks the Admin to fill in.
+export interface AppSetting {
+  key: string;
+  label: string;
+  type: "string" | "number" | "boolean" | "secret";
+  default?: string | number | boolean;
+  required: boolean;
+}
+
+export type SettingValues = Record<string, string | number | boolean>;
 
 export interface InstalledApp {
   id: string;
@@ -161,7 +173,8 @@ export const api = {
   shop: () => call<{ apps: ShopApp[] }>("GET", "/shop"),
   apps: () => call<{ apps: InstalledApp[] }>("GET", "/apps"),
   appSignIn: (request: string) => call<{ redirect: string }>("POST", "/app-sign-in", { request }),
-  install: (appId: string) => call<{ app: InstalledApp }>("POST", "/apps", { appId }),
+  install: (appId: string, settings: SettingValues = {}) =>
+    call<{ app: InstalledApp }>("POST", "/apps", { appId, settings }),
   appStatus: (id: string) => call<{ app: AppStatus }>("GET", `/apps/${encodeURIComponent(id)}`),
   appAction: (id: string, action: "stop" | "start" | "restart") =>
     call<{ app: AppStatus }>("POST", `/apps/${encodeURIComponent(id)}/${action}`),

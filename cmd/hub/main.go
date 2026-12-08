@@ -1,19 +1,23 @@
 // Command hub runs the OllinOne Hub: the web app a Core serves.
 //
 // It is configured through environment variables (see config.go) and is
-// normally started by deploy/compose.yaml together with its PostgreSQL and
-// Caddy.
+// normally started by deploy/compose.yaml together with its PostgreSQL,
+// Valkey and Caddy.
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/api"
@@ -23,6 +27,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/internal/router"
+	"github.com/arthursyberg/OllinOne/internal/secrets"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/store"
 	"github.com/arthursyberg/OllinOne/web"
@@ -81,11 +86,38 @@ func run(log *slog.Logger) error {
 		srcs = append(srcs, sources.Source{Name: sources.Community, URL: cfg.CommunitySource})
 	}
 	shop := sources.New(srcs, cfg.SourcesCache, log)
+
+	box, err := secrets.LoadOrCreateKey(cfg.SecretsKeyFile)
+	if err != nil {
+		return err
+	}
+	sec := secrets.NewStore(db, box)
+	volumes, err := provisioner.NewDockerVolumes(cfg.Instance)
+	if err != nil {
+		return err
+	}
+	defer volumes.Close()
+	dataCfg := provisioner.Config{
+		Postgres: db, PostgresHost: "postgres", PostgresPort: 5432,
+		RedisHost: "redis", RedisPort: 6379,
+		Volumes: volumes,
+		Secrets: sec,
+	}
+	if cfg.ValkeySocket != "" {
+		valkey, err := connectValkey(ctx, cfg.ValkeySocket, cfg.ValkeyPasswordFile, 60*time.Second)
+		if err != nil {
+			return err
+		}
+		defer valkey.Close()
+		dataCfg.Valkey = valkey
+	}
+
 	users := identity.New(db)
 	oidc, err := oidcprovider.New(ctx, db, users, "https://"+cfg.HubName, log)
 	if err != nil {
 		return err
 	}
+
 	apps, err := lifecycle.New(lifecycle.Config{
 		Instance:     cfg.Instance,
 		AppDomain:    cfg.AppDomain,
@@ -93,7 +125,7 @@ func run(log *slog.Logger) error {
 		RootCA:       rootCA,
 		StartTimeout: cfg.AppStartTimeout,
 		HubName:      cfg.HubName,
-	}, db, shop, provisioner.New(db, "postgres", 5432), rt, oidc, log)
+	}, db, shop, provisioner.New(dataCfg), sec, rt, oidc, log)
 	if err != nil {
 		return err
 	}
@@ -146,5 +178,34 @@ func run(log *slog.Logger) error {
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		return srv.Shutdown(shutdown)
+	}
+}
+
+// connectValkey signs in to Valkey as its hub user over its Unix socket,
+// waiting up to wait for it to answer.
+func connectValkey(ctx context.Context, socket, passwordFile string, wait time.Duration) (*redis.Client, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		pw, err := os.ReadFile(passwordFile)
+		if err == nil {
+			rdb := redis.NewClient(&redis.Options{
+				Network:  "unix",
+				Addr:     socket,
+				Username: "hub",
+				Password: strings.TrimSpace(string(pw)),
+			})
+			if err = rdb.Ping(ctx).Err(); err == nil {
+				return rdb, nil
+			}
+			rdb.Close()
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("valkey not reachable at %s: %w", socket, err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
 }

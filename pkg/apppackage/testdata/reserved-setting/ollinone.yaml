@@ -1,0 +1,68 @@
+# A complete App Package manifest that passes every check.
+id: org.example.notes
+name: Notes
+version: 1.2.0
+license: AGPL-3.0-only
+author: Example Authors
+description: Shared household notes.
+icon: icon.png
+screenshots:
+  - screenshots/list.png
+category: productivity
+dataVersion: 3
+
+images:
+  - name: web
+    image: ghcr.io/example/notes@sha256:0f3c4a6f2b1e8d9c7a5b3e1f0d2c4b6a8e9f1d3c5b7a9e0f2d4c6b8a1e3f5d7c
+    web: true
+    mounts:
+      - storage: uploads
+        path: /var/lib/notes/uploads
+  - name: worker
+    image: ghcr.io/example/notes-worker@sha256:1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809
+
+web:
+  address: notes
+  port: 8080
+  healthCheck: /healthz
+
+needs:
+  databases:
+    - name: main
+      engine: postgres
+    - name: cache
+      engine: redis
+  storage:
+    - name: uploads
+  secrets:
+    - name: cookie-key
+
+settings:
+  - key: OLLINONE_APP_URL
+    label: Site title
+    type: string
+    default: Our notes
+  - key: MAX_UPLOAD_MB
+    label: Largest upload, in megabytes
+    type: number
+    default: 25
+  - key: ALLOW_PUBLIC_LINKS
+    label: Allow public links
+    type: boolean
+    default: false
+  - key: MAIL_PASSWORD
+    label: Password of the mail account notes are sent from
+    type: secret
+
+oidc:
+  redirectPaths:
+    - /auth/callback
+
+notices:
+  endpoint: /ollinone/notices
+
+sisterApp:
+  id: org.example.notes.mobile
+  stores:
+    appStore: https://apps.apple.com/app/id000000000
+    playStore: https://play.google.com/store/apps/details?id=org.example.notes.mobile

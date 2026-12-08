@@ -134,7 +134,7 @@ fake=(faketime -f "@$(date -u -d "@$SOURCE_DATE_EPOCH" '+%Y-%m-%d %H:%M:%S')")
 
 find "$iso" -exec touch --no-dereference --date="@$SOURCE_DATE_EPOCH" {} +
 xorriso -as mkisofs -iso-level 3 -rational-rock -joliet -joliet-long \
-	-volid OLLINONE -volset-id "" -publisher "OllinOne" \
+	-volid OLLINONE -publisher "OllinOne" \
 	--modification-date="$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M%S00)" \
 	-partition_offset 16 \
 	-append_partition 2 0xef "$efi" -appended_part_as_gpt \

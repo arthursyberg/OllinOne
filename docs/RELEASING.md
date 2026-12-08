@@ -24,7 +24,8 @@ minisign -G -p minisign.pub -s ~/.minisign/ollinone.key
   `core/image/core-overlay/etc/ollinone/update.env`. Commit `minisign.pub`
   at the repo root too, so anyone can check a Release. Cores built after
   that update themselves; Cores built before need reinstalling or the key
-  added to `/etc/ollinone/update.env` by hand.
+  added to `/etc/ollinone/update.env` by hand. The Release workflow
+  refuses to run while the key is empty.
 - After the first Release, make the `ollinone-hub` package public
   (GitHub → Packages → ollinone-hub → Package settings → Change
   visibility), or Cores cannot pull the Hub image.
@@ -41,8 +42,12 @@ minisign -G -p minisign.pub -s ~/.minisign/ollinone.key
 
 2. The **Release** workflow builds the Hub image, pushes it to
    `ghcr.io/arthursyberg/ollinone-hub`, pins PostgreSQL, Valkey and Caddy to
-   their current digests, and creates a **draft** Release with an unsigned
-   `release.json`. Drafts are invisible to Cores.
+   their current digests, builds the installer image
+   (`ollinone-installer.iso`, with its `.sha256`) for this Release, and
+   creates a **draft** Release with an unsigned `release.json` and the
+   installer. Drafts are invisible to Cores. A Core installed from that
+   installer starts on this Release's images (its `/opt/ollinone/release.env`)
+   and updates from there.
 
 3. Download and read `release.json` (check the version and that every image
    is the one you expect), then sign it:

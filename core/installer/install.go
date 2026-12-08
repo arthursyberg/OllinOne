@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/netip"
@@ -374,7 +375,13 @@ func (in *Installer) pullPlatform() error {
 		dockerd.Process.Signal(syscall.SIGTERM)
 		dockerd.Wait()
 	}()
-	env := []string{"DOCKER_HOST=" + sock}
+	dir := filepath.Join(in.target, PlatformDir)
+	// A Release's installer pins the platform to that Release's images.
+	release, err := releaseEnv(filepath.Join(dir, ReleaseEnvFile))
+	if err != nil {
+		return err
+	}
+	env := append([]string{"DOCKER_HOST=" + sock}, release...)
 	ready := false
 	for i := 0; i < 60 && !ready; i++ {
 		_, err := in.run(env, "docker", "version")
@@ -386,8 +393,6 @@ func (in *Installer) pullPlatform() error {
 	if !ready {
 		return fmt.Errorf("the Docker engine did not start")
 	}
-	dir := filepath.Join(in.target, PlatformDir)
-	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
 		if _, err = in.run(env, "docker-compose", "--project-directory", dir, "--project-name", "ollinone", "pull", "--quiet"); err == nil {
 			return nil
@@ -443,4 +448,30 @@ func lastLines(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, " / ")
+}
+
+// releaseEnv returns the KEY=VALUE lines of a release env file, which the
+// Release workflow puts next to compose.yaml in a Release's installer and
+// ollinone-update rewrites at each update. A missing file means none: the
+// images are compose.yaml's defaults.
+func releaseEnv(path string) ([]string, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var env []string
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if k, _, ok := strings.Cut(line, "="); !ok || k == "" {
+			return nil, fmt.Errorf("%s: not KEY=VALUE: %q", path, line)
+		}
+		env = append(env, line)
+	}
+	return env, nil
 }

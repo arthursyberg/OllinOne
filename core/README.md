@@ -24,6 +24,12 @@ core/image/build-in-docker.sh out/ core/test/e2e/platform-fixture
 Needs Docker and network access to `snapshot.debian.org`. `SNAPSHOT` picks
 the Debian snapshot (default in `image/build.sh`).
 
+Each GitHub Release of this repo also carries `ollinone-installer.iso`,
+built by the Release workflow with that Release's images pinned in
+`/opt/ollinone/release.env`, so a Core installed from it starts on that
+Release. A locally built image without a `release.env` in its platform dir
+pulls `compose.yaml`'s default images instead.
+
 Write it to a thumbstick with any image writer, or
 `sudo dd if=out/ollinone-installer.iso of=/dev/sdX bs=4M status=progress`.
 

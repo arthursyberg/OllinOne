@@ -123,7 +123,7 @@ func (s *Service) AcceptInvite(ctx context.Context, token, username, password, u
 // ListUsers returns every User with their role and last sign-in.
 func (s *Service) ListUsers(ctx context.Context) ([]UserInfo, error) {
 	rows, err := s.db.Query(ctx, `SELECT username, role, totp_secret IS NOT NULL, created_at, last_sign_in_at
-		FROM users ORDER BY username`)
+		FROM users WHERE deleted_at IS NULL ORDER BY username`)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +147,7 @@ func (s *Service) SetRole(ctx context.Context, username string, role Role) (User
 		if err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, `SELECT username, role FROM users WHERE username = $1 FOR UPDATE`,
+		err = tx.QueryRow(ctx, `SELECT username, role FROM users WHERE username = $1 AND deleted_at IS NULL FOR UPDATE`,
 			username).Scan(&u.Username, &u.Role)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -167,9 +167,10 @@ func (s *Service) SetRole(ctx context.Context, username string, role Role) (User
 
 // lockAdmins locks every Admin row until the transaction ends and returns
 // how many there are, so concurrent demotions cannot together remove the
-// last Admin. User Deletion must call it too before removing an Admin.
+// last Admin. User Deletion calls it too before removing an Admin. A User
+// being deleted no longer counts.
 func lockAdmins(ctx context.Context, tx pgx.Tx) (int, error) {
-	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE role = 'admin' FOR UPDATE`)
+	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE role = 'admin' AND deleted_at IS NULL FOR UPDATE`)
 	if err != nil {
 		return 0, err
 	}
@@ -182,7 +183,7 @@ func lockAdmins(ctx context.Context, tx pgx.Tx) (int, error) {
 func (s *Service) CreatePasswordReset(ctx context.Context, by User, username string) (Link, error) {
 	l := Link{Token: newToken()}
 	err := s.db.QueryRow(ctx, `INSERT INTO password_resets (user_id, token_hash, created_by, expires_at)
-		SELECT id, $2, $3, now() + make_interval(secs => $4) FROM users WHERE username = $1
+		SELECT id, $2, $3, now() + make_interval(secs => $4) FROM users WHERE username = $1 AND deleted_at IS NULL
 		ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash,
 			created_by = EXCLUDED.created_by, expires_at = EXCLUDED.expires_at
 		RETURNING expires_at`,
@@ -229,12 +230,12 @@ func (s *Service) CompletePasswordReset(ctx context.Context, token, password str
 func (s *Service) ResetSecondFactor(ctx context.Context, username string) error {
 	var role Role
 	err := s.db.QueryRow(ctx, `UPDATE users SET `+clearSecondFactor+`
-		WHERE username = $1 AND role = 'user' RETURNING role`, username).Scan(&role)
+		WHERE username = $1 AND role = 'user' AND deleted_at IS NULL RETURNING role`, username).Scan(&role)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
 	var exists bool
-	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE username = $1)`,
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE username = $1 AND deleted_at IS NULL)`,
 		username).Scan(&exists); err != nil {
 		return err
 	}

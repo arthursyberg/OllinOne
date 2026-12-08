@@ -32,6 +32,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/arthursyberg/OllinOne/internal/notices"
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/internal/router"
@@ -65,6 +66,22 @@ type Config struct {
 	// RemoteDomain is the Admin's domain when the Hub starts with remote
 	// access on (see SetRemote), and empty otherwise.
 	RemoteDomain string
+	// Notices delivers Core notices to Apps. Nil sends none (tests of
+	// other modules).
+	Notices Notices
+}
+
+// Notices is what App Lifecycle needs of Notices (internal/notices).
+type Notices interface {
+	// PublicKey is the key every App receives at install to verify
+	// notices with.
+	PublicKey() string
+	// Deliver sends the App every notice it has not acknowledged, and
+	// fails if any is still unacknowledged.
+	Deliver(ctx context.Context, appID string) error
+	// Replay queues every deleted User's notice for the App again, and
+	// delivers them now if it is installed.
+	Replay(ctx context.Context, appID string) error
 }
 
 // Clients registers Apps with the Hub's OpenID Connect Provider. A client
@@ -257,9 +274,10 @@ func (in *install) run(ctx context.Context) (App, error) {
 	web := webImage(m)
 	upstream := net.JoinHostPort(l.docker.containerName(m.ID, web.Name), fmt.Sprint(m.Web.Port))
 
-	_, err := l.db.Exec(ctx, `INSERT INTO apps (id, source, version, name, host, upstream, health_check, sister_app, state)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'installing')`,
-		m.ID, in.source, m.Version, m.Name, host, upstream, m.Web.HealthCheck, m.SisterApp)
+	_, err := l.db.Exec(ctx, `INSERT INTO apps (id, source, version, name, host, upstream, health_check, sister_app,
+			notice_endpoint, state)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'installing')`,
+		m.ID, in.source, m.Version, m.Name, host, upstream, m.Web.HealthCheck, m.SisterApp, m.Notices.Endpoint)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -311,6 +329,9 @@ func (in *install) run(ctx context.Context) (App, error) {
 		"OLLINONE_OIDC_CLIENT_SECRET="+creds.ClientSecret,
 		"OLLINONE_HUB_CA="+l.rootCAPEM(),
 	)
+	if l.cfg.Notices != nil {
+		env = append(env, notices.KeyEnv+"="+l.cfg.Notices.PublicKey())
+	}
 
 	in.onUndo(func(ctx context.Context) error { return l.docker.removeApp(ctx, m.ID) })
 	if err := l.docker.createApp(ctx, m, env, data.Volumes, l.caddyAliases()); err != nil {
@@ -329,18 +350,52 @@ func (in *install) run(ctx context.Context) (App, error) {
 	if err := l.data.Keep(ctx, m.ID); err != nil {
 		return App{}, err
 	}
-	err = pgx.BeginFunc(ctx, l.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE apps SET state = 'installed' WHERE id = $1`, m.ID); err != nil {
-			return err
+	// User Deletions that happened while the App was Uninstalled reach
+	// it before anyone can use it. A User erased while those are sent is
+	// caught by the check below, and sent too.
+	for range 3 {
+		if l.cfg.Notices != nil {
+			if err = l.cfg.Notices.Deliver(ctx, m.ID); err != nil {
+				return App{}, err
+			}
 		}
-		// Kept App Data it picked up is no longer an Uninstalled App's.
-		_, err := tx.Exec(ctx, `DELETE FROM uninstalled_apps WHERE id = $1`, m.ID)
-		return err
-	})
+		err = pgx.BeginFunc(ctx, l.db, func(tx pgx.Tx) error { return markInstalled(ctx, tx, m.ID) })
+		if !errors.Is(err, errNoticesPending) {
+			break
+		}
+	}
 	if err != nil {
 		return App{}, err
 	}
 	return l.withRemoteURL(App{ID: m.ID, Name: m.Name, Version: m.Version, Source: in.source, URL: "https://" + host, SisterApp: m.SisterApp}, host), nil
+}
+
+// errNoticesPending means a notice was queued for an App while it was
+// being installed, so it cannot be marked running yet.
+var errNoticesPending = errors.New("lifecycle: User Deletion notices are still waiting for the App")
+
+// markInstalled marks an App running once no notice waits for it. Holding
+// notice_deliveries in share mode keeps a User from being erased in
+// between: once this commits, the App counts as installed and gets any
+// later notice like every other App.
+func markInstalled(ctx context.Context, tx pgx.Tx, appID string) error {
+	if _, err := tx.Exec(ctx, `LOCK TABLE notice_deliveries IN SHARE MODE`); err != nil {
+		return err
+	}
+	var waiting bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notice_deliveries
+		WHERE app_id = $1 AND confirmed_at IS NULL)`, appID).Scan(&waiting); err != nil {
+		return err
+	}
+	if waiting {
+		return errNoticesPending
+	}
+	if _, err := tx.Exec(ctx, `UPDATE apps SET state = 'installed' WHERE id = $1`, appID); err != nil {
+		return err
+	}
+	// Kept App Data it picked up is no longer an Uninstalled App's.
+	_, err := tx.Exec(ctx, `DELETE FROM uninstalled_apps WHERE id = $1`, appID)
+	return err
 }
 
 // saveSettings records the App's settings, sealing those of type secret.

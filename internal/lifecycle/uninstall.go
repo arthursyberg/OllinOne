@@ -136,7 +136,11 @@ func (l *Lifecycle) purge(ctx context.Context, appID string) error {
 	// The App's Restriction stays with its App Data (internal/restrictions)
 	// and goes with it: an App installed after a Purge starts open to
 	// every User.
-	_, err := l.db.Exec(ctx, `DELETE FROM app_restrictions WHERE app_id = $1`, appID)
+	if _, err := l.db.Exec(ctx, `DELETE FROM app_restrictions WHERE app_id = $1`, appID); err != nil {
+		return err
+	}
+	// Notices waiting for it are moot: nothing of any User's is left.
+	_, err := l.db.Exec(ctx, `DELETE FROM notice_deliveries WHERE app_id = $1`, appID)
 	return err
 }
 

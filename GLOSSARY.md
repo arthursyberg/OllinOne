@@ -52,6 +52,10 @@ _Avoid_: Developer, publisher, maintainer
 A piece of software a **Hub** runs on behalf of its **Users**, reachable only through the **Hub**, using only the sign-in and databases the **Core** provides. Never part of the OllinOne repo itself.
 _Avoid_: Plugin, service, module
 
+**Notice**:
+A signed message the **Hub** sends an **App** at the endpoint its **App Package** declares, which the **App** acknowledges once it has acted on it. The only one is **User Deletion**: the **Hub** retries until every **App** confirms, and holds the notice for an **Uninstalled** **App** until it is installed again.
+_Avoid_: Webhook, event, callback
+
 **Sister App**:
 An optional phone app an **App Author** ships alongside an **App**, which a **User** connects to their **Hub** by **Pairing**.
 _Avoid_: Mobile app, companion app, client

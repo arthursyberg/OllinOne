@@ -18,8 +18,8 @@ import (
 
 // Files the image build puts on the thumbstick, next to the live system.
 const (
-	CoreArchive     = LiveMedium + "/live/core.tar.zst"          // the installed system
-	PlatformCompose = LiveMedium + "/live/platform/compose.yaml" // the Hub's containers
+	CoreArchive    = LiveMedium + "/live/core.tar.zst" // the installed system
+	PlatformSource = LiveMedium + "/live/platform"     // compose.yaml and the files it uses
 )
 
 // Installer turns the machine into a Core according to the Admin's answers.
@@ -309,11 +309,12 @@ func (in *Installer) configure(address string) error {
 	if err := os.WriteFile(filepath.Join(in.target, "etc/machine-id"), []byte("uninitialized\n"), 0o444); err != nil {
 		return err
 	}
-	compose, err := os.ReadFile(PlatformCompose)
-	if err != nil {
+	// Every Core gets its own SSH host keys; the image has none.
+	if _, err := in.run(nil, "ssh-keygen", "-A", "-f", in.target); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(in.target, PlatformDir, "compose.yaml"), compose, 0o644)
+	_, err := in.run(nil, "cp", "--recursive", "--no-preserve=ownership", PlatformSource+"/.", filepath.Join(in.target, PlatformDir))
+	return err
 }
 
 func (in *Installer) bootloader() error {

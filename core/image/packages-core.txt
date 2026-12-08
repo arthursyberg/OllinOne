@@ -1,6 +1,14 @@
 # The installed Core: minimal Debian stable, Docker and disk encryption.
 linux-image-amd64
 firmware-linux-free
+# Non-free firmware and CPU microcode, from Debian's non-free-firmware
+# (see ADR 0004): network cards and GPUs that need it, and CPU security fixes.
+firmware-misc-nonfree
+firmware-realtek
+firmware-bnx2
+firmware-intel-graphics
+intel-microcode
+amd64-microcode
 systemd-sysv
 systemd-resolved
 systemd-timesyncd
@@ -21,4 +29,6 @@ ca-certificates
 docker.io
 docker-compose
 unattended-upgrades
+# Key-only SSH as root, for repairs.
+openssh-server
 less

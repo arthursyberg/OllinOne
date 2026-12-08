@@ -1,4 +1,4 @@
-module github.com/arthursyberg/ollinone/core/installer
+module github.com/arthursyberg/OllinOne/core/installer
 
 go 1.24
 

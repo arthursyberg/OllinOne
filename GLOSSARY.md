@@ -32,6 +32,14 @@ _Avoid_: Developer, publisher, maintainer
 A piece of software a **Hub** runs on behalf of its **Users**, reachable only through the **Hub**, using only the sign-in and databases the **Core** provides. Never part of the OllinOne repo itself.
 _Avoid_: Plugin, service, module
 
+**Sister App**:
+An optional phone app an **App Author** ships alongside an **App**, which a **User** connects to their **Hub** by **Pairing**.
+_Avoid_: Mobile app, companion app, client
+
+**Pairing**:
+Connecting a **User**'s phone to one **App** by scanning a short-lived QR code the **Hub** shows, which signs the **Sister App** in as that **User**. Every **Sister App** connects this way and no other.
+_Avoid_: Linking, connecting, device login
+
 **App Package**:
 What an **App Author** publishes so a **Hub** can install an **App**: a manifest declaring what the **App** needs from the **Core**, plus its container images.
 _Avoid_: Bundle, manifest, recipe
@@ -45,7 +53,7 @@ A list of **App Packages** the **Shop** draws from. There are exactly two: the *
 _Avoid_: Repo, registry, store
 
 **Official Source**:
-The list of **Apps** that OllinOne has reviewed and approved.
+The list of **Apps** that the OllinOne team has reviewed by hand, each promoted from the **Community Source** and reviewed again at every new version.
 _Avoid_: Approved shop, verified store
 
 **Community Source**:
@@ -61,6 +69,10 @@ _Avoid_: Volumes, app storage
 **Uninstall**:
 Removing an **App** from a **Hub**. By default its **App Data** is kept, and installing the same **App** again picks it back up; the **Admin** may instead choose to **Purge** at the same time.
 _Avoid_: Remove, delete
+
+**Recovery Kit**:
+The printed backup encryption key an **Admin** receives at setup. Without it, backups of **App Data** cannot be restored.
+_Avoid_: Backup key, recovery code
 
 **Purge**:
 Permanently destroying an **App**'s **App Data**, either while it is **Uninstalled** or later, for an **App** that was **Uninstalled** with its data kept.

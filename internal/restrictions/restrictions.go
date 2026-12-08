@@ -1,4 +1,4 @@
-// Package access decides which Users may open which Apps.
+// Package restrictions decides which Users may open which Apps.
 //
 // By default every User may open every App. An Admin may put a
 // Restriction on an App, naming the Users who may open it; everyone else
@@ -9,7 +9,7 @@
 // stays with the App's App Data when the App is Uninstalled and holds
 // again if it is installed again. A deleted User drops out of every
 // Restriction.
-package access
+package restrictions
 
 import (
 	"context"
@@ -39,19 +39,19 @@ func (e *UnknownUsersError) Error() string {
 	return "no such User: " + strings.Join(e.Usernames, ", ")
 }
 
-// Access is every App's Restriction, kept in the Hub's own database.
-type Access struct{ db *pgxpool.Pool }
+// Restrictions are every App's Restriction, kept in the Hub's own database.
+type Restrictions struct{ db *pgxpool.Pool }
 
 // New returns the Restrictions kept in db.
-func New(db *pgxpool.Pool) *Access { return &Access{db: db} }
+func New(db *pgxpool.Pool) *Restrictions { return &Restrictions{db: db} }
 
 // Get returns appID's Restriction. An App without one is open to every
 // User.
-func (a *Access) Get(ctx context.Context, appID string) (Restriction, error) {
+func (a *Restrictions) Get(ctx context.Context, appID string) (Restriction, error) {
 	var restricted bool
 	if err := a.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM app_restrictions WHERE app_id = $1)`,
 		appID).Scan(&restricted); err != nil {
-		return Restriction{}, fmt.Errorf("access: %w", err)
+		return Restriction{}, fmt.Errorf("restrictions: %w", err)
 	}
 	if !restricted {
 		return Restriction{Users: []string{}}, nil
@@ -59,11 +59,11 @@ func (a *Access) Get(ctx context.Context, appID string) (Restriction, error) {
 	rows, err := a.db.Query(ctx, `SELECT u.username FROM app_restriction_users r
 		JOIN users u ON u.id = r.user_id WHERE r.app_id = $1 ORDER BY u.username`, appID)
 	if err != nil {
-		return Restriction{}, fmt.Errorf("access: %w", err)
+		return Restriction{}, fmt.Errorf("restrictions: %w", err)
 	}
 	users, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return Restriction{}, fmt.Errorf("access: %w", err)
+		return Restriction{}, fmt.Errorf("restrictions: %w", err)
 	}
 	return Restriction{Restricted: true, Users: users}, nil
 }
@@ -71,7 +71,7 @@ func (a *Access) Get(ctx context.Context, appID string) (Restriction, error) {
 // Set replaces appID's Restriction with r and returns it as stored. With
 // r.Restricted false the App is open to every User again. Naming a User
 // the Hub does not have changes nothing and returns *UnknownUsersError.
-func (a *Access) Set(ctx context.Context, appID string, r Restriction) (Restriction, error) {
+func (a *Restrictions) Set(ctx context.Context, appID string, r Restriction) (Restriction, error) {
 	err := pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM app_restrictions WHERE app_id = $1`, appID); err != nil {
 			return err
@@ -108,34 +108,35 @@ func (a *Access) Set(ctx context.Context, appID string, r Restriction) (Restrict
 		return Restriction{}, err
 	}
 	if err != nil {
-		return Restriction{}, fmt.Errorf("access: %w", err)
+		return Restriction{}, fmt.Errorf("restrictions: %w", err)
 	}
 	return a.Get(ctx, appID)
 }
 
 // Allowed says whether the User userID may open appID.
-func (a *Access) Allowed(ctx context.Context, appID string, userID int64) (bool, error) {
+func (a *Restrictions) Allowed(ctx context.Context, appID string, userID int64) (bool, error) {
 	var ok bool
 	err := a.db.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM app_restrictions WHERE app_id = $1)
 		OR EXISTS (SELECT 1 FROM app_restriction_users WHERE app_id = $1 AND user_id = $2)`,
 		appID, userID).Scan(&ok)
 	if err != nil {
-		return false, fmt.Errorf("access: %w", err)
+		return false, fmt.Errorf("restrictions: %w", err)
 	}
 	return ok, nil
 }
 
-// RestrictedOut returns the ids of the Apps the User userID may not open.
-func (a *Access) RestrictedOut(ctx context.Context, userID int64) (map[string]bool, error) {
+// RestrictedOut returns the ids of the Apps the User userID is
+// restricted out of: those to leave off their home screen.
+func (a *Restrictions) RestrictedOut(ctx context.Context, userID int64) (map[string]bool, error) {
 	rows, err := a.db.Query(ctx, `SELECT r.app_id FROM app_restrictions r
 		WHERE NOT EXISTS (SELECT 1 FROM app_restriction_users u WHERE u.app_id = r.app_id AND u.user_id = $1)`,
 		userID)
 	if err != nil {
-		return nil, fmt.Errorf("access: %w", err)
+		return nil, fmt.Errorf("restrictions: %w", err)
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, fmt.Errorf("access: %w", err)
+		return nil, fmt.Errorf("restrictions: %w", err)
 	}
 	out := make(map[string]bool, len(ids))
 	for _, id := range ids {

@@ -4,8 +4,7 @@
 -- Restriction stays with the App's App Data when it is Uninstalled and
 -- holds again if it is installed again.
 CREATE TABLE app_restrictions (
-    app_id      text PRIMARY KEY,
-    updated_at  timestamptz NOT NULL DEFAULT now()
+    app_id  text PRIMARY KEY
 );
 
 CREATE TABLE app_restriction_users (

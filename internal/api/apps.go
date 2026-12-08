@@ -109,7 +109,7 @@ func (s *server) listApps(w http.ResponseWriter, r *http.Request) {
 		s.adminOnly(s.listAllApps)(w, r)
 		return
 	}
-	hidden, err := s.Access.RestrictedOut(r.Context(), currentUser(r).ID)
+	hidden, err := s.Restrictions.RestrictedOut(r.Context(), currentUser(r).ID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

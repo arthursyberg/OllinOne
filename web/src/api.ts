@@ -110,8 +110,9 @@ export interface InstalledApp {
   url: string;
 }
 
-// AppAccess is who may open an App: everyone, or only the Users named.
-export interface AppAccess {
+// AppRestriction is who may open an App: everyone, or only the Users
+// named.
+export interface AppRestriction {
   restricted: boolean;
   users: string[];
 }
@@ -215,9 +216,9 @@ export const api = {
   // App, for Admins.
   apps: () => call<{ apps: InstalledApp[] }>("GET", "/apps"),
   allApps: () => call<{ apps: InstalledApp[] }>("GET", "/apps?all=true"),
-  appAccess: (id: string) => call<AppAccess>("GET", `/apps/${encodeURIComponent(id)}/access`),
-  setAppAccess: (id: string, access: AppAccess) =>
-    call<AppAccess>("PUT", `/apps/${encodeURIComponent(id)}/access`, access),
+  appRestriction: (id: string) => call<AppRestriction>("GET", `/apps/${encodeURIComponent(id)}/restriction`),
+  setAppRestriction: (id: string, r: AppRestriction) =>
+    call<AppRestriction>("PUT", `/apps/${encodeURIComponent(id)}/restriction`, r),
   appSignIn: (request: string) => call<{ redirect: string }>("POST", "/app-sign-in", { request }),
   install: (appId: string, settings: SettingValues = {}) =>
     call<{ app: InstalledApp }>("POST", "/apps", { appId, settings }),

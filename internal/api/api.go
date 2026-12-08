@@ -11,12 +11,12 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/arthursyberg/OllinOne/internal/access"
 	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
+	"github.com/arthursyberg/OllinOne/internal/restrictions"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/trust"
 	"github.com/arthursyberg/OllinOne/internal/updates"
@@ -39,8 +39,8 @@ type Deps struct {
 	// OIDC is the Hub's OpenID Connect Provider, served under
 	// oidcprovider.Path.
 	OIDC *oidcprovider.Provider
-	// Access is every App's Restriction: who may open it.
-	Access *access.Access
+	// Restrictions say who may open each App.
+	Restrictions *restrictions.Restrictions
 	// Alerts is the list of Hub problems Admins see.
 	Alerts *alerts.Alerts
 	// Home defines the home network; Proxies says whose X-Forwarded-For
@@ -68,7 +68,7 @@ func New(d Deps) http.Handler {
 	s.routesIdentity(mux)
 	s.routesApps(mux)
 	s.routesAppSignIn(mux)
-	s.routesAccess(mux)
+	s.routesRestrictions(mux)
 	mux.Handle("GET "+trust.GuidePath, d.Trust)
 	mux.Handle("GET "+trust.GuidePath+"/", d.Trust)
 	s.routesRunning(mux)

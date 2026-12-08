@@ -69,8 +69,9 @@ type Users interface {
 	UserByID(ctx context.Context, id int64) (identity.User, error)
 }
 
-// Access says whether a User may open an App (see internal/access).
-type Access interface {
+// Restrictions say whether a User may open an App (see
+// internal/restrictions). An App's client id is its App id.
+type Restrictions interface {
 	Allowed(ctx context.Context, appID string, userID int64) (bool, error)
 }
 
@@ -93,7 +94,7 @@ type Provider struct {
 // New returns the Provider for the Hub served at hubURL (such as
 // https://hub.home.arpa). Its issuer is hubURL + Path. It makes its signing
 // and encryption keys on first start and keeps them in the Hub's database.
-func New(ctx context.Context, db *pgxpool.Pool, users Users, access Access, hubURL string, log *slog.Logger) (*Provider, error) {
+func New(ctx context.Context, db *pgxpool.Pool, users Users, restrictions Restrictions, hubURL string, log *slog.Logger) (*Provider, error) {
 	u, err := url.Parse(hubURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") {
 		return nil, fmt.Errorf("oidcprovider: the Hub's address %q is not https://<host>", hubURL)
@@ -104,7 +105,7 @@ func New(ctx context.Context, db *pgxpool.Pool, users Users, access Access, hubU
 		return nil, err
 	}
 	p := &Provider{issuer: hubURL + Path, hubURL: hubURL}
-	p.store = &storage{db: db, users: users, access: access, keys: keys, loginURL: hubURL + SignInPath + "?request="}
+	p.store = &storage{db: db, users: users, restrictions: restrictions, keys: keys, loginURL: hubURL + SignInPath + "?request="}
 	cfg := &op.Config{
 		CryptoKey:             keys.crypto,
 		CodeMethodS256:        true,
@@ -257,7 +258,7 @@ func (p *Provider) Approve(ctx context.Context, id, binding string, u identity.U
 	if err != nil {
 		return "", err
 	}
-	if err := p.store.allowed(ctx, clientID, u.ID); err != nil {
+	if err := p.store.checkAllowed(ctx, clientID, u.ID); err != nil {
 		return "", err
 	}
 	tag, err := p.store.db.Exec(ctx, `UPDATE oidc_auth_requests SET user_id = $2, auth_time = now()

@@ -11,7 +11,7 @@ import (
 	"github.com/arthursyberg/OllinOne/test/integration/harness"
 )
 
-const notesAccess = "/api/v1/apps/" + notesID + "/access"
+const notesRestriction = "/api/v1/apps/" + notesID + "/restriction"
 
 type restriction struct {
 	Restricted bool     `json:"restricted"`
@@ -20,7 +20,7 @@ type restriction struct {
 
 func restrict(t *testing.T, admin *harness.Client, r restriction) restriction {
 	t.Helper()
-	resp := admin.Do(http.MethodPut, notesAccess, r)
+	resp := admin.Do(http.MethodPut, notesRestriction, r)
 	wantStatus(t, "setting who may open the App", resp, http.StatusOK)
 	var got restriction
 	resp.JSON(t, &got)
@@ -44,7 +44,7 @@ func TestAnAdminRestrictsAnAppToChosenUsers(t *testing.T) {
 
 	// By default every User sees the App and signs in to it.
 	var got restriction
-	r := admin.Get(notesAccess)
+	r := admin.Get(notesRestriction)
 	wantStatus(t, "reading who may open the App", r, http.StatusOK)
 	r.JSON(t, &got)
 	if got.Restricted || len(got.Users) != 0 {
@@ -58,11 +58,11 @@ func TestAnAdminRestrictsAnAppToChosenUsers(t *testing.T) {
 	}
 
 	// Only Admins choose who may open an App, and only Users the Hub has.
-	wantError(t, "a User restricting an App", bo.Do(http.MethodPut, notesAccess, restriction{Restricted: true, Users: []string{"bo"}}),
+	wantError(t, "a User restricting an App", bo.Do(http.MethodPut, notesRestriction, restriction{Restricted: true, Users: []string{"bo"}}),
 		http.StatusForbidden, "admin_only")
-	wantError(t, "restricting to an unknown User", admin.Do(http.MethodPut, notesAccess, restriction{Restricted: true, Users: []string{"cy", "zed"}}),
+	wantError(t, "restricting to an unknown User", admin.Do(http.MethodPut, notesRestriction, restriction{Restricted: true, Users: []string{"cy", "zed"}}),
 		http.StatusUnprocessableEntity, "unknown_user")
-	wantError(t, "restricting an App that is not installed", admin.Do(http.MethodPut, "/api/v1/apps/org.example.none/access", restriction{Restricted: true}),
+	wantError(t, "restricting an App that is not installed", admin.Do(http.MethodPut, "/api/v1/apps/org.example.none/restriction", restriction{Restricted: true}),
 		http.StatusNotFound, "not_installed")
 	if !seesNotes(t, bo) {
 		t.Fatal("a refused restriction hid the App from bo")

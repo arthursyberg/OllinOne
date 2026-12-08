@@ -37,6 +37,6 @@ button.link { background: none; border: none; padding: 0; color: #1a55b0; text-d
 .alerts p { margin: 0.25rem 0; }
 .logs { background: #1d2330; color: #e8eaf0; padding: 0.75rem; max-height: 24rem; overflow: auto; font-size: 0.8rem; white-space: pre-wrap; }
 label.check input { display: inline; width: auto; margin: 0 0.25rem 0 0; }
-.access { border: 1px solid #ddd; margin: 1rem 0 0; padding: 0.5rem 1rem; }
-.access label { display: block; }
-.access-users { margin-left: 1.5rem; }
+.restriction { border: 1px solid #ddd; margin: 1rem 0 0; padding: 0.5rem 1rem; }
+.restriction label { display: block; }
+.restriction-users { margin-left: 1.5rem; }

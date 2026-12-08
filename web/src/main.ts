@@ -3,7 +3,7 @@ import qrcode from "qrcode-generator";
 import {
   api,
   ApiError,
-  type AppAccess,
+  type AppRestriction,
   type AppSetting,
   type AppStatus,
   type InstalledApp,
@@ -425,22 +425,22 @@ function size(bytes: number): string {
   return `${i === 0 ? bytes : bytes.toFixed(1)} ${units[i]}`;
 }
 
-// accessEditor lets an Admin choose who may open an App: every User, or
+// restrictionEditor lets an Admin choose who may open an App: every User, or
 // only those ticked. Users left out don't see the App and are refused at
 // sign-in to it.
-function accessEditor(appID: string, usernames: string[]): HTMLElement {
+function restrictionEditor(appID: string, usernames: string[]): HTMLElement {
   const error = h("p", { class: "error", role: "alert" });
   const status = h("p", { class: "meta" });
-  const group = `access-${appID}`;
+  const group = `restriction-${appID}`;
   const everyone = h("input", { type: "radio", name: group, value: "everyone" });
   const chosen = h("input", { type: "radio", name: group, value: "chosen" });
   const boxes = usernames.map((u) => h("input", { type: "checkbox", value: u }));
   const picks = h(
     "div",
-    { class: "access-users" },
+    { class: "restriction-users" },
     ...boxes.map((b) => h("label", {}, b, ` ${b.value}`)),
   );
-  const render = (a: AppAccess) => {
+  const render = (a: AppRestriction) => {
     everyone.checked = !a.restricted;
     chosen.checked = a.restricted;
     for (const b of boxes) b.checked = a.users.includes(b.value);
@@ -457,7 +457,7 @@ function accessEditor(appID: string, usernames: string[]): HTMLElement {
     "Save",
     async () =>
       render(
-        await api.setAppAccess(appID, {
+        await api.setAppRestriction(appID, {
           restricted: chosen.checked,
           users: boxes.filter((b) => b.checked).map((b) => b.value),
         }),
@@ -465,12 +465,12 @@ function accessEditor(appID: string, usernames: string[]): HTMLElement {
     error,
   );
   api
-    .appAccess(appID)
+    .appRestriction(appID)
     .then(render)
     .catch((err) => (error.textContent = errorText(err)));
   return h(
     "fieldset",
-    { class: "access" },
+    { class: "restriction" },
     h("legend", {}, "Who can open it"),
     h("label", {}, everyone, " Every User"),
     h("label", {}, chosen, " Only these Users:"),
@@ -528,7 +528,7 @@ function manageEntry(installed: InstalledApp, user: User, usernames: string[]): 
     actions,
     error,
     logs,
-    accessEditor(installed.id, usernames),
+    restrictionEditor(installed.id, usernames),
   );
 }
 

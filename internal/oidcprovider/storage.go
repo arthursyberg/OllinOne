@@ -17,11 +17,11 @@ import (
 
 // storage is op.Storage over the Hub's database.
 type storage struct {
-	db       *pgxpool.Pool
-	users    Users
-	access   Access
-	keys     *keys
-	loginURL string
+	db           *pgxpool.Pool
+	users        Users
+	restrictions Restrictions
+	keys         *keys
+	loginURL     string
 }
 
 var _ op.Storage = (*storage)(nil)
@@ -156,7 +156,7 @@ func (s *storage) CreateAccessToken(ctx context.Context, r op.TokenRequest) (str
 func (s *storage) insertAccessToken(ctx context.Context, db interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }, clientID string, userID int64, refreshID *string, scopes, audience []string) (string, time.Time, error) {
-	if err := s.allowed(ctx, clientID, userID); err != nil {
+	if err := s.checkAllowed(ctx, clientID, userID); err != nil {
 		if errors.Is(err, ErrNotAllowed) {
 			return "", time.Time{}, oidc.ErrInvalidGrant().WithDescription("%s", err.Error())
 		}
@@ -360,14 +360,14 @@ func (s *storage) accessToken(ctx context.Context, tokenID, sub string) (accessT
 	if err != nil {
 		return t, err
 	}
-	return t, s.allowed(ctx, t.clientID, userID)
+	return t, s.checkAllowed(ctx, t.clientID, userID)
 }
 
-// allowed returns ErrNotAllowed when the User userID is restricted out of
-// the App clientID. Every token the Provider issues or accepts passes
+// checkAllowed returns ErrNotAllowed when the User userID is restricted
+// out of the App clientID. Every token the Provider issues or accepts passes
 // here, so restricting a User out takes effect at once.
-func (s *storage) allowed(ctx context.Context, clientID string, userID int64) error {
-	ok, err := s.access.Allowed(ctx, clientID, userID)
+func (s *storage) checkAllowed(ctx context.Context, clientID string, userID int64) error {
+	ok, err := s.restrictions.Allowed(ctx, clientID, userID)
 	if err != nil {
 		return err
 	}

@@ -31,7 +31,7 @@ A **User** who may install and remove **Apps** and reach the **Hub**'s other res
 _Avoid_: Owner, superuser
 
 **Restriction**:
-An **Admin**'s choice that only the **Users** they name may open an **App**. Every other **User** doesn't see the **App** on their home screen and is refused when signing in to it. Without one, every **User** may open every **App**. Kept with the **App**'s id, so it holds again if the **App** is **Uninstalled** and installed again.
+An **Admin**'s choice that only the **Users** they name may open an **App**. Every other **User** doesn't see the **App** on their home screen and is refused when signing in to it. Without one, every **User** may open every **App**. Kept with the **App Data**, so it holds again if the **App** is **Uninstalled** and installed again, and goes with a **Purge**.
 _Avoid_: Permission, ACL, allow list
 
 **User Deletion**:

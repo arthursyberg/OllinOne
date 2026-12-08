@@ -119,3 +119,29 @@ func TestAnAdminRestrictsAnAppToChosenUsers(t *testing.T) {
 		t.Fatalf("the App sees %+v, want bo", who)
 	}
 }
+
+func TestARestrictionStaysWithAppDataUntilPurged(t *testing.T) {
+	t.Parallel()
+	source := harness.FixtureSource(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK})
+	hub := harness.Start(t, harness.WithOfficialSource(source))
+	admin := signedInAdmin(t, hub)
+	installNotes(t, admin, notesID)
+	bo := invite(t, hub, admin, "bo", "bo's long password")
+	restrict(t, admin, restriction{Restricted: true, Users: []string{"ana"}})
+
+	// Uninstalled with its App Data kept, then installed again, the App is
+	// still restricted.
+	wantStatus(t, "Uninstall", uninstall(admin, notesID, nil), http.StatusNoContent)
+	installNotes(t, admin, notesID)
+	if seesNotes(t, bo) {
+		t.Fatal("bo sees the App after it was installed again")
+	}
+
+	// Purged, it starts over open to every User.
+	wantStatus(t, "Uninstall and Purge", uninstall(admin, notesID, map[string]any{"purge": true, "confirm": "Fixture Notes"}),
+		http.StatusNoContent)
+	installNotes(t, admin, notesID)
+	if !seesNotes(t, bo) {
+		t.Fatal("bo does not see the App installed after a Purge")
+	}
+}

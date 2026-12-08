@@ -7,8 +7,8 @@
 //
 // A Restriction belongs to the App's id, not to one installation, so it
 // stays with the App's App Data when the App is Uninstalled and holds
-// again if it is installed again. A deleted User drops out of every
-// Restriction.
+// again if it is installed again; Purging the App Data removes it. A
+// deleted User drops out of every Restriction.
 package restrictions
 
 import (

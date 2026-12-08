@@ -15,6 +15,7 @@ import {
   type RemoteAccess,
   type SettingValues,
   type SetupStarted,
+  type SetupStatus,
   type ShopApp,
   type ShopQuery,
   type SignInRequest,
@@ -111,6 +112,7 @@ async function start() {
     if (!(err instanceof ApiError && err.status === 401)) return show(h("p", { class: "error" }, errorText(err)));
   }
   const status = await api.setupStatus();
+  if (status.restore?.state === "restoring") return showRestoring();
   if (!status.open) return showSignIn();
   if (!status.homeNetwork) {
     return show(
@@ -121,12 +123,17 @@ async function start() {
       ),
     );
   }
-  showSetup();
+  showSetup(status);
 }
 
-function showSetup() {
+function showSetup(status: SetupStatus) {
+  const failed =
+    status.restore?.state === "failed"
+      ? [h("p", { class: "error", role: "alert" }, `Restoring from the backup failed: ${status.restore.error ?? "unknown error"}`)]
+      : [];
   show(
     h("h2", {}, "Welcome! Create the first Admin"),
+    ...failed,
     h("p", {}, "The first Admin can install Apps and manage the Hub."),
     form(
       [
@@ -139,7 +146,91 @@ function showSetup() {
         showRecoveryKit(started);
       },
     ),
+    ...(status.canRestore ? [restoreSection(status.filesystems ?? [])] : []),
   );
+}
+
+// restoreSection offers, in place of creating an Admin, to restore a
+// whole Hub from its backups after the machine it ran on died.
+function restoreSection(filesystems: string[]): HTMLElement {
+  const where = h(
+    "select",
+    { name: "kind" },
+    h("option", { value: "drive" }, "A drive plugged into this machine"),
+    h("option", { value: "smb" }, "A Windows or NAS share (SMB)"),
+    h("option", { value: "nfs" }, "An NFS share"),
+    h("option", { value: "folder" }, "A folder where a drive or share is already mounted"),
+    h("option", { value: "s3" }, "A bucket (S3-compatible, such as Backblaze B2)"),
+  );
+  const groups = { ...externalFields(filesystems), s3: bucketFields() };
+  const sync = () => {
+    for (const [k, g] of Object.entries(groups)) {
+      g.hidden = k !== where.value;
+      for (const el of g.querySelectorAll("input, select")) (el as HTMLInputElement).disabled = k !== where.value;
+    }
+  };
+  where.addEventListener("change", sync);
+  sync();
+  return h(
+    "details",
+    {},
+    h("summary", {}, "Or restore from backup"),
+    h(
+      "p",
+      {},
+      "Bring back a Hub whose machine died: its Users, settings, Apps and their data, and the certificate your devices trust. You need the backup encryption key from your Recovery Kit and the drive, share or bucket the Hub backed up to.",
+    ),
+    form(
+      [
+        input("Backup encryption key", "backupKey", "", { hint: "As your Recovery Kit shows it." }),
+        h("label", {}, "Where are the backups?", where),
+        ...Object.values(groups),
+      ],
+      "Restore",
+      async (d) => {
+        await api.restoreHub(formSettings(d));
+        showRestoring();
+      },
+    ),
+  );
+}
+
+// showRestoring follows a whole-Hub restore until it ends. The Hub
+// restarts for it, and serves the restored certificate after.
+function showRestoring() {
+  show(
+    h("h2", {}, "Restoring your Hub"),
+    h(
+      "p",
+      {},
+      "The Hub restarts, puts back its own state, then brings back each App with its data. This can take a while; keep this page open. If your browser warns about the Hub's certificate, the restored one has taken over: reload the page.",
+    ),
+  );
+  const poll = async () => {
+    let st: SetupStatus | undefined;
+    try {
+      st = await api.setupStatus();
+    } catch {
+      // The Hub is restarting.
+    }
+    if (!st || st.restore?.state === "restoring") {
+      setTimeout(poll, 2000);
+      return;
+    }
+    if (st.restore?.state === "failed" && st.open) return showSetup(st);
+    const problems = st.restore?.problems ?? [];
+    showSignIn();
+    app.prepend(
+      h(
+        "p",
+        { role: "status" },
+        problems.length
+          ? `Your Hub is back, but some Apps could not be restored (see Alerts): ${problems.join("; ")}`
+          : "Your Hub is back. Sign in as before.",
+      ),
+    );
+  };
+  setTimeout(poll, 2000);
 }
 
 function recoveryKitText(code: string, diskKey?: string, backupKey?: string): string {
@@ -646,9 +737,26 @@ function externalForm(user: User, filesystems: string[], current?: Destination):
     h("option", { value: "folder" }, "A folder where a drive or share is already mounted"),
   );
   if (current) kind.value = current.kind;
+  const groups = externalFields(filesystems, current);
+  const sync = () => {
+    for (const [k, g] of Object.entries(groups)) {
+      g.hidden = k !== kind.value;
+      for (const el of g.querySelectorAll("input, select")) (el as HTMLInputElement).disabled = k !== kind.value;
+    }
+  };
+  kind.addEventListener("change", sync);
+  sync();
+  return form([h("label", {}, "What is it?", kind), ...Object.values(groups)], "Test and save", async (d) => {
+    await api.setDestination("external", formSettings(d));
+    await showBackups(user, "The Hub reached it, checked it and will back up there every night.");
+  });
+}
+
+// externalFields are the fields of each kind of drive or share.
+function externalFields(filesystems: string[], current?: Destination): Record<string, HTMLElement> {
   const fs = h("select", { name: "filesystem" }, ...filesystems.map((f) => h("option", { value: f }, f)));
   fs.value = current?.filesystem ?? "exfat";
-  const groups: Record<string, HTMLElement> = {
+  return {
     drive: h(
       "div",
       {},
@@ -675,33 +783,12 @@ function externalForm(user: User, filesystems: string[], current?: Destination):
     ),
     folder: h("div", {}, input("Folder", "path", current?.path, { hint: "Such as /mnt/backups, on this machine." })),
   };
-  const sync = () => {
-    for (const [k, g] of Object.entries(groups)) {
-      g.hidden = k !== kind.value;
-      for (const el of g.querySelectorAll("input, select")) (el as HTMLInputElement).disabled = k !== kind.value;
-    }
-  };
-  kind.addEventListener("change", sync);
-  sync();
-  return form([h("label", {}, "What is it?", kind), ...Object.values(groups)], "Test and save", async (d) => {
-    await api.setDestination("external", formSettings(d));
-    await showBackups(user, "The Hub reached it, checked it and will back up there every night.");
-  });
 }
 
 function bucketForm(user: User, current?: Destination): HTMLElement {
   return form(
     [
-      input("Endpoint", "endpoint", current?.endpoint, { hint: "Your provider's S3 address, such as https://s3.us-west-004.backblazeb2.com." }),
-      input("Bucket", "bucket", current?.bucket, { hint: "Create it with your provider first." }),
-      input("Folder in the bucket", "prefix", current?.prefix ?? "ollinone", { optional: true }),
-      input("Region", "region", current?.region, { optional: true }),
-      input("Access key id", "accessKeyId", current?.accessKeyId),
-      input("Secret access key", "secretAccessKey", "", {
-        type: "password",
-        optional: !!current,
-        hint: current ? "Leave empty to keep the saved key." : "",
-      }),
+      bucketFields(current),
       h("input", { type: "hidden", name: "kind", value: "s3" }),
     ],
     "Test and save",
@@ -709,6 +796,24 @@ function bucketForm(user: User, current?: Destination): HTMLElement {
       await api.setDestination("bucket", formSettings(d));
       await showBackups(user, "The Hub reached the bucket, checked it and will back up there every night.");
     },
+  );
+}
+
+// bucketFields are the fields that reach a bucket.
+function bucketFields(current?: Destination): HTMLElement {
+  return h(
+    "div",
+    {},
+    input("Endpoint", "endpoint", current?.endpoint, { hint: "Your provider's S3 address, such as https://s3.us-west-004.backblazeb2.com." }),
+    input("Bucket", "bucket", current?.bucket, { hint: "Create it with your provider first." }),
+    input("Folder in the bucket", "prefix", current?.prefix ?? "ollinone", { optional: true }),
+    input("Region", "region", current?.region, { optional: true }),
+    input("Access key id", "accessKeyId", current?.accessKeyId),
+    input("Secret access key", "secretAccessKey", "", {
+      type: "password",
+      optional: !!current,
+      hint: current ? "Leave empty to keep the saved key." : "",
+    }),
   );
 }
 

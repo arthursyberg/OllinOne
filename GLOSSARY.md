@@ -114,6 +114,10 @@ _Avoid_: Repository, target, backup location
 The weekly proof that a **Backup Destination**'s backups can be read back: the **Hub** checks the destination's integrity, restores a sampled **App**'s **App Data** from its latest backup into a scratch area and checks it, without touching the **App** itself. A failed **Test Restore** is an **Alert**.
 _Avoid_: Restore test, backup verification, drill
 
+**Hub Restore**:
+Bringing a whole **Hub** back from a **Backup Destination** onto a freshly installed **Core**, after the machine it ran on died: an **Admin** chooses it in first-run setup instead of creating the first **Admin**, with the backup key from the **Recovery Kit**. **Users**, settings, installed **Apps** with their **App Data**, kept **App Data** of **Uninstalled** **Apps**, secrets and the **Hub**'s certificate authority all come back, and every **App** erases deleted **Users** again.
+_Avoid_: Disaster recovery, full restore, migration
+
 **Purge**:
 Permanently destroying an **App**'s **App Data**, either while it is **Uninstalled** or later, for an **App** that was **Uninstalled** with its data kept.
 _Avoid_: Wipe, delete data

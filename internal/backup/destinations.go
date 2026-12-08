@@ -284,6 +284,10 @@ type repository struct {
 	// broken says why the destination's saved settings cannot be used;
 	// every backup to it and test of it fails with this.
 	broken error
+	// keyFile names the file in the Hub's keys folder that holds the
+	// repository's password, when it is not the backup key: a key an
+	// Admin typed to restore a whole Hub.
+	keyFile string
 }
 
 // redact keeps r's secret out of err's message, should restic or Docker

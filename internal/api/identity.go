@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arthursyberg/OllinOne/internal/backup"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 )
 
@@ -34,6 +35,7 @@ func (s *server) routesIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+Prefix+"/setup", s.getSetup)
 	mux.HandleFunc("POST "+Prefix+"/setup", s.homeOnly(s.startSetup))
 	mux.HandleFunc("POST "+Prefix+"/setup/complete", s.homeOnly(s.completeSetup))
+	mux.HandleFunc("POST "+Prefix+"/setup/restore", s.homeOnly(s.restoreHub))
 	mux.HandleFunc("POST "+Prefix+"/session", s.signIn)
 	mux.HandleFunc("GET "+Prefix+"/session", s.signedIn(s.getSession))
 	mux.HandleFunc("DELETE "+Prefix+"/session", s.signOut)
@@ -107,10 +109,23 @@ func (s *server) getSetup(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{
+	out := map[string]any{
 		"open":        open,
 		"homeNetwork": s.Home.FromHome(r, s.Proxies),
-	})
+	}
+	if s.canRestoreHub() {
+		out["canRestore"] = true
+		out["filesystems"] = backup.Filesystems
+		st, err := s.Backup.HubRestoreStatus()
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if st != nil {
+			out["restore"] = st
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 type credentials struct {
@@ -121,6 +136,10 @@ type credentials struct {
 func (s *server) startSetup(w http.ResponseWriter, r *http.Request) {
 	var in credentials
 	if !readJSON(w, r, &in) {
+		return
+	}
+	if s.Backup != nil && s.Backup.HubRestorePending() {
+		writeError(w, http.StatusConflict, "restoring", "the Hub is being restored from a backup")
 		return
 	}
 	p, err := s.Identity.StartSetup(r.Context(), in.Username, in.Password)

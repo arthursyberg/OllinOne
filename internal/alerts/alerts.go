@@ -42,6 +42,10 @@ const (
 	// Destination, or the test restore from it, failed. Subject: the
 	// destination.
 	TestRestoreFailed Kind = "test_restore_failed"
+	// RestoreFailed: restoring a whole Hub could not bring an App, or its
+	// kept App Data, back. Subject: the App's id. A later restore of that
+	// App clears it.
+	RestoreFailed Kind = "restore_failed"
 )
 
 // Alert is one open problem.

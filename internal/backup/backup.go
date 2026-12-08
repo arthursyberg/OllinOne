@@ -14,6 +14,9 @@
 //     installed Apps, secrets, the certificate authority) and the key that
 //     seals secrets.
 //
+// It also restores a whole Hub onto a freshly installed Core, from a
+// destination and the Recovery Kit's backup key (see hubrestore.go).
+//
 // Databases are dumped first, into a staging area, and the snapshot of
 // staging area and file storage is taken after, in one restic run, so a
 // restore gets databases, files and secrets that belong together.
@@ -456,9 +459,13 @@ func (b *Backup) resticOn(ctx context.Context, r repository, mounts []volumeMoun
 		all = append(all, volumeMount{Volume: r.volume, Target: repoMount})
 	}
 	all = append(all, mounts...)
+	keyFile := filepath.Base(b.cfg.KeyFile)
+	if r.keyFile != "" {
+		keyFile = r.keyFile
+	}
 	env := append([]string{
 		"RESTIC_REPOSITORY=" + r.location,
-		"RESTIC_PASSWORD_FILE=" + keysMount + "/" + filepath.Base(b.cfg.KeyFile),
+		"RESTIC_PASSWORD_FILE=" + keysMount + "/" + keyFile,
 	}, r.env...)
 	return b.docker.runRestic(ctx, env, all, r.network, append([]string{"--no-cache"}, args...)...)
 }

@@ -76,6 +76,10 @@ type Deps struct {
 	// RemoteAccess is remote access through Cloudflare Tunnel; nil means
 	// the Hub offers none.
 	RemoteAccess *remoteaccess.Service
+	// Restart ends the Hub so Docker starts it again, as a whole-Hub
+	// restore needs. Nil means the Hub cannot restore a backup of a whole
+	// Hub.
+	Restart func()
 	// Ready reports whether the Hub can serve: the health endpoint fails
 	// until it returns nil, and the Core rolls back an update whose Hub
 	// never gets there. Nil means always ready.

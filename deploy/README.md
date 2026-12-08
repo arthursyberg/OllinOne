@@ -61,6 +61,13 @@ or `/etc/hosts`). On a fresh Hub, first-run setup creates the first Admin.
   sampled App from its latest backup: its dumps load into a scratch database,
   its secrets open, and its files restore into a scratch volume that restic
   verifies.
+- **Restoring a whole Hub** onto a fresh Core is offered in first-run setup,
+  in place of creating the first Admin: with the backup encryption key from
+  the Recovery Kit and the drive, share or bucket the Hub backed up to, the
+  Hub restarts, loads the latest backup's state (database, secrets key,
+  backup key) before anything reads it, then makes every App's databases and
+  volumes again, restores their App Data and starts the installed Apps (see
+  `docs/adr/0011-a-whole-hub-restore-restarts-the-hub.md`).
 
 ## Settings
 

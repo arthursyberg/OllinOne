@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/internal/secrets"
 )
@@ -52,6 +53,21 @@ func (b *Backup) RestoreThrough(ctx context.Context, backupID, appID string, thr
 	if !slices.Contains(snap.Apps, appID) {
 		return ErrAppNotInBackup
 	}
+	if err := b.restoreFrom(ctx, b.hubDisk(), snap, appID, through); err != nil {
+		return err
+	}
+	// A whole-Hub restore that could not bring this App back said so.
+	if b.alerts != nil {
+		if err := b.alerts.Clear(ctx, alerts.RestoreFailed, appID); err != nil {
+			b.log.Error("clearing an App's restore Alert", "app", appID, "err", err)
+		}
+	}
+	return nil
+}
+
+// restoreFrom puts the App's App Data back as it was in snap, read from
+// the attached repository r, through through.
+func (b *Backup) restoreFrom(ctx context.Context, r repository, snap Snapshot, appID string, through RestoreFunc) error {
 	inventory, err := b.data.Inventory(ctx)
 	if err != nil {
 		return err
@@ -73,7 +89,7 @@ func (b *Backup) RestoreThrough(ctx context.Context, backupID, appID string, thr
 	if err != nil {
 		return err
 	}
-	res, err := b.restic(ctx, []volumeMount{{Volume: stagingVolume, Subpath: "restore", Target: restoreMount}},
+	res, err := b.resticOn(ctx, r, []volumeMount{{Volume: stagingVolume, Subpath: "restore", Target: restoreMount}},
 		"restore", snap.ID+":"+root+"/apps/"+appID+"/data", "--target", restoreMount)
 	if err == nil {
 		err = res.err("restore")
@@ -85,7 +101,7 @@ func (b *Backup) RestoreThrough(ctx context.Context, backupID, appID string, thr
 	if err != nil {
 		return err
 	}
-	backedUp, err := b.backedUpStorage(ctx, snap.ID, appID)
+	backedUp, err := b.backedUpStorage(ctx, r, snap.ID, appID)
 	if err != nil {
 		return err
 	}
@@ -136,7 +152,7 @@ func (b *Backup) RestoreThrough(ctx context.Context, backupID, appID string, thr
 			if !slices.Contains(backedUp, st.Name) {
 				continue
 			}
-			res, err := b.restic(ctx, []volumeMount{{Volume: st.Volume, Target: targetMount}},
+			res, err := b.resticOn(ctx, r, []volumeMount{{Volume: st.Volume, Target: targetMount}},
 				"restore", snap.ID+":"+root+"/apps/"+appID+"/files/"+st.Name, "--target", targetMount, "--delete")
 			if err == nil {
 				err = res.err("restore")
@@ -185,8 +201,8 @@ func readSaved(dir string) ([]secrets.Sealed, error) {
 
 // backedUpStorage reads which storage areas of the App the backup holds,
 // from its backup.json.
-func (b *Backup) backedUpStorage(ctx context.Context, id, appID string) ([]string, error) {
-	res, err := b.restic(ctx, nil, "dump", id, root+"/backup.json")
+func (b *Backup) backedUpStorage(ctx context.Context, r repository, id, appID string) ([]string, error) {
+	res, err := b.resticOn(ctx, r, nil, "dump", id, root+"/backup.json")
 	if err == nil {
 		err = res.err("dump")
 	}

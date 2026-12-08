@@ -97,8 +97,10 @@ func install(console *installer.Console, answersPath string) (unattended bool, e
 	if err != nil {
 		return unattended, err
 	}
-	done(out, a, res)
+	// The marker goes out before the closing screen: the serial console
+	// is slow, and output still queued when the machine powers off is lost.
 	fmt.Fprintf(serial(), "OLLINONE-INSTALL-OK %s\n", res.URL)
+	done(out, a, res)
 
 	if unattended {
 		exec.Command("systemctl", string(a.Finish)).Run()

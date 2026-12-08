@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/arthursyberg/OllinOne/internal/sources"
 )
 
 // config is the Hub's configuration, read from OLLINONE_* environment
@@ -32,9 +34,13 @@ type config struct {
 	// health check (a Go duration such as 3m).
 	AppStartTimeout time.Duration
 	// OLLINONE_OFFICIAL_SOURCE and OLLINONE_COMMUNITY_SOURCE: Git URLs of
-	// the Sources; either may be empty.
+	// the Sources. They default to the fixed addresses OllinOne publishes
+	// them at; "off" leaves a Source out (empty here).
 	OfficialSource  string
 	CommunitySource string
+	// OLLINONE_SOURCES_REFRESH_INTERVAL: how often the Hub fetches the
+	// Sources again (a Go duration such as 1h).
+	SourcesRefreshInterval time.Duration
 	// OLLINONE_SOURCES_CACHE: where Sources are cloned.
 	SourcesCache string
 
@@ -96,8 +102,8 @@ func loadConfig(getenv func(string) string) (config, error) {
 		CaddyHTTPS:          get("OLLINONE_CADDY_HTTPS", "caddy:443"),
 		Instance:            get("OLLINONE_INSTANCE", "ollinone"),
 		AppDomain:           get("OLLINONE_APP_DOMAIN", ""),
-		OfficialSource:      get("OLLINONE_OFFICIAL_SOURCE", ""),
-		CommunitySource:     get("OLLINONE_COMMUNITY_SOURCE", ""),
+		OfficialSource:      sourceURL(get("OLLINONE_OFFICIAL_SOURCE", sources.OfficialURL)),
+		CommunitySource:     sourceURL(get("OLLINONE_COMMUNITY_SOURCE", sources.CommunityURL)),
 		SourcesCache:        get("OLLINONE_SOURCES_CACHE", "/tmp/ollinone-sources"),
 		HubUpstream:         get("OLLINONE_HUB_UPSTREAM", "hub:8080"),
 		PKIDir:              get("OLLINONE_PKI_DIR", "/pki"),
@@ -120,6 +126,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return c, errors.New("OLLINONE_CHECK_INTERVAL is not a duration such as 30s")
 	}
 	c.CheckInterval = interval
+	refresh, err := time.ParseDuration(get("OLLINONE_SOURCES_REFRESH_INTERVAL", "1h"))
+	if err != nil || refresh <= 0 {
+		return c, errors.New("OLLINONE_SOURCES_REFRESH_INTERVAL is not a duration such as 1h")
+	}
+	c.SourcesRefreshInterval = refresh
 	percent, err := strconv.ParseFloat(get("OLLINONE_DISK_ALERT_PERCENT", "90"), 64)
 	if err != nil || percent <= 0 || percent > 100 {
 		return c, errors.New("OLLINONE_DISK_ALERT_PERCENT is not a percentage such as 90")
@@ -144,6 +155,14 @@ func loadConfig(getenv func(string) string) (config, error) {
 		c.HubName = c.HubHosts[0]
 	}
 	return c, nil
+}
+
+// sourceURL turns a Source setting into its URL: "off" means none.
+func sourceURL(v string) string {
+	if strings.EqualFold(v, "off") {
+		return ""
+	}
+	return v
 }
 
 func splitList(s string) []string {

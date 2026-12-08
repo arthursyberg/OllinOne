@@ -84,11 +84,34 @@ export interface ShopApp {
   license: string;
   author: string;
   source: "official" | "community";
+  // unreviewed marks an App from the Community Source, which the OllinOne
+  // team has not reviewed.
+  unreviewed: boolean;
+  // icon and screenshots are Hub addresses of the package's images.
+  icon: string;
+  screenshots: string[];
+  needs: AppNeeds;
+  // sisterApp is set when the App has a phone app, connected by Pairing.
+  sisterApp: { appStore?: string; playStore?: string } | null;
   installed: boolean;
   // keptData: installing it picks up the App Data it kept when it was
   // Uninstalled.
   keptData: boolean;
   settings: AppSetting[];
+}
+
+// AppNeeds is the App Data an App needs from the Hub.
+export interface AppNeeds {
+  databases: { name: string; engine: string }[];
+  storage: string[];
+  secrets: string[];
+}
+
+// ShopQuery narrows the Shop; empty fields match everything.
+export interface ShopQuery {
+  q?: string;
+  category?: string;
+  source?: "" | "official" | "community";
 }
 
 // AppSetting is a setting the App Package asks the Admin to fill in.
@@ -211,7 +234,14 @@ export const api = {
   updates: () => call<Updates>("GET", "/updates"),
   alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
 
-  shop: () => call<{ apps: ShopApp[] }>("GET", "/shop"),
+  shop: (query: ShopQuery = {}) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) if (v) params.set(k, v);
+    const qs = params.toString();
+    return call<{ apps: ShopApp[]; categories: string[] }>("GET", "/shop" + (qs ? "?" + qs : ""));
+  },
+  shopApp: (id: string) => call<{ app: ShopApp }>("GET", `/shop/${encodeURIComponent(id)}`),
+  refreshShop: () => call<{ apps: ShopApp[]; categories: string[] }>("POST", "/shop/refresh"),
   // apps are the Apps the signed-in User may open; allApps every installed
   // App, for Admins.
   apps: () => call<{ apps: InstalledApp[] }>("GET", "/apps"),

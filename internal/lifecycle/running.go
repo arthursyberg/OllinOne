@@ -90,14 +90,14 @@ func (l *Lifecycle) installed(ctx context.Context, appID string) (installedApp, 
 }
 
 func (l *Lifecycle) queryInstalled(ctx context.Context, where string, args ...any) ([]installedApp, error) {
-	rows, err := l.db.Query(ctx, `SELECT id, name, version, source, host, coalesce(health_check, ''), stopped
+	rows, err := l.db.Query(ctx, `SELECT id, name, version, source, host, coalesce(health_check, ''), stopped, sister_app
 		FROM apps WHERE state = 'installed' `+where+` ORDER BY name, id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (installedApp, error) {
 		var a installedApp
-		err := r.Scan(&a.ID, &a.Name, &a.Version, &a.Source, &a.host, &a.healthCheck, &a.stopped)
+		err := r.Scan(&a.ID, &a.Name, &a.Version, &a.Source, &a.host, &a.healthCheck, &a.stopped, &a.SisterApp)
 		a.URL = "https://" + a.host
 		return a, err
 	})

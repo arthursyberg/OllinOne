@@ -18,6 +18,9 @@
 // refused at Approve, before reaching the App, and from the moment an
 // Admin restricts them out, tokens the App already holds for them stop
 // working (no new tokens, no refresh, no userinfo or introspection).
+//
+// An App's Sister App is a second, public client of the same App, which
+// may only refresh tokens; Pairing gives it its first one (see phone.go).
 package oidcprovider
 
 import (

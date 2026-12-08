@@ -80,6 +80,9 @@ func (s *storage) CreateAuthRequest(ctx context.Context, r *oidc.AuthRequest, _ 
 	if r.ResponseMode != "" && r.ResponseMode != oidc.ResponseModeQuery {
 		return nil, oidc.ErrInvalidRequest().WithDescription("only response_mode=query is supported")
 	}
+	if _, phone := appOfClient(r.ClientID); phone {
+		return nil, oidc.ErrUnauthorizedClient().WithDescription("a Sister App connects by Pairing")
+	}
 	// Forget sign-ins that were never finished.
 	if _, err := s.db.Exec(ctx, `DELETE FROM oidc_auth_requests WHERE expires_at < now()`); err != nil {
 		return nil, err
@@ -150,13 +153,22 @@ func (s *storage) CreateAccessToken(ctx context.Context, r op.TokenRequest) (str
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	return s.insertAccessToken(ctx, s.db, clientOf(r), userID, nil, r.GetScopes(), r.GetAudience())
+	appID, phone := appOfClient(clientOf(r))
+	if phone {
+		return "", time.Time{}, oidc.ErrUnauthorizedClient().WithDescription("a Sister App connects by Pairing")
+	}
+	return s.insertAccessToken(ctx, s.db, appID, userID, nil, nil, r.GetScopes(), r.GetAudience())
 }
 
-func (s *storage) insertAccessToken(ctx context.Context, db interface {
+type queryRower interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}, clientID string, userID int64, refreshID *string, scopes, audience []string) (string, time.Time, error) {
-	if err := s.checkAllowed(ctx, clientID, userID); err != nil {
+}
+
+// insertAccessToken stores a new access token of appID's, issued along
+// with refresh token refreshID and to device deviceID, if any.
+func (s *storage) insertAccessToken(ctx context.Context, db queryRower, appID string, userID int64,
+	refreshID *string, deviceID *int64, scopes, audience []string) (string, time.Time, error) {
+	if err := s.checkAllowed(ctx, appID, userID); err != nil {
 		if errors.Is(err, ErrNotAllowed) {
 			return "", time.Time{}, oidc.ErrInvalidGrant().WithDescription("%s", err.Error())
 		}
@@ -165,24 +177,43 @@ func (s *storage) insertAccessToken(ctx context.Context, db interface {
 	id := newID()
 	var exp time.Time
 	err := db.QueryRow(ctx, `INSERT INTO oidc_access_tokens
-			(id, client_id, user_id, refresh_token_id, scopes, audience, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7)) RETURNING expires_at`,
-		id, clientID, userID, refreshID, scopes, nonNil(audience), accessTokenLifetime.Seconds()).Scan(&exp)
+			(id, client_id, user_id, refresh_token_id, device_id, scopes, audience, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8)) RETURNING expires_at`,
+		id, appID, userID, refreshID, deviceID, scopes, nonNil(audience), accessTokenLifetime.Seconds()).Scan(&exp)
 	if err != nil {
 		return "", time.Time{}, err
 	}
 	return id, exp, nil
 }
 
+// insertRefreshToken stores a new refresh token of appID's, bound to
+// device deviceID if it is a Sister App's, and returns its id and the
+// token itself.
+func insertRefreshToken(ctx context.Context, tx pgx.Tx, appID string, userID int64, deviceID *int64,
+	scopes, audience, amr []string, authTime time.Time) (string, string, error) {
+	id, token := newID(), newSecret()
+	_, err := tx.Exec(ctx, `INSERT INTO oidc_refresh_tokens
+			(id, token_hash, client_id, user_id, device_id, scopes, audience, amr, auth_time, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(secs => $10))`,
+		id, hash(token), appID, userID, deviceID, scopes, nonNil(audience), nonNil(amr),
+		authTime, refreshTokenLifetime.Seconds())
+	if err != nil {
+		return "", "", err
+	}
+	return id, token, nil
+}
+
 // CreateAccessAndRefreshTokens issues an access token and a refresh token.
 // On a refresh it rotates: the presented refresh token, and the access
-// tokens issued with it, stop working.
+// tokens issued with it, stop working. A Sister App's refresh keeps its
+// tokens bound to its device, and an App and its Sister App can never use
+// each other's refresh tokens.
 func (s *storage) CreateAccessAndRefreshTokens(ctx context.Context, r op.TokenRequest, current string) (string, string, time.Time, error) {
 	userID, err := parseSubject(r.GetSubject())
 	if err != nil {
 		return "", "", time.Time{}, err
 	}
-	clientID := clientOf(r)
+	appID, phone := appOfClient(clientOf(r))
 	var amr []string
 	authTime := time.Now()
 	switch req := r.(type) {
@@ -194,27 +225,31 @@ func (s *storage) CreateAccessAndRefreshTokens(ctx context.Context, r op.TokenRe
 	var accessID, refresh string
 	var exp time.Time
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var deviceID *int64
 		if current != "" {
-			tag, err := tx.Exec(ctx, `DELETE FROM oidc_refresh_tokens
-				WHERE token_hash = $1 AND client_id = $2 AND expires_at > now()`, hash(current), clientID)
+			err := tx.QueryRow(ctx, `DELETE FROM oidc_refresh_tokens
+				WHERE token_hash = $1 AND client_id = $2 AND (device_id IS NOT NULL) = $3 AND expires_at > now()
+				RETURNING device_id`, hash(current), appID, phone).Scan(&deviceID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return op.ErrInvalidRefreshToken
+			}
 			if err != nil {
 				return err
 			}
-			if tag.RowsAffected() == 0 {
-				return op.ErrInvalidRefreshToken
+			if deviceID != nil {
+				if _, err := tx.Exec(ctx, `UPDATE devices SET last_seen_at = now() WHERE id = $1`, *deviceID); err != nil {
+					return err
+				}
 			}
+		} else if phone {
+			return op.ErrInvalidRefreshToken
 		}
-		refresh = newSecret()
-		refreshID := newID()
-		if _, err := tx.Exec(ctx, `INSERT INTO oidc_refresh_tokens
-				(id, token_hash, client_id, user_id, scopes, audience, amr, auth_time, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9))`,
-			refreshID, hash(refresh), clientID, userID, r.GetScopes(), nonNil(r.GetAudience()), nonNil(amr),
-			authTime, refreshTokenLifetime.Seconds()); err != nil {
+		refreshID, token, err := insertRefreshToken(ctx, tx, appID, userID, deviceID, r.GetScopes(), r.GetAudience(), amr, authTime)
+		if err != nil {
 			return err
 		}
-		var err error
-		accessID, exp, err = s.insertAccessToken(ctx, tx, clientID, userID, &refreshID, r.GetScopes(), r.GetAudience())
+		refresh = token
+		accessID, exp, err = s.insertAccessToken(ctx, tx, appID, userID, &refreshID, deviceID, r.GetScopes(), r.GetAudience())
 		return err
 	})
 	if err != nil {
@@ -224,8 +259,10 @@ func (s *storage) CreateAccessAndRefreshTokens(ctx context.Context, r op.TokenRe
 }
 
 // refreshRequest is a stored refresh token, as op.RefreshTokenRequest.
+// A Sister App's (deviceID set) belongs to the Sister App's client.
 type refreshRequest struct {
-	clientID string
+	appID    string
+	deviceID *int64
 	userID   int64
 	scopes   []string
 	audience []string
@@ -233,37 +270,50 @@ type refreshRequest struct {
 	authTime time.Time
 }
 
-func (r *refreshRequest) GetAMR() []string            { return r.amr }
-func (r *refreshRequest) GetAudience() []string       { return r.audience }
-func (r *refreshRequest) GetAuthTime() time.Time      { return r.authTime }
-func (r *refreshRequest) GetClientID() string         { return r.clientID }
+func (r *refreshRequest) GetAMR() []string       { return r.amr }
+func (r *refreshRequest) GetAudience() []string  { return r.audience }
+func (r *refreshRequest) GetAuthTime() time.Time { return r.authTime }
+func (r *refreshRequest) GetClientID() string {
+	if r.deviceID != nil {
+		return PhoneClientID(r.appID)
+	}
+	return r.appID
+}
 func (r *refreshRequest) GetScopes() []string         { return r.scopes }
 func (r *refreshRequest) GetSubject() string          { return subject(r.userID) }
 func (r *refreshRequest) SetCurrentScopes(s []string) { r.scopes = s }
 
 func (s *storage) TokenRequestByRefreshToken(ctx context.Context, token string) (op.RefreshTokenRequest, error) {
 	r := &refreshRequest{}
-	err := s.db.QueryRow(ctx, `SELECT client_id, user_id, scopes, audience, amr, auth_time
+	err := s.db.QueryRow(ctx, `SELECT client_id, device_id, user_id, scopes, audience, amr, auth_time
 		FROM oidc_refresh_tokens WHERE token_hash = $1 AND expires_at > now()`, hash(token)).
-		Scan(&r.clientID, &r.userID, &r.scopes, &r.audience, &r.amr, &r.authTime)
+		Scan(&r.appID, &r.deviceID, &r.userID, &r.scopes, &r.audience, &r.amr, &r.authTime)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, op.ErrInvalidRefreshToken
 	}
 	return r, err
 }
 
-// TerminateSession signs the User out of one App: every token the App
-// holds for them stops working.
+// TerminateSession signs the User out of one App in the browser: every
+// token the App holds for them stops working. Their connected phones stay
+// connected; a phone is disconnected only from the Hub's device list or by
+// revoking its own refresh token.
 func (s *storage) TerminateSession(ctx context.Context, userID, clientID string) error {
 	id, err := parseSubject(userID)
 	if err != nil {
 		return err
 	}
+	appID, phone := appOfClient(clientID)
+	if phone {
+		return nil
+	}
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM oidc_access_tokens WHERE user_id = $1 AND client_id = $2`, id, clientID); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM oidc_access_tokens
+			WHERE user_id = $1 AND client_id = $2 AND device_id IS NULL`, id, appID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM oidc_refresh_tokens WHERE user_id = $1 AND client_id = $2`, id, clientID)
+		_, err := tx.Exec(ctx, `DELETE FROM oidc_refresh_tokens
+			WHERE user_id = $1 AND client_id = $2 AND device_id IS NULL`, id, appID)
 		return err
 	})
 }
@@ -271,8 +321,10 @@ func (s *storage) TerminateSession(ctx context.Context, userID, clientID string)
 func (s *storage) GetRefreshTokenInfo(ctx context.Context, clientID, token string) (string, string, error) {
 	var userID int64
 	var id string
+	appID, phone := appOfClient(clientID)
 	err := s.db.QueryRow(ctx, `SELECT user_id, id FROM oidc_refresh_tokens
-		WHERE token_hash = $1 AND client_id = $2`, hash(token), clientID).Scan(&userID, &id)
+		WHERE token_hash = $1 AND client_id = $2 AND (device_id IS NOT NULL) = $3`, hash(token), appID, phone).
+		Scan(&userID, &id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", op.ErrInvalidRefreshToken
 	}
@@ -284,14 +336,25 @@ func (s *storage) GetRefreshTokenInfo(ctx context.Context, clientID, token strin
 
 // RevokeToken revokes an access token (by its id) or a refresh token (by
 // its id, as GetRefreshTokenInfo gave it), with the access tokens issued
-// alongside it. Revoking an unknown token succeeds, as RFC 7009 asks.
+// alongside it. A Sister App revoking its refresh token disconnects its
+// device: it is how the phone app signs out. Revoking an unknown token
+// succeeds, as RFC 7009 asks.
 func (s *storage) RevokeToken(ctx context.Context, idOrToken, _ string, clientID string) *oidc.Error {
+	appID, phone := appOfClient(clientID)
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM oidc_access_tokens WHERE id = $1 AND client_id = $2`, idOrToken, clientID); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM oidc_access_tokens
+			WHERE id = $1 AND client_id = $2 AND (device_id IS NOT NULL) = $3`, idOrToken, appID, phone); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM oidc_refresh_tokens WHERE (id = $1 OR token_hash = $2) AND client_id = $3`,
-			idOrToken, hash(idOrToken), clientID)
+		if phone {
+			_, err := tx.Exec(ctx, `DELETE FROM devices WHERE id IN (SELECT device_id FROM oidc_refresh_tokens
+				WHERE (id = $1 OR token_hash = $2) AND client_id = $3 AND device_id IS NOT NULL)`,
+				idOrToken, hash(idOrToken), appID)
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM oidc_refresh_tokens
+			WHERE (id = $1 OR token_hash = $2) AND client_id = $3 AND device_id IS NULL`,
+			idOrToken, hash(idOrToken), appID)
 		return err
 	})
 	if err != nil {
@@ -313,6 +376,19 @@ func (s *storage) KeySet(context.Context) ([]op.Key, error) {
 }
 
 func (s *storage) GetClientByClientID(ctx context.Context, clientID string) (op.Client, error) {
+	if appID, phone := appOfClient(clientID); phone {
+		// Only an installed App that declares a Sister App has one.
+		var ok bool
+		err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM apps JOIN oidc_clients USING (id)
+			WHERE id = $1 AND state = 'installed' AND sister_app IS NOT NULL)`, appID).Scan(&ok)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("oidcprovider: no client %q", clientID)
+		}
+		return &phoneClient{appID: appID}, nil
+	}
 	c := &client{loginURL: s.loginURL}
 	err := s.db.QueryRow(ctx, `SELECT id, redirect_uris FROM oidc_clients WHERE id = $1`, clientID).
 		Scan(&c.id, &c.redirectURIs)
@@ -323,6 +399,9 @@ func (s *storage) GetClientByClientID(ctx context.Context, clientID string) (op.
 }
 
 func (s *storage) AuthorizeClientIDSecret(ctx context.Context, clientID, secret string) error {
+	if _, phone := appOfClient(clientID); phone {
+		return oidc.ErrInvalidClient().WithDescription("a Sister App has no secret")
+	}
 	var want []byte
 	err := s.db.QueryRow(ctx, `SELECT secret_hash FROM oidc_clients WHERE id = $1`, clientID).Scan(&want)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (secret == "" || !equal(hash(secret), want))) {
@@ -338,6 +417,7 @@ func (s *storage) SetUserinfoFromScopes(ctx context.Context, info *oidc.UserInfo
 // accessToken is a live access token, as stored.
 type accessToken struct {
 	clientID string
+	deviceID *int64
 	scopes   []string
 	audience []string
 	expires  time.Time
@@ -351,9 +431,9 @@ func (s *storage) accessToken(ctx context.Context, tokenID, sub string) (accessT
 	if err != nil {
 		return t, err
 	}
-	err = s.db.QueryRow(ctx, `SELECT client_id, scopes, audience, expires_at FROM oidc_access_tokens
+	err = s.db.QueryRow(ctx, `SELECT client_id, device_id, scopes, audience, expires_at FROM oidc_access_tokens
 		WHERE id = $1 AND user_id = $2 AND expires_at > now()`, tokenID, userID).
-		Scan(&t.clientID, &t.scopes, &t.audience, &t.expires)
+		Scan(&t.clientID, &t.deviceID, &t.scopes, &t.audience, &t.expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, errors.New("oidcprovider: the access token is invalid or expired")
 	}
@@ -402,7 +482,11 @@ func (s *storage) SetIntrospectionFromToken(ctx context.Context, in *oidc.Intros
 	in.SetUserInfo(&info)
 	in.Active = true
 	in.Scope = t.scopes
+	// Tokens a Sister App presents to its App say so.
 	in.ClientID = t.clientID
+	if t.deviceID != nil {
+		in.ClientID = PhoneClientID(t.clientID)
+	}
 	in.Audience = t.audience
 	in.Expiration = oidc.FromTime(t.expires)
 	return nil

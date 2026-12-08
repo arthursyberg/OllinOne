@@ -6,6 +6,7 @@ import {
   type AppRestriction,
   type AppSetting,
   type AppStatus,
+  type Device,
   type InstalledApp,
   type KeptData,
   type Link,
@@ -378,10 +379,22 @@ function showHome(user: User) {
     .apps()
     .then(({ apps: list }) => {
       if (list.length === 0) {
-        apps.replaceWith(h("p", {}, user.role === "admin" ? "No Apps yet. Install some from the Shop." : "No Apps yet."));
+        apps.replaceWith(
+          h("p", {}, user.role === "admin" ? "No Apps yet. Install some from the Shop." : "No Apps yet."),
+        );
         return;
       }
-      apps.append(...list.map((a) => h("li", {}, h("a", { href: a.url }, a.name))));
+      apps.append(
+        ...list.map((a) => {
+          const item = h("li", {}, h("a", { href: a.url }, a.name));
+          if (a.sisterApp) {
+            const connect = h("button", { type: "button" }, "Connect phone");
+            connect.addEventListener("click", () => showConnectPhone(user, a));
+            item.append(" ", connect);
+          }
+          return item;
+        }),
+      );
     })
     .catch((err) => apps.replaceWith(h("p", { class: "error" }, errorText(err))));
   if (user.role === "admin" && user.secondFactor) {
@@ -790,7 +803,7 @@ async function showShop(user: User) {
 
 // qrSvg draws a QR code as SVG elements (no images, which the Hub's
 // content security policy keeps to its own origin).
-function qrSvg(text: string): SVGSVGElement {
+function qrSvg(text: string, label: string): SVGSVGElement {
   const qr = qrcode(0, "M");
   qr.addData(text);
   qr.make();
@@ -800,7 +813,7 @@ function qrSvg(text: string): SVGSVGElement {
   svg.setAttribute("viewBox", `-4 -4 ${n + 8} ${n + 8}`);
   svg.setAttribute("class", "qr");
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "QR code for your authenticator app");
+  svg.setAttribute("aria-label", label);
   const bg = document.createElementNS(ns, "rect");
   for (const [k, v] of Object.entries({ x: "-4", y: "-4", width: `${n + 8}`, height: `${n + 8}`, fill: "#fff" }))
     bg.setAttribute(k, v);
@@ -814,6 +827,103 @@ function qrSvg(text: string): SVGSVGElement {
     }
   }
   return svg;
+}
+
+// showConnectPhone pairs the User's phone with an App: its Sister App
+// scans a QR code holding the Hub's address and a one-time code that works
+// for five minutes. The page watches the User's phones and says when the
+// new one has connected.
+async function showConnectPhone(user: User, installed: InstalledApp) {
+  const sister = installed.sisterApp!;
+  const error = h("p", { class: "error", role: "alert" });
+  const area = h("div", {});
+  const stores: (Node | string)[] = [];
+  if (sister.stores.appStore) stores.push(h("a", { href: sister.stores.appStore, rel: "noopener" }, "App Store"));
+  if (sister.stores.playStore) {
+    if (stores.length) stores.push(" or ");
+    stores.push(h("a", { href: sister.stores.playStore, rel: "noopener" }, "Google Play"));
+  }
+  const back = h("button", { type: "button" }, "Back to Apps");
+  back.addEventListener("click", () => showHome(user));
+  show(
+    nav(user, "home"),
+    h("h2", {}, `Connect your phone to ${installed.name}`),
+    h(
+      "ol",
+      {},
+      h("li", {}, `Install the ${installed.name} phone app from `, ...stores, "."),
+      h("li", {}, "Open it and scan this code."),
+    ),
+    area,
+    error,
+    h("p", { class: "actions" }, back),
+  );
+
+  let known: Set<number>;
+  try {
+    known = new Set((await api.devices()).devices.map((d) => d.id));
+  } catch (err) {
+    error.textContent = errorText(err);
+    return;
+  }
+  const newCode = async () => {
+    error.textContent = "";
+    const code = await api.startPairing(installed.id);
+    const expires = new Date(code.expiresAt);
+    area.replaceChildren(
+      qrSvg(code.uri, `QR code to connect your phone to ${installed.name}`),
+      h(
+        "p",
+        {},
+        `This code works once, until ${expires.toLocaleTimeString()}. Anyone who scans it is signed in as you, so only show it to your own phone.`,
+      ),
+    );
+    watch(expires);
+  };
+  let timer: number | undefined;
+  const watch = (expires: Date) => {
+    window.clearTimeout(timer);
+    const tick = async () => {
+      if (!area.isConnected) return; // the User went elsewhere
+      try {
+        const connected = (await api.devices()).devices.find((d) => d.appId === installed.id && !known.has(d.id));
+        if (connected) {
+          area.replaceChildren(h("p", { class: "notice" }, `Connected ${connected.name}. You can close this page.`));
+          return;
+        }
+      } catch {
+        // Try again on the next tick.
+      }
+      if (Date.now() >= expires.getTime()) {
+        area.replaceChildren(h("p", {}, "This code has expired."), button("Make a new code", newCode, error));
+        return;
+      }
+      timer = window.setTimeout(tick, 2000);
+    };
+    timer = window.setTimeout(tick, 2000);
+  };
+  try {
+    await newCode();
+  } catch (err) {
+    error.textContent = errorText(err);
+  }
+}
+
+// deviceList lists connected phones, each with a Disconnect button.
+function deviceList(devices: Device[], disconnect: (d: Device) => Promise<void>, error: HTMLElement): HTMLElement {
+  if (devices.length === 0) return h("p", {}, "No phones connected.");
+  return h(
+    "ul",
+    { class: "list" },
+    ...devices.map((d) =>
+      h(
+        "li",
+        {},
+        h("span", {}, `${d.name} · ${d.appName} · connected ${when(d.connectedAt)} · last used ${when(d.lastSeenAt)}`),
+        button("Disconnect", () => disconnect(d), error),
+      ),
+    ),
+  );
 }
 
 async function refreshUser(): Promise<User> {
@@ -853,7 +963,7 @@ async function showSecurity(user: User) {
           const e = await api.startSecondFactor();
           secondFactor.replaceChildren(
             h("p", {}, "Scan this with your authenticator app, or type the key in by hand:"),
-            qrSvg(e.uri),
+            qrSvg(e.uri, "QR code for your authenticator app"),
             h("pre", { class: "code" }, e.secret.replace(/(.{4})/g, "$1 ").trim()),
             form([field("Code the app now shows", "code", "text", "one-time-code")], "Turn on", async (d) => {
               await api.confirmSecondFactor(String(d.get("code")));
@@ -868,7 +978,16 @@ async function showSecurity(user: User) {
   }
 
   const sessionsError = h("p", { class: "error", role: "alert" });
-  const { sessions } = await api.sessions();
+  const [{ sessions }, { devices }] = await Promise.all([api.sessions(), api.devices()]);
+  const devicesError = h("p", { class: "error", role: "alert" });
+  const phones = deviceList(
+    devices,
+    async (d) => {
+      await api.disconnectDevice(d.id);
+      showSecurity(user);
+    },
+    devicesError,
+  );
   const sessionList = h(
     "ul",
     { class: "list" },
@@ -902,6 +1021,10 @@ async function showSecurity(user: User) {
     h("h2", {}, "Where you are signed in"),
     sessionList,
     sessionsError,
+    h("h2", {}, "Connected phones"),
+    h("p", {}, "Disconnecting a phone signs its app out at once. Connect one from an App on the Home page."),
+    phones,
+    devicesError,
     h("h2", {}, "Change your password"),
     h("p", {}, "This signs you out everywhere else."),
     form(
@@ -970,6 +1093,33 @@ async function showUsers(user: User) {
         ),
       );
     }
+    actions.push(
+      button(
+        "Phones",
+        async () => {
+          const showPhones = async () => {
+            const { devices } = await api.userDevices(u.username);
+            linkArea.replaceChildren(
+              h(
+                "div",
+                { class: "notice" },
+                h("p", {}, `Phones ${u.username} has connected:`),
+                deviceList(
+                  devices,
+                  async (d) => {
+                    await api.disconnectUserDevice(u.username, d.id);
+                    await showPhones();
+                  },
+                  error,
+                ),
+              ),
+            );
+          };
+          await showPhones();
+        },
+        error,
+      ),
+    );
     if (u.username !== user.username) {
       actions.push(
         button(

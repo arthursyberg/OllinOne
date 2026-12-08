@@ -11,7 +11,6 @@ import (
 	"github.com/arthursyberg/OllinOne/test/integration/harness"
 )
 
-
 // follow sends GET rawURL and follows redirects, across the Hub and Apps,
 // until an answer is not a redirect. It returns that answer and its URL.
 func follow(t *testing.T, c *harness.Client, rawURL string) (*harness.Response, *url.URL) {

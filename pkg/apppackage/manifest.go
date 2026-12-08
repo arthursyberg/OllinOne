@@ -113,14 +113,14 @@ type Notices struct {
 
 // SisterApp declares the App's phone app, connected by Pairing.
 type SisterApp struct {
-	ID     string `yaml:"id"`
-	Stores Stores `yaml:"stores"`
+	ID     string `yaml:"id" json:"id"`
+	Stores Stores `yaml:"stores" json:"stores"`
 }
 
 // Stores links to the Sister App in the phone app stores.
 type Stores struct {
-	AppStore  string `yaml:"appStore"`
-	PlayStore string `yaml:"playStore"`
+	AppStore  string `yaml:"appStore" json:"appStore,omitempty"`
+	PlayStore string `yaml:"playStore" json:"playStore,omitempty"`
 }
 
 // DataVersion numbers the shape of an App's App Data: a whole number of 1 or

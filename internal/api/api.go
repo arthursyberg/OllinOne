@@ -16,6 +16,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
+	"github.com/arthursyberg/OllinOne/internal/pairing"
 	"github.com/arthursyberg/OllinOne/internal/restrictions"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/trust"
@@ -41,6 +42,8 @@ type Deps struct {
 	OIDC *oidcprovider.Provider
 	// Restrictions say who may open each App.
 	Restrictions *restrictions.Restrictions
+	// Pairing connects phones' Sister Apps to Apps.
+	Pairing *pairing.Pairing
 	// Alerts is the list of Hub problems Admins see.
 	Alerts *alerts.Alerts
 	// Home defines the home network; Proxies says whose X-Forwarded-For
@@ -69,6 +72,7 @@ func New(d Deps) http.Handler {
 	s.routesApps(mux)
 	s.routesAppSignIn(mux)
 	s.routesRestrictions(mux)
+	s.routesPairing(mux)
 	mux.Handle("GET "+trust.GuidePath, d.Trust)
 	mux.Handle("GET "+trust.GuidePath+"/", d.Trust)
 	s.routesRunning(mux)

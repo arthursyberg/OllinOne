@@ -26,6 +26,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
+	"github.com/arthursyberg/OllinOne/internal/pairing"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/internal/restrictions"
 	"github.com/arthursyberg/OllinOne/internal/router"
@@ -149,6 +150,7 @@ func run(log *slog.Logger) error {
 		Identity:            users,
 		OIDC:                oidc,
 		Restrictions:        restricted,
+		Pairing:             pairing.New(db, oidc, restricted, cfg.PairingCodeLifetime),
 		Shop:                shop,
 		Lifecycle:           apps,
 		Alerts:              problems,

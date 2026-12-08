@@ -80,10 +80,13 @@ type appJSON struct {
 	Version string `json:"version"`
 	Source  string `json:"source"`
 	URL     string `json:"url"`
+	// SisterApp is the App's phone app, or null: an App with one offers
+	// "Connect phone".
+	SisterApp *apppackage.SisterApp `json:"sisterApp"`
 }
 
 func toAppJSON(a lifecycle.App) appJSON {
-	return appJSON{ID: a.ID, Name: a.Name, Version: a.Version, Source: string(a.Source), URL: a.URL}
+	return appJSON{ID: a.ID, Name: a.Name, Version: a.Version, Source: string(a.Source), URL: a.URL, SisterApp: a.SisterApp}
 }
 
 // getShop lists the Apps the Sources offer, narrowed by the query

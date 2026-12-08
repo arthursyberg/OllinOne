@@ -131,6 +131,32 @@ export interface InstalledApp {
   version: string;
   source: string;
   url: string;
+  // The App's phone app, connected by Pairing; null when it has none.
+  sisterApp: SisterApp | null;
+}
+
+export interface SisterApp {
+  id: string;
+  stores: { appStore?: string; playStore?: string };
+}
+
+// PairingCode is a one-time code for a phone, shown as a QR code of uri.
+export interface PairingCode {
+  appId: string;
+  code: string;
+  hub: string;
+  uri: string;
+  expiresAt: string;
+}
+
+// Device is a phone connected to one App by Pairing.
+export interface Device {
+  id: number;
+  appId: string;
+  appName: string;
+  name: string;
+  connectedAt: string;
+  lastSeenAt: string;
 }
 
 // AppRestriction is who may open an App: everyone, or only the Users
@@ -220,6 +246,13 @@ export const api = {
   turnOffSecondFactor: (code: string) => call<void>("DELETE", "/me/second-factor", { code }),
   sessions: () => call<{ sessions: SessionInfo[] }>("GET", "/me/sessions"),
   revokeSession: (id: number) => call<void>("DELETE", `/me/sessions/${id}`),
+  startPairing: (appId: string) => call<PairingCode>("POST", `/apps/${encodeURIComponent(appId)}/pairing`),
+  devices: () => call<{ devices: Device[] }>("GET", "/me/devices"),
+  disconnectDevice: (id: number) => call<void>("DELETE", `/me/devices/${id}`),
+  userDevices: (username: string) =>
+    call<{ devices: Device[] }>("GET", `/users/${encodeURIComponent(username)}/devices`),
+  disconnectUserDevice: (username: string, id: number) =>
+    call<void>("DELETE", `/users/${encodeURIComponent(username)}/devices/${id}`),
 
   users: () => call<{ users: UserInfo[] }>("GET", "/users"),
   setRole: (username: string, role: "admin" | "user") =>

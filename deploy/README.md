@@ -35,8 +35,8 @@ or `/etc/hosts`). On a fresh Hub, first-run setup creates the first Admin.
   databases; only the Hub's role may open the Hub's database, and only over
   the socket the two share.
   Migrations in `internal/store/migrations` run on Hub start.
-- **Backups** are restic snapshots, encrypted with the backup key from the
-  Recovery Kit (kept next to the secrets key in the `hub-secrets` volume),
+- **Backups** are restic snapshots, encrypted with the backup encryption key from
+  the Recovery Kit (kept next to the secrets key in the `hub-secrets` volume),
   written to the `<project>-backups` volume on the Hub's disk. Each night the
   Hub dumps every App's PostgreSQL databases (with `pg_dump`, run inside the
   PostgreSQL container) and Redis databases into the `backup-staging` volume,

@@ -194,7 +194,7 @@ func TestBackupProblemsAreAlerts(t *testing.T) {
 	}
 
 	// A damaged repository makes backups fail, which is an Alert.
-	out, err := exec.Command("docker", "run", "--rm", "--entrypoint", "sh", "--volume", hub.Project()+"-backups:/repo",
+	out, err := exec.Command("docker", "run", "--rm", "--label", "ollinone.instance="+hub.Project(), "--entrypoint", "sh", "--volume", hub.Project()+"-backups:/repo",
 		"restic/restic:0.20.0", "-c", "echo damaged > /repo/config").CombinedOutput()
 	if err != nil {
 		t.Fatalf("damaging the repository: %v %s", err, out)

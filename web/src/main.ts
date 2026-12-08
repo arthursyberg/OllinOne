@@ -402,7 +402,7 @@ function showHome(user: User) {
     api
       .recoveryKit()
       .then((k) => {
-        if (!k.backupKeySaved && k.backupKey) kit.replaceChildren(updatedKitPrompt(k.backupKey, k.diskRecoveryKey, user));
+        if (!k.backupKeySaved && k.backupKey) kit.replaceChildren(updatedKitPrompt(k.backupKey, user));
       })
       .catch((err) => kit.replaceChildren(h("p", { class: "error" }, errorText(err))));
     api
@@ -424,10 +424,10 @@ function showHome(user: User) {
 
 // updatedKitPrompt asks an Admin to save the backup key in their Recovery
 // Kit, which a Hub set up before backups existed did not include.
-function updatedKitPrompt(backupKey: string, diskKey: string | undefined, user: User): HTMLElement {
+function updatedKitPrompt(backupKey: string, user: User): HTMLElement {
   const download = h("button", { type: "button" }, "Download the updated Kit");
   download.addEventListener("click", () => {
-    const url = URL.createObjectURL(new Blob([recoveryKitText("", diskKey, backupKey)], { type: "text/plain" }));
+    const url = URL.createObjectURL(new Blob([recoveryKitText("", undefined, backupKey)], { type: "text/plain" }));
     h("a", { href: url, download: "ollinone-recovery-kit.txt" }).click();
     URL.revokeObjectURL(url);
   });
@@ -445,8 +445,8 @@ function updatedKitPrompt(backupKey: string, diskKey: string | undefined, user: 
     h("p", {}, "Backup encryption key"),
     h("pre", { class: "code" }, backupKey),
     h("p", { class: "actions" }, print, " ", download),
-    h("p", {}, "Type the key back to confirm you saved it."),
-    form([field("Backup key", "backupKey", "text", "off")], "I saved it", async (d) => {
+    h("p", {}, "Type the backup encryption key back to confirm you saved it."),
+    form([field("Backup encryption key", "backupKey", "text", "off")], "I saved it", async (d) => {
       await api.recoveryKitSaved(String(d.get("backupKey")));
       showHome(user);
     }),

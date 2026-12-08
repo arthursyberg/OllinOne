@@ -61,7 +61,6 @@ export interface RecoveryKitStatus {
   backupKeySaved: boolean;
   // Present until an Admin confirms saving the backup key.
   backupKey?: string;
-  diskRecoveryKey?: string;
 }
 
 export interface Backup {

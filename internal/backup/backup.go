@@ -182,23 +182,26 @@ func (b *Backup) Take(ctx context.Context, kind string) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	snap, err := b.take(ctx, kind)
-	b.record(ctx, err)
+	b.record(ctx, snap.ID != "", err)
 	return snap, err
 }
 
 // record keeps the outcome of a backup and raises or clears its Alerts.
-func (b *Backup) record(ctx context.Context, failure error) {
+// taken says a snapshot was saved, even if a later step (retention) then
+// failed: that still counts as a backup, but the failure is an Alert.
+func (b *Backup) record(ctx context.Context, taken bool, failure error) {
 	var err error
-	if failure == nil {
+	if taken {
 		_, err = b.db.Exec(ctx, `UPDATE backup_status SET last_success_at = now() WHERE repository = $1`, Repository)
-		err = errors.Join(err,
-			b.alerts.Clear(ctx, alerts.BackupFailed, Repository),
-			b.alerts.Clear(ctx, alerts.BackupOverdue, Repository))
+		err = errors.Join(err, b.alerts.Clear(ctx, alerts.BackupOverdue, Repository))
+	}
+	if failure == nil {
+		err = errors.Join(err, b.alerts.Clear(ctx, alerts.BackupFailed, Repository))
 	} else {
 		b.log.Error("backup failed", "repository", Repository, "err", failure)
-		_, err = b.db.Exec(ctx, `UPDATE backup_status SET last_failure_at = now(), last_error = $2 WHERE repository = $1`,
+		_, ferr := b.db.Exec(ctx, `UPDATE backup_status SET last_failure_at = now(), last_error = $2 WHERE repository = $1`,
 			Repository, failure.Error())
-		err = errors.Join(err, b.alerts.Raise(ctx, alerts.BackupFailed, Repository,
+		err = errors.Join(err, ferr, b.alerts.Raise(ctx, alerts.BackupFailed, Repository,
 			"The last backup to the Hub's disk failed: "+failure.Error()))
 	}
 	if err != nil {
@@ -251,17 +254,17 @@ func (b *Backup) take(ctx context.Context, kind string) (Snapshot, error) {
 	if id == "" {
 		return Snapshot{}, errors.New("backup: restic named no snapshot")
 	}
+	snap := Snapshot{ID: id, TakenAt: what.TakenAt, Kind: kind}
+	for _, a := range what.Apps {
+		snap.Apps = append(snap.Apps, a.ID)
+	}
 	forget := append([]string{"forget", "--host", "ollinone", "--tag", "ollinone", "--group-by", "host", "--prune"}, retention...)
 	res, err = b.restic(ctx, nil, forget...)
 	if err == nil {
 		err = res.err("forget")
 	}
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("backup: the backup was taken, but applying retention failed: %w", err)
-	}
-	snap := Snapshot{ID: id, TakenAt: what.TakenAt, Kind: kind}
-	for _, a := range what.Apps {
-		snap.Apps = append(snap.Apps, a.ID)
+		return snap, fmt.Errorf("backup: the backup was taken, but pruning old backups failed: %w", err)
 	}
 	return snap, nil
 }

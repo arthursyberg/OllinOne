@@ -65,7 +65,8 @@ func (s *server) listBackups(w http.ResponseWriter, r *http.Request) {
 func (s *server) takeBackup(w http.ResponseWriter, r *http.Request) {
 	snap, err := s.Backup.Take(r.Context(), backup.OnDemand)
 	if err != nil {
-		// The Alerts list shows it too.
+		// The Alerts list shows it too. The message is for the Admin: it
+		// names what failed, not a secret.
 		writeError(w, http.StatusBadGateway, "backup_failed", err.Error())
 		return
 	}
@@ -100,8 +101,8 @@ func (s *server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 // getRecoveryKit answers whether the Recovery Kit needs updating: until an
-// Admin confirms saving the backup key, it answers the parts of the Kit
-// the Hub holds, so they can be saved.
+// Admin confirms saving the backup encryption key, it answers that key, so
+// it can be saved.
 func (s *server) getRecoveryKit(w http.ResponseWriter, r *http.Request) {
 	saved, err := s.Backup.KeySaved(r.Context())
 	if err != nil {
@@ -110,10 +111,9 @@ func (s *server) getRecoveryKit(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{"backupKeySaved": saved}
 	if !saved {
+		// Only the part of the Kit that is new; the rest was shown once,
+		// at setup.
 		out["backupKey"] = s.Backup.Key()
-		if key := s.diskRecoveryKey(r); key != "" {
-			out["diskRecoveryKey"] = key
-		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

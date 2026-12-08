@@ -35,8 +35,10 @@ func (l *Lifecycle) RestoreData(ctx context.Context, appID string, restore func(
 		return restore(ctx)
 	case err != nil:
 		return err
-	case state != "installed":
+	case state == "installing":
 		return ErrInstalling
+	case state != "installed":
+		return fmt.Errorf("lifecycle: the App is %s", state)
 	}
 	a, err := l.installed(ctx, appID)
 	if err != nil {

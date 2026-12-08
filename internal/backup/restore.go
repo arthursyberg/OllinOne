@@ -97,6 +97,9 @@ func (b *Backup) Restore(ctx context.Context, backupID, appID string) error {
 			}
 		}
 		for _, rd := range current.Redis {
+			if b.valkey == nil {
+				return fmt.Errorf("backup: the App has a Redis database, but the Hub has no Redis")
+			}
 			file := filepath.Join(dir, "redis", rd.Name+".records")
 			f, err := os.Open(file)
 			if errors.Is(err, os.ErrNotExist) {
@@ -184,15 +187,18 @@ func (b *Backup) backedUpStorage(ctx context.Context, id, appID string) ([]strin
 	return nil, ErrAppNotInBackup
 }
 
-// restorePostgres replaces the database with an empty one owned by its
-// App's role and loads the dump into it, as that role.
+// restorePostgres loads the dump into a new database owned by the App's
+// role, as that role, and only once that succeeded puts it in place of the
+// App's database. A failed load leaves the App's database as it was.
 func (b *Backup) restorePostgres(ctx context.Context, pg provisioner.PostgresDB, dump string) error {
+	staging := restoringName(pg.Database)
+	tmp := pgx.Identifier{staging}.Sanitize()
 	db := pgx.Identifier{pg.Database}.Sanitize()
 	role := pgx.Identifier{pg.Role}.Sanitize()
 	for _, stmt := range []string{
-		`DROP DATABASE IF EXISTS ` + db + ` WITH (FORCE)`,
-		`CREATE DATABASE ` + db + ` OWNER ` + role,
-		`REVOKE ALL ON DATABASE ` + db + ` FROM PUBLIC`,
+		`DROP DATABASE IF EXISTS ` + tmp + ` WITH (FORCE)`,
+		`CREATE DATABASE ` + tmp + ` OWNER ` + role,
+		`REVOKE ALL ON DATABASE ` + tmp + ` FROM PUBLIC`,
 	} {
 		if _, err := b.db.Exec(ctx, stmt); err != nil {
 			return err
@@ -203,8 +209,31 @@ func (b *Backup) restorePostgres(ctx context.Context, pg provisioner.PostgresDB,
 		return err
 	}
 	defer f.Close()
-	return b.docker.execIn(ctx, "postgres", b.pgEnv(),
-		[]string{"pg_restore", "--username", b.pgUser(), "--dbname", pg.Database, "--role", pg.Role,
+	err = b.docker.execIn(ctx, "postgres", b.pgEnv(),
+		[]string{"pg_restore", "--username", b.pgUser(), "--dbname", staging, "--role", pg.Role,
 			"--no-owner", "--no-acl", "--exit-on-error", "--single-transaction"},
 		f, nil)
+	if err != nil {
+		_, derr := b.db.Exec(ctx, `DROP DATABASE IF EXISTS `+tmp+` WITH (FORCE)`)
+		return errors.Join(err, derr)
+	}
+	for _, stmt := range []string{
+		`DROP DATABASE IF EXISTS ` + db + ` WITH (FORCE)`,
+		`ALTER DATABASE ` + tmp + ` RENAME TO ` + db,
+	} {
+		if _, err := b.db.Exec(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// restoringName is the name of the database a dump is loaded into before
+// it replaces database: within PostgreSQL's 63-byte limit.
+func restoringName(database string) string {
+	const suffix = "_restoring"
+	if len(database) > 63-len(suffix) {
+		database = database[:63-len(suffix)]
+	}
+	return database + suffix
 }

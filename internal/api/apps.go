@@ -7,6 +7,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/internal/sources"
+	"github.com/arthursyberg/OllinOne/pkg/apppackage"
 )
 
 func (s *server) routesApps(mux *http.ServeMux) {
@@ -17,15 +18,25 @@ func (s *server) routesApps(mux *http.ServeMux) {
 }
 
 type shopAppJSON struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Description string `json:"description"`
-	Category    string `json:"category"`
-	License     string `json:"license"`
-	Author      string `json:"author"`
-	Source      string `json:"source"`
-	Installed   bool   `json:"installed"`
+	ID          string        `json:"id"`
+	Name        string        `json:"name"`
+	Version     string        `json:"version"`
+	Description string        `json:"description"`
+	Category    string        `json:"category"`
+	License     string        `json:"license"`
+	Author      string        `json:"author"`
+	Source      string        `json:"source"`
+	Installed   bool          `json:"installed"`
+	Settings    []settingJSON `json:"settings"`
+}
+
+// settingJSON is a setting the install screen asks the Admin for.
+type settingJSON struct {
+	Key      string `json:"key"`
+	Label    string `json:"label"`
+	Type     string `json:"type"`
+	Default  any    `json:"default,omitempty"`
+	Required bool   `json:"required"`
 }
 
 type appJSON struct {
@@ -58,10 +69,14 @@ func (s *server) getShop(w http.ResponseWriter, r *http.Request) {
 	out := make([]shopAppJSON, 0, len(listings))
 	for _, l := range listings {
 		m := l.Manifest
+		settings := make([]settingJSON, 0, len(m.Settings))
+		for _, st := range m.Settings {
+			settings = append(settings, settingJSON{Key: st.Key, Label: st.Label, Type: st.Type, Default: st.Default, Required: st.Required})
+		}
 		out = append(out, shopAppJSON{
 			ID: m.ID, Name: m.Name, Version: m.Version, Description: m.Description,
 			Category: m.Category, License: m.License, Author: m.Author,
-			Source: string(l.Source), Installed: isInstalled[m.ID],
+			Source: string(l.Source), Installed: isInstalled[m.ID], Settings: settings,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
@@ -91,17 +106,20 @@ func (s *server) listApps(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
 }
 
-// installApp installs an App from the Shop and answers once it is up, or
-// once a failed install has been rolled back.
+// installApp installs an App from the Shop with the settings the Admin
+// filled in ({"appId": ..., "settings": {"KEY": value}}) and answers once
+// it is up, or once a failed install has been rolled back.
 func (s *server) installApp(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		AppID string `json:"appId"`
+		AppID    string         `json:"appId"`
+		Settings map[string]any `json:"settings"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	app, err := s.Lifecycle.Install(r.Context(), in.AppID)
+	app, err := s.Lifecycle.Install(r.Context(), in.AppID, in.Settings)
 	var refused *lifecycle.RefusedError
+	var badSettings *lifecycle.SettingsError
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusCreated, map[string]any{"app": toAppJSON(app)})
@@ -109,6 +127,10 @@ func (s *server) installApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_in_shop", "no Source lists an App with this id")
 	case errors.As(err, &refused):
 		writeError(w, http.StatusUnprocessableEntity, "package_refused", err.Error())
+	case errors.As(err, &badSettings):
+		writeError(w, http.StatusUnprocessableEntity, "invalid_settings", apppackage.FormatProblems(badSettings.Problems))
+	case errors.Is(err, provisioner.ErrFull):
+		writeError(w, http.StatusInsufficientStorage, "no_redis_database_free", "every Redis database the Hub has is in use")
 	case errors.Is(err, provisioner.ErrUnsupported):
 		writeError(w, http.StatusUnprocessableEntity, "unsupported_need", err.Error())
 	case errors.Is(err, lifecycle.ErrAlreadyInstalled):

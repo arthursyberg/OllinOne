@@ -12,6 +12,7 @@ import (
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
@@ -24,9 +25,11 @@ const (
 	labelApp      = "ollinone.app"
 )
 
-// postgresAlias is the name Apps reach the PostgreSQL server by on their
-// own network.
-const postgresAlias = "postgres"
+// Names Apps reach the database servers by on their own network.
+const (
+	postgresAlias = "postgres"
+	redisAlias    = "redis"
+)
 
 // appOOMScoreAdj makes App processes the kernel's first choice to kill
 // when the machine runs out of memory (the range is -1000 to 1000).
@@ -98,17 +101,31 @@ func (e *engine) platformContainer(ctx context.Context, service string) (string,
 	return res.Items[0].ID, nil
 }
 
-// createApp creates the App's network, joins Caddy and PostgreSQL to it,
-// and creates and starts the App's containers. The caller undoes a failure
-// with removeApp.
-func (e *engine) createApp(ctx context.Context, m *apppackage.Manifest, env []string) error {
+// createApp creates the App's network, joins Caddy and the database
+// servers the App needs to it, and creates and starts the App's
+// containers, with each storage area mounted from the volume volumes names
+// for it. The caller undoes a failure with removeApp.
+func (e *engine) createApp(ctx context.Context, m *apppackage.Manifest, env []string, volumes map[string]string) error {
 	caddy, err := e.platformContainer(ctx, "caddy")
 	if err != nil {
 		return err
 	}
-	postgres, err := e.platformContainer(ctx, "postgres")
-	if err != nil {
-		return err
+	// Each database server the App needs, by Compose service, with the
+	// name the App reaches it by.
+	servers := map[string]string{}
+	for _, d := range m.Needs.Databases {
+		switch d.Engine {
+		case "postgres":
+			servers["postgres"] = postgresAlias
+		case "redis":
+			servers["valkey"] = redisAlias
+		}
+	}
+	serverIDs := map[string]string{}
+	for service := range servers {
+		if serverIDs[service], err = e.platformContainer(ctx, service); err != nil {
+			return err
+		}
 	}
 	netName := e.networkName(m.ID)
 	nw, err := e.cli.NetworkCreate(ctx, netName, client.NetworkCreateOptions{
@@ -127,18 +144,22 @@ func (e *engine) createApp(ctx context.Context, m *apppackage.Manifest, env []st
 	}); err != nil {
 		return fmt.Errorf("lifecycle: joining Caddy to the App's network: %w", err)
 	}
-	if len(m.Needs.Databases) > 0 {
+	for service, alias := range servers {
 		if _, err := e.cli.NetworkConnect(ctx, nw.ID, client.NetworkConnectOptions{
-			Container:      postgres,
-			EndpointConfig: &network.EndpointSettings{Aliases: []string{postgresAlias}, GwPriority: -1},
+			Container:      serverIDs[service],
+			EndpointConfig: &network.EndpointSettings{Aliases: []string{alias}, GwPriority: -1},
 		}); err != nil {
-			return fmt.Errorf("lifecycle: joining PostgreSQL to the App's network: %w", err)
+			return fmt.Errorf("lifecycle: joining %s to the App's network: %w", service, err)
 		}
 	}
 
 	pids := int64(1024)
 	for _, img := range m.Images {
 		name := e.containerName(m.ID, img.Name)
+		var mounts []mount.Mount
+		for _, mt := range img.Mounts {
+			mounts = append(mounts, mount.Mount{Type: mount.TypeVolume, Source: volumes[mt.Storage], Target: mt.Path})
+		}
 		c, err := e.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 			Name: name,
 			Config: &container.Config{
@@ -165,6 +186,9 @@ func (e *engine) createApp(ctx context.Context, m *apppackage.Manifest, env []st
 				OomScoreAdj: appOOMScoreAdj,
 				LogConfig:   container.LogConfig{Type: "local", Config: map[string]string{"max-size": "10m"}},
 				NetworkMode: container.NetworkMode(netName),
+				// Storage areas are the only writable paths besides
+				// /tmp and /run.
+				Mounts: mounts,
 			},
 			NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
 				netName: {Aliases: []string{img.Name}},
@@ -235,7 +259,7 @@ func (e *engine) remove(ctx context.Context, match func(map[string]string) bool)
 		if !match(n.Labels) {
 			continue
 		}
-		// Caddy and PostgreSQL stay joined until disconnected.
+		// Caddy and the database servers stay joined until disconnected.
 		info, err := e.cli.NetworkInspect(ctx, n.ID, client.NetworkInspectOptions{})
 		if err == nil {
 			for id := range info.Network.Containers {

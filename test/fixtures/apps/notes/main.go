@@ -1,16 +1,21 @@
 // Command notes is the fixture App for Seam 1 tests: as small as possible,
-// it keeps notes in the PostgreSQL database the Hub provisions for it and
-// reports what it can see from inside its container, so tests observe it
-// only through its own route.
+// it keeps notes in the PostgreSQL database the Hub provisions for it, uses
+// its Redis database and storage area, and reports what it can see from
+// inside its container, so tests observe it only through its own route.
 //
 // Routes:
 //
-//	GET  /healthz              200 once its database answers
+//	GET  /healthz              200 once its PostgreSQL and Redis databases answer
 //	GET  /notes, POST /notes   list notes, add {"text": "..."}
 //	GET  /whoami               the database and role it is connected as
 //	GET  /sandbox              its addresses, uid, capabilities, no_new_privs, and whether / is writable
 //	GET  /reach?addr=host:port whether it can open a TCP connection there
 //	GET  /connect?database=x   whether its credentials (or &user=&password=) open a database
+//	GET  /env?key=X            the environment variable X, as {"value", "set"}
+//	PUT  /redis?key=k&value=v  set k in its Redis database; GET /redis?key=k reads it
+//	GET  /redis/select?db=n    whether its Redis user may switch to database n
+//	GET  /redis/cmd?arg=A&arg=B whether its Redis user may run the command A B
+//	PUT  /files?name=x         write the body to x in its storage area; GET reads it
 //	POST /sick, POST /well     make /healthz fail, or pass again
 //	POST /crash                exit with an error, as a crashing App would
 //
@@ -26,16 +31,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
 func main() {
@@ -51,6 +60,11 @@ func main() {
 	if _, err := db.Exec(ctx, `CREATE TABLE IF NOT EXISTS notes (id serial PRIMARY KEY, text text NOT NULL)`); err != nil {
 		log.Fatal(err)
 	}
+	opts, err := redis.ParseURL(os.Getenv("OLLINONE_REDIS_CACHE_URL"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	rdb := redis.NewClient(opts)
 	if os.Getenv("FIXTURE_MODE") == "crash" {
 		_, _ = db.Exec(ctx, `INSERT INTO notes (text) VALUES ('written before crashing')`)
 		log.Fatal("crashing on purpose (FIXTURE_MODE=crash)")
@@ -64,6 +78,10 @@ func main() {
 			return
 		}
 		if err := db.Ping(r.Context()); err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		if err := rdb.Ping(r.Context()).Err(); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
@@ -173,6 +191,68 @@ func main() {
 			conn.Close(ctx)
 		}
 		writeJSON(w, out)
+	})
+	mux.HandleFunc("GET /env", func(w http.ResponseWriter, r *http.Request) {
+		v, ok := os.LookupEnv(r.URL.Query().Get("key"))
+		writeJSON(w, map[string]any{"value": v, "set": ok})
+	})
+	mux.HandleFunc("PUT /redis", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if err := rdb.Set(r.Context(), q.Get("key"), q.Get("value"), 0).Err(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /redis", func(w http.ResponseWriter, r *http.Request) {
+		v, err := rdb.Get(r.Context(), r.URL.Query().Get("key")).Result()
+		if err != nil && err != redis.Nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]any{"value": v})
+	})
+	mux.HandleFunc("GET /redis/select", func(w http.ResponseWriter, r *http.Request) {
+		n, _ := strconv.Atoi(r.URL.Query().Get("db"))
+		conn := rdb.Conn()
+		defer conn.Close()
+		err := conn.Select(r.Context(), n).Err()
+		out := map[string]any{"ok": err == nil}
+		if err != nil {
+			out["error"] = err.Error()
+		}
+		writeJSON(w, out)
+	})
+	mux.HandleFunc("GET /redis/cmd", func(w http.ResponseWriter, r *http.Request) {
+		var args []any
+		for _, a := range r.URL.Query()["arg"] {
+			args = append(args, a)
+		}
+		err := rdb.Do(r.Context(), args...).Err()
+		if err == redis.Nil {
+			err = nil
+		}
+		out := map[string]any{"ok": err == nil}
+		if err != nil {
+			out["error"] = err.Error()
+		}
+		writeJSON(w, out)
+	})
+	mux.HandleFunc("PUT /files", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if err := os.WriteFile(filepath.Join("/data/files", filepath.Base(r.URL.Query().Get("name"))), body, 0o600); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /files", func(w http.ResponseWriter, r *http.Request) {
+		b, err := os.ReadFile(filepath.Join("/data/files", filepath.Base(r.URL.Query().Get("name"))))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		w.Write(b)
 	})
 	log.Print("notes started")
 	log.Fatal(http.ListenAndServe(":8080", mux))

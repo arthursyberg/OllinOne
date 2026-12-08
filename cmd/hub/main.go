@@ -150,7 +150,7 @@ func run(log *slog.Logger) error {
 		Identity:            users,
 		OIDC:                oidc,
 		Restrictions:        restricted,
-		Pairing:             pairing.New(db, oidc, oidcprovider.PhoneClientID),
+		Pairing:             pairing.New(db, oidc, cfg.PairingCodeLifetime),
 		Shop:                shop,
 		Lifecycle:           apps,
 		Alerts:              problems,

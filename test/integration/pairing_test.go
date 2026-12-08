@@ -36,10 +36,10 @@ func otherWithoutSisterApp(m string) string {
 
 // pairingHub starts a Hub with the fixture App installed with a Sister
 // App, and returns it with its Admin, ana.
-func pairingHub(t *testing.T, more ...harness.FixtureApp) (*harness.Hub, *harness.Client) {
+func pairingHub(t *testing.T, opts []harness.Option, more ...harness.FixtureApp) (*harness.Hub, *harness.Client) {
 	t.Helper()
 	apps := append([]harness.FixtureApp{{Name: "notes", Variant: harness.FixtureOK, Edit: withSisterApp}}, more...)
-	hub := harness.Start(t, harness.WithOfficialSource(harness.FixtureSource(t, apps...)))
+	hub := harness.Start(t, append(opts, harness.WithOfficialSource(harness.FixtureSource(t, apps...)))...)
 	admin := signedInAdmin(t, hub)
 	wantStatus(t, "install", install(admin, notesID), http.StatusCreated)
 	return hub, admin
@@ -168,7 +168,7 @@ func devices(t *testing.T, c *harness.Client, path string) []device {
 
 func TestAUserConnectsAPhoneByScanningAQRCode(t *testing.T) {
 	t.Parallel()
-	hub, admin := pairingHub(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: otherWithoutSisterApp})
+	hub, admin := pairingHub(t, nil, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: otherWithoutSisterApp})
 	wantStatus(t, "install other", install(admin, otherID), http.StatusCreated)
 	bo := invite(t, hub, admin, "bo", "bo's long password")
 	notesURL, otherURL := "https://notes."+harness.DefaultHost, "https://other."+harness.DefaultHost
@@ -283,7 +283,7 @@ func TestAUserConnectsAPhoneByScanningAQRCode(t *testing.T) {
 
 func TestAnAdminDisconnectsAUsersPhone(t *testing.T) {
 	t.Parallel()
-	hub, admin := pairingHub(t)
+	hub, admin := pairingHub(t, nil)
 	bo := invite(t, hub, admin, "bo", "bo's long password")
 	cy := invite(t, hub, admin, "cy", "cy's long password")
 	lost := pair(t, hub, bo, notesID, "Bo's old phone")
@@ -336,7 +336,9 @@ func TestAnAdminDisconnectsAUsersPhone(t *testing.T) {
 
 func TestAPairingCodeWorksOnlyWhileFresh(t *testing.T) {
 	t.Parallel()
-	hub, admin := pairingHub(t)
+	// Codes on this Hub work for five seconds rather than five minutes.
+	const lifetime = 5 * time.Second
+	hub, admin := pairingHub(t, []harness.Option{harness.WithEnv("OLLINONE_PAIRING_CODE_LIFETIME", lifetime.String())})
 	bo := invite(t, hub, admin, "bo", "bo's long password")
 
 	// Asking again replaces the code shown before.
@@ -346,10 +348,7 @@ func TestAPairingCodeWorksOnlyWhileFresh(t *testing.T) {
 		t.Fatalf("scanning a replaced code: %s %s", r.Status, r.Body)
 	}
 
-	// Five minutes pass (the code's expiry is moved back, as the clock
-	// would).
-	hub.Compose(t, "exec", "-T", "--env", "PGPASSWORD=hub", "postgres", "psql", "--username", "hub",
-		"--command", "UPDATE pairing_codes SET expires_at = now() - interval '1 second'", "hub")
+	time.Sleep(time.Until(fresh.ExpiresAt) + time.Second)
 	if _, r := scan(t, hub, fresh.URI, "Bo's phone"); r.StatusCode != http.StatusGone || errorCode(t, r) != "pairing_code_invalid" {
 		t.Fatalf("scanning an expired code: %s %s", r.Status, r.Body)
 	}

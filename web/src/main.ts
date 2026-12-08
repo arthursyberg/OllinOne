@@ -14,6 +14,7 @@ import {
   type SetupStarted,
   type ShopApp,
   type SignInRequest,
+  type SisterApp,
   type User,
 } from "./api";
 
@@ -389,7 +390,8 @@ function showHome(user: User) {
           const item = h("li", {}, h("a", { href: a.url }, a.name));
           if (a.sisterApp) {
             const connect = h("button", { type: "button" }, "Connect phone");
-            connect.addEventListener("click", () => showConnectPhone(user, a));
+            const sister = a.sisterApp;
+            connect.addEventListener("click", () => showConnectPhone(user, a, sister));
             item.append(" ", connect);
           }
           return item;
@@ -833,8 +835,7 @@ function qrSvg(text: string, label: string): SVGSVGElement {
 // scans a QR code holding the Hub's address and a one-time code that works
 // for five minutes. The page watches the User's phones and says when the
 // new one has connected.
-async function showConnectPhone(user: User, installed: InstalledApp) {
-  const sister = installed.sisterApp!;
+async function showConnectPhone(user: User, installed: InstalledApp, sister: SisterApp) {
   const error = h("p", { class: "error", role: "alert" });
   const area = h("div", {});
   const stores: (Node | string)[] = [];

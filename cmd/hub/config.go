@@ -56,6 +56,9 @@ type config struct {
 	// OLLINONE_CHECK_INTERVAL: how often the Hub checks every App's
 	// health and the disk's free space (a Go duration such as 30s).
 	CheckInterval time.Duration
+	// OLLINONE_PAIRING_CODE_LIFETIME: how long a Pairing code works (a
+	// Go duration; five minutes unless a test shortens it).
+	PairingCodeLifetime time.Duration
 	// OLLINONE_DATA_DISK_PATH: a path on the disk that holds App Data,
 	// watched for free space. Every Docker volume of the platform lives
 	// on that disk, so the Hub's own pki volume will do.
@@ -120,6 +123,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return c, errors.New("OLLINONE_CHECK_INTERVAL is not a duration such as 30s")
 	}
 	c.CheckInterval = interval
+	pairingLifetime, err := time.ParseDuration(get("OLLINONE_PAIRING_CODE_LIFETIME", "5m"))
+	if err != nil || pairingLifetime <= 0 {
+		return c, errors.New("OLLINONE_PAIRING_CODE_LIFETIME is not a duration such as 5m")
+	}
+	c.PairingCodeLifetime = pairingLifetime
 	percent, err := strconv.ParseFloat(get("OLLINONE_DISK_ALERT_PERCENT", "90"), 64)
 	if err != nil || percent <= 0 || percent > 100 {
 		return c, errors.New("OLLINONE_DISK_ALERT_PERCENT is not a percentage such as 90")

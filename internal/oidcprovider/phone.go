@@ -33,6 +33,13 @@ var phoneScopes = []string{oidc.ScopeOpenID, oidc.ScopeProfile, oidc.ScopeOfflin
 // endpoint.
 func PhoneClientID(appID string) string { return phonePrefix + appID }
 
+// PhoneClientID is the client id the Sister App of appID uses at the token
+// endpoint.
+func (p *Provider) PhoneClientID(appID string) string { return PhoneClientID(appID) }
+
+// HubURL is the Hub's address, which the Provider's issuer is under.
+func (p *Provider) HubURL() string { return p.hubURL }
+
 // appOfClient returns the App a client id belongs to, and whether it is
 // the App's Sister App.
 func appOfClient(clientID string) (appID string, phone bool) {

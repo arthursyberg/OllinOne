@@ -25,9 +25,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// CodeLifetime is how long a Pairing code works.
-const CodeLifetime = 5 * time.Minute
-
 // MaxDeviceName is the longest device name a Sister App may give, in
 // characters.
 const MaxDeviceName = 100
@@ -45,8 +42,14 @@ var (
 
 // Tokens issues a Sister App's tokens: the Hub's OpenID Connect Provider.
 type Tokens interface {
+	// HubURL is the Hub's address, such as https://hub.home.arpa, which
+	// the QR code holds.
+	HubURL() string
 	// Issuer is the Provider's issuer URL.
 	Issuer() string
+	// PhoneClientID is the client a paired Sister App of appID uses at
+	// the Provider's token endpoint, with no secret.
+	PhoneClientID(appID string) string
 	// IssuePhoneToken issues the first refresh token of a Sister App
 	// paired as userID for appID on device deviceID, inside tx.
 	IssuePhoneToken(ctx context.Context, tx pgx.Tx, appID string, userID, deviceID int64) (string, error)
@@ -55,29 +58,30 @@ type Tokens interface {
 // Pairing issues Pairing codes, trades them for tokens and keeps the list
 // of connected devices.
 type Pairing struct {
-	db       *pgxpool.Pool
-	tokens   Tokens
-	clientID func(appID string) string
+	db           *pgxpool.Pool
+	tokens       Tokens
+	codeLifetime time.Duration
 }
 
-// New returns Pairing over the Hub's database. clientID names the client
-// a paired Sister App of an App uses at the Provider's token endpoint.
-func New(db *pgxpool.Pool, tokens Tokens, clientID func(appID string) string) *Pairing {
-	return &Pairing{db: db, tokens: tokens, clientID: clientID}
+// New returns Pairing over the Hub's database, whose codes work for
+// codeLifetime (five minutes on a real Hub).
+func New(db *pgxpool.Pool, tokens Tokens, codeLifetime time.Duration) *Pairing {
+	return &Pairing{db: db, tokens: tokens, codeLifetime: codeLifetime}
 }
 
 // Code is a one-time Pairing code for the QR code the Hub shows.
 type Code struct {
-	Code      string
-	AppID     string
+	Code  string
+	AppID string
+	// Hub is the Hub's address the Sister App sends the code to.
+	Hub       string
 	ExpiresAt time.Time
 }
 
-// URI is what the QR code holds: the Hub's address (such as
-// https://hub.home.arpa), the App and the code, as
-// ollinone://pair?hub=<address>&app=<App id>&code=<code>.
-func (c Code) URI(hubURL string) string {
-	q := url.Values{"hub": {hubURL}, "app": {c.AppID}, "code": {c.Code}}
+// URI is what the QR code holds: the Hub's address, the App and the code,
+// as ollinone://pair?hub=<address>&app=<App id>&code=<code>.
+func (c Code) URI() string {
+	q := url.Values{"hub": {c.Hub}, "app": {c.AppID}, "code": {c.Code}}
 	return "ollinone://pair?" + q.Encode()
 }
 
@@ -85,7 +89,7 @@ func (c Code) URI(hubURL string) string {
 // User still had for the App.
 func (p *Pairing) Start(ctx context.Context, userID int64, appID string) (Code, error) {
 	code := newSecret()
-	c := Code{Code: code, AppID: appID}
+	c := Code{Code: code, AppID: appID, Hub: p.tokens.HubURL()}
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		// Forget codes nobody used.
 		if _, err := tx.Exec(ctx, `DELETE FROM pairing_codes WHERE expires_at < now()`); err != nil {
@@ -96,7 +100,7 @@ func (p *Pairing) Start(ctx context.Context, userID int64, appID string) (Code, 
 			WHERE id = $3 AND state = 'installed' AND sister_app IS NOT NULL
 			ON CONFLICT (user_id, app_id) DO UPDATE SET code_hash = EXCLUDED.code_hash,
 				created_at = now(), expires_at = EXCLUDED.expires_at
-			RETURNING expires_at`, hash(code), userID, appID, CodeLifetime.Seconds()).Scan(&c.ExpiresAt)
+			RETURNING expires_at`, hash(code), userID, appID, p.codeLifetime.Seconds()).Scan(&c.ExpiresAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoSisterApp
 		}
@@ -108,9 +112,9 @@ func (p *Pairing) Start(ctx context.Context, userID int64, appID string) (Code, 
 	return c, nil
 }
 
-// Connected is what a Sister App gets for a Pairing code: who it is
-// signed in as, and how to get access tokens from then on.
-type Connected struct {
+// Paired is what a Sister App gets for a Pairing code: who it is signed
+// in as, and how to get access tokens from then on.
+type Paired struct {
 	DeviceID int64
 	AppID    string
 	Username string
@@ -124,29 +128,27 @@ type Connected struct {
 // Exchange uses up a Pairing code: it registers the phone as a device of
 // the code's User, named deviceName, and issues its refresh token. A code
 // works once, and not after it expires.
-func (p *Pairing) Exchange(ctx context.Context, code, deviceName string) (Connected, error) {
+func (p *Pairing) Exchange(ctx context.Context, code, deviceName string) (Paired, error) {
 	deviceName = strings.TrimSpace(deviceName)
 	if n := utf8.RuneCountInString(deviceName); n == 0 || n > MaxDeviceName {
-		return Connected{}, ErrBadDeviceName
+		return Paired{}, ErrBadDeviceName
 	}
 	if code == "" {
-		return Connected{}, ErrCodeInvalid
+		return Paired{}, ErrCodeInvalid
 	}
-	var c Connected
+	var c Paired
 	var userID int64
+	var live bool
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
-		// The code goes whether it still works or not.
-		var live bool
+		// The code is used up whether it still works or not: an expired
+		// one commits its own removal.
 		err := tx.QueryRow(ctx, `DELETE FROM pairing_codes WHERE code_hash = $1
 			RETURNING user_id, app_id, expires_at > now()`, hash(code)).Scan(&userID, &c.AppID, &live)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrCodeInvalid
 		}
-		if err != nil {
+		if err != nil || !live {
 			return err
-		}
-		if !live {
-			return errExpired
 		}
 		err = tx.QueryRow(ctx, `INSERT INTO devices (user_id, app_id, name)
 			SELECT $1, a.id, $3 FROM apps a WHERE a.id = $2 AND a.state = 'installed' AND a.sister_app IS NOT NULL
@@ -161,23 +163,16 @@ func (p *Pairing) Exchange(ctx context.Context, code, deviceName string) (Connec
 		c.RefreshToken, err = p.tokens.IssuePhoneToken(ctx, tx, c.AppID, userID, c.DeviceID)
 		return err
 	})
-	if errors.Is(err, errExpired) {
-		// Used up all the same: the delete above must stick.
-		if _, derr := p.db.Exec(ctx, `DELETE FROM pairing_codes WHERE code_hash = $1`, hash(code)); derr != nil {
-			return Connected{}, derr
-		}
-		return Connected{}, ErrCodeInvalid
-	}
 	if err != nil {
-		return Connected{}, err
+		return Paired{}, err
+	}
+	if !live {
+		return Paired{}, ErrCodeInvalid
 	}
 	c.Issuer = p.tokens.Issuer()
-	c.ClientID = p.clientID(c.AppID)
+	c.ClientID = p.tokens.PhoneClientID(c.AppID)
 	return c, nil
 }
-
-// errExpired rolls an exchange back when the code had expired.
-var errExpired = errors.New("pairing: code expired")
 
 // Device is a phone connected to one App by Pairing.
 type Device struct {
@@ -189,8 +184,9 @@ type Device struct {
 	LastSeenAt  time.Time
 }
 
-// Devices lists the phones username has connected, most recently used
-// first.
+// Devices lists the phones username has paired that can still sign in,
+// most recently used first. A phone unused for as long as a refresh token
+// lasts has lost its sign-in and is left out.
 func (p *Pairing) Devices(ctx context.Context, username string) ([]Device, error) {
 	var exists bool
 	if err := p.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE username = $1)`, username).Scan(&exists); err != nil {
@@ -201,7 +197,9 @@ func (p *Pairing) Devices(ctx context.Context, username string) ([]Device, error
 	}
 	rows, err := p.db.Query(ctx, `SELECT d.id, d.app_id, a.name, d.name, d.connected_at, d.last_seen_at
 		FROM devices d JOIN users u ON u.id = d.user_id JOIN apps a ON a.id = d.app_id
-		WHERE u.username = $1 ORDER BY d.last_seen_at DESC, d.id DESC`, username)
+		WHERE u.username = $1 AND EXISTS (SELECT 1 FROM oidc_refresh_tokens t
+			WHERE t.device_id = d.id AND t.expires_at > now())
+		ORDER BY d.last_seen_at DESC, d.id DESC`, username)
 	if err != nil {
 		return nil, err
 	}

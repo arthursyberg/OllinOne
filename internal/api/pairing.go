@@ -30,18 +30,16 @@ type pairingCodeJSON struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-// startPairing issues a Pairing code. The QR code holds the address the
-// User reached the Hub at; Caddy only routes the Hub's own host names
-// here.
+// startPairing issues a Pairing code. The QR code holds the Hub's own
+// address, the one its OpenID Connect issuer is under.
 func (s *server) startPairing(w http.ResponseWriter, r *http.Request) {
 	c, err := s.Pairing.Start(r.Context(), currentUser(r).ID, r.PathValue("id"))
 	if err != nil {
 		s.pairingError(w, r, err)
 		return
 	}
-	hub := "https://" + r.Host
-	writeJSON(w, http.StatusCreated, pairingCodeJSON{AppID: c.AppID, Code: c.Code, Hub: hub,
-		URI: c.URI(hub), ExpiresAt: c.ExpiresAt})
+	writeJSON(w, http.StatusCreated, pairingCodeJSON{AppID: c.AppID, Code: c.Code, Hub: c.Hub,
+		URI: c.URI(), ExpiresAt: c.ExpiresAt})
 }
 
 // exchangePairing is called by a Sister App: {"code": ..., "device": "Ana's
@@ -59,14 +57,17 @@ func (s *server) exchangePairing(w http.ResponseWriter, r *http.Request) {
 		s.pairingError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"deviceId":     c.DeviceID,
-		"appId":        c.AppID,
-		"username":     c.Username,
-		"issuer":       c.Issuer,
-		"clientId":     c.ClientID,
-		"refreshToken": c.RefreshToken,
-	})
+	writeJSON(w, http.StatusOK, pairedJSON{DeviceID: c.DeviceID, AppID: c.AppID, Username: c.Username,
+		Issuer: c.Issuer, ClientID: c.ClientID, RefreshToken: c.RefreshToken})
+}
+
+type pairedJSON struct {
+	DeviceID     int64  `json:"deviceId"`
+	AppID        string `json:"appId"`
+	Username     string `json:"username"`
+	Issuer       string `json:"issuer"`
+	ClientID     string `json:"clientId"`
+	RefreshToken string `json:"refreshToken"`
 }
 
 type deviceJSON struct {

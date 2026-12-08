@@ -11,6 +11,7 @@
 //	GET  /sandbox              its addresses, uid, capabilities, no_new_privs, and whether / is writable
 //	GET  /reach?addr=host:port whether it can open a TCP connection there
 //	GET  /connect?database=x   whether its credentials (or &user=&password=) open a database
+//	GET  /login, /auth/callback, /me   sign in through the Hub (see signin.go)
 //	GET  /env?key=X            the environment variable X, as {"value", "set"}
 //	PUT  /redis?key=k&value=v  set k in its Redis database; GET /redis?key=k reads it
 //	GET  /redis/select?db=n    whether its Redis user may switch to database n
@@ -72,6 +73,7 @@ func main() {
 
 	var sick atomic.Bool
 	mux := http.NewServeMux()
+	newSignIn(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if sick.Load() {
 			http.Error(w, "sick on purpose", http.StatusServiceUnavailable)

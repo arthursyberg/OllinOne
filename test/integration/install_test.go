@@ -4,6 +4,7 @@ package integration
 
 import (
 	"net/http"
+	"net/url"
 	"os/exec"
 	"strings"
 	"testing"
@@ -280,6 +281,14 @@ func TestAFailedInstallLeavesNothingBehind(t *testing.T) {
 		if resp.StatusCode < 300 {
 			t.Fatalf("the failed App's address still answers: %s", resp.Status)
 		}
+	}
+
+	// Nor is it a client of the Hub's OpenID Connect Provider any more.
+	q := url.Values{"client_id": {notesID}, "redirect_uri": {"https://notes." + harness.DefaultHost + "/auth/callback"},
+		"response_type": {"code"}, "scope": {"openid"}, "code_challenge": {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"},
+		"code_challenge_method": {"S256"}}
+	if r := admin.Get("/oidc/authorize?" + q.Encode()); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("the failed App can still start a sign-in: %s, Location %q", r.Status, r.Header.Get("Location"))
 	}
 
 	// A fixed version installs cleanly: same name, same address, and a new

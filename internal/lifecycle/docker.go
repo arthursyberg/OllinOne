@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,9 +40,11 @@ const appOOMScoreAdj = 500
 type engine struct {
 	cli      *client.Client
 	instance string
+	// hubName is the Hub's name, given to Caddy on every App's network.
+	hubName string
 }
 
-func newEngine(instance string) (*engine, error) {
+func newEngine(instance, hubName string) (*engine, error) {
 	if instance == "" {
 		return nil, errors.New("lifecycle: the platform's instance name is not set")
 	}
@@ -49,7 +52,7 @@ func newEngine(instance string) (*engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("lifecycle: docker: %w", err)
 	}
-	return &engine{cli: cli, instance: instance}, nil
+	return &engine{cli: cli, instance: instance, hubName: hubName}, nil
 }
 
 func (e *engine) Close() error { return e.cli.Close() }
@@ -138,9 +141,15 @@ func (e *engine) createApp(ctx context.Context, m *apppackage.Manifest, env []st
 	// A negative gateway priority keeps Caddy's and PostgreSQL's default
 	// route on the platform network: were the App's network to take it
 	// over, connections through Caddy's published ports would break.
+	// On the App's network Caddy answers to the Hub's name, so the App's
+	// server reaches the Hub's OIDC endpoints the way browsers do.
+	var caddyAliases []string
+	if e.hubName != "" && net.ParseIP(e.hubName) == nil {
+		caddyAliases = []string{e.hubName}
+	}
 	if _, err := e.cli.NetworkConnect(ctx, nw.ID, client.NetworkConnectOptions{
 		Container:      caddy,
-		EndpointConfig: &network.EndpointSettings{GwPriority: -1},
+		EndpointConfig: &network.EndpointSettings{Aliases: caddyAliases, GwPriority: -1},
 	}); err != nil {
 		return fmt.Errorf("lifecycle: joining Caddy to the App's network: %w", err)
 	}

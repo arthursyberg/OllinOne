@@ -193,6 +193,7 @@ export const api = {
 
   shop: () => call<{ apps: ShopApp[] }>("GET", "/shop"),
   apps: () => call<{ apps: InstalledApp[] }>("GET", "/apps"),
+  appSignIn: (request: string) => call<{ redirect: string }>("POST", "/app-sign-in", { request }),
   install: (appId: string, settings: SettingValues = {}) =>
     call<{ app: InstalledApp }>("POST", "/apps", { appId, settings }),
   appStatus: (id: string) => call<{ app: AppStatus }>("GET", `/apps/${encodeURIComponent(id)}`),

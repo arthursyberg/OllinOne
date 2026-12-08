@@ -25,6 +25,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
+	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/internal/router"
 	"github.com/arthursyberg/OllinOne/internal/secrets"
@@ -114,13 +115,20 @@ func run(log *slog.Logger) error {
 		dataCfg.Valkey = valkey
 	}
 
+	users := identity.New(db)
+	oidc, err := oidcprovider.New(ctx, db, users, "https://"+cfg.HubName, log)
+	if err != nil {
+		return err
+	}
+
 	apps, err := lifecycle.New(lifecycle.Config{
 		Instance:     cfg.Instance,
 		AppDomain:    cfg.AppDomain,
 		CaddyHTTPS:   cfg.CaddyHTTPS,
 		RootCA:       rootCA,
 		StartTimeout: cfg.AppStartTimeout,
-	}, db, shop, provisioner.New(dataCfg), sec, rt, log)
+		HubName:      cfg.HubName,
+	}, db, shop, provisioner.New(dataCfg), sec, rt, oidc, log)
 	if err != nil {
 		return err
 	}
@@ -136,7 +144,8 @@ func run(log *slog.Logger) error {
 	handler := api.New(api.Deps{
 		Web:                 web.Dist(),
 		Trust:               trustGuide,
-		Identity:            identity.New(db),
+		Identity:            users,
+		OIDC:                oidc,
 		Shop:                shop,
 		Lifecycle:           apps,
 		Alerts:              problems,

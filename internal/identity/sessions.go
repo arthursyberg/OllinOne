@@ -75,3 +75,14 @@ func (s *Service) ChangePassword(ctx context.Context, u User, current, next, kee
 		return err
 	})
 }
+
+// UserByID returns the User with the given id, or ErrNotFound.
+func (s *Service) UserByID(ctx context.Context, id int64) (User, error) {
+	var u User
+	err := s.db.QueryRow(ctx, `SELECT id, username, role, totp_secret IS NOT NULL FROM users WHERE id = $1`,
+		id).Scan(&u.ID, &u.Username, &u.Role, &u.SecondFactor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	return u, err
+}

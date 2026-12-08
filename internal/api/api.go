@@ -15,6 +15,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
+	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/trust"
 	"github.com/arthursyberg/OllinOne/internal/updates"
@@ -34,6 +35,9 @@ type Deps struct {
 	// Shop lists the Sources' App Packages; Lifecycle installs Apps.
 	Shop      *sources.Shop
 	Lifecycle *lifecycle.Lifecycle
+	// OIDC is the Hub's OpenID Connect Provider, served under
+	// oidcprovider.Path.
+	OIDC *oidcprovider.Provider
 	// Alerts is the list of Hub problems Admins see.
 	Alerts *alerts.Alerts
 	// Home defines the home network; Proxies says whose X-Forwarded-For
@@ -60,6 +64,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET "+Prefix+"/health", s.health)
 	s.routesIdentity(mux)
 	s.routesApps(mux)
+	s.routesAppSignIn(mux)
 	mux.Handle("GET "+trust.GuidePath, d.Trust)
 	mux.Handle("GET "+trust.GuidePath+"/", d.Trust)
 	s.routesRunning(mux)
@@ -68,7 +73,16 @@ func New(d Deps) http.Handler {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")
 	}))
 	mux.Handle("/", frontEnd(d.Web))
-	return securityHeaders(sameOrigin(mux))
+
+	// The OIDC endpoints are called by Apps' servers and, for the token
+	// endpoint, possibly by their pages from another origin: state, PKCE
+	// and client secrets protect them, not the same-origin check.
+	root := http.NewServeMux()
+	if d.OIDC != nil {
+		root.Handle(oidcprovider.Path+"/", d.OIDC)
+	}
+	root.Handle("/", sameOrigin(mux))
+	return securityHeaders(root)
 }
 
 type server struct {

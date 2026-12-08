@@ -331,11 +331,14 @@ func (in *Installer) configure(address string) error {
 
 func (in *Installer) bootloader() error {
 	t := in.target
-	for _, m := range []string{"/dev", "/dev/pts", "/proc", "/sys", "/sys/firmware/efi/efivars", "/run"} {
+	// Private binds, so mounts the live system makes meanwhile (systemd's
+	// credentials under /run, say) do not appear inside the target and
+	// keep it from unmounting. GRUB does not need /run.
+	for _, m := range []string{"/dev", "/dev/pts", "/proc", "/sys", "/sys/firmware/efi/efivars"} {
 		if _, err := os.Stat(m); err != nil {
 			continue
 		}
-		if err := in.runAll([]string{"mkdir", "-p", t + m}, []string{"mount", "--bind", m, t + m}); err != nil {
+		if err := in.runAll([]string{"mkdir", "-p", t + m}, []string{"mount", "--bind", "--make-private", m, t + m}); err != nil {
 			return err
 		}
 	}

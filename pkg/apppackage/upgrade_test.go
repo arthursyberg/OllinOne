@@ -10,7 +10,7 @@ func checked(t *testing.T, name string) *apppackage.Manifest {
 	t.Helper()
 	m, problems := apppackage.Check(fixture(name))
 	if len(problems) != 0 {
-		t.Fatalf("fixture %s should pass Check, got:\n%s", name, apppackage.Problems(problems))
+		t.Fatalf("fixture %s should pass Check, got:\n%s", name, apppackage.FormatProblems(problems))
 	}
 	return m
 }
@@ -25,7 +25,7 @@ func TestUpgradeAllowsTheSameOrAHigherDataVersion(t *testing.T) {
 	newer := checked(t, "valid")                // dataVersion 3
 	for _, pair := range [][2]*apppackage.Manifest{{older, newer}, {newer, newer}} {
 		if problems := apppackage.CheckUpgrade(pair[0], pair[1]); len(problems) != 0 {
-			t.Fatalf("expected no problems, got:\n%s", apppackage.Problems(problems))
+			t.Fatalf("expected no problems, got:\n%s", apppackage.FormatProblems(problems))
 		}
 	}
 }

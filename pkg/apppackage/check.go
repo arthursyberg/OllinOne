@@ -39,8 +39,8 @@ func (p Problem) String() string {
 	return p.Field + ": " + p.Message
 }
 
-// Problems formats problems one per line.
-func Problems(problems []Problem) string {
+// FormatProblems formats problems one per line.
+func FormatProblems(problems []Problem) string {
 	var b strings.Builder
 	for _, p := range problems {
 		b.WriteString(p.String())
@@ -99,8 +99,14 @@ var (
 // Engines the Hub provisions databases with.
 var engines = []string{"postgres", "redis"}
 
-// Types a Setting may have.
-var settingTypes = []string{"string", "number", "boolean", "secret"}
+// settingTypes maps each type a Setting may have to whether a default value
+// suits it. A secret never has a default.
+var settingTypes = map[string]func(any) bool{
+	"string":  func(v any) bool { _, ok := v.(string); return ok },
+	"number":  func(v any) bool { _, isInt := v.(int); _, isFloat := v.(float64); return isInt || isFloat },
+	"boolean": func(v any) bool { _, ok := v.(bool); return ok },
+	"secret":  func(any) bool { return false },
+}
 
 func (c *checker) manifest(m *Manifest) {
 	c.required("id", m.ID)
@@ -151,24 +157,48 @@ func (c *checker) path(field, value string) {
 }
 
 // license accepts an SPDX identifier, or an SPDX expression joining several
-// with AND or OR, as long as every license named is OSI-approved.
+// with AND, OR, WITH and parentheses, as long as every license named is
+// OSI-approved.
 func (c *checker) license(expr string) {
 	if strings.TrimSpace(expr) == "" {
 		c.add("license", "is required, as an SPDX identifier such as MIT")
 		return
 	}
-	tokens := strings.Fields(strings.NewReplacer("(", " ", ")", " ").Replace(expr))
+	tokens := strings.Fields(strings.NewReplacer("(", " ( ", ")", " ) ").Replace(expr))
+	depth := 0
+	wantLicense := true // a license or ( comes next, rather than an operator or )
 	for i := 0; i < len(tokens); i++ {
-		switch tok := tokens[i]; tok {
-		case "AND", "OR":
-		case "WITH":
+		tok := tokens[i]
+		switch {
+		case tok == "(" && wantLicense:
+			depth++
+		case tok == ")" && !wantLicense && depth > 0:
+			depth--
+		case (tok == "AND" || tok == "OR") && !wantLicense:
+			wantLicense = true
+		case tok == "WITH" && !wantLicense && i+1 < len(tokens) && !isOperator(tokens[i+1]):
 			i++ // the exception that follows modifies the license before it
-		default:
+		case wantLicense && !isOperator(tok):
 			if !osiApproved[tok] {
 				c.add("license", "%q is not an OSI-approved SPDX license identifier", tok)
 			}
+			wantLicense = false
+		default:
+			c.add("license", "%q is not a well-formed SPDX license expression", expr)
+			return
 		}
 	}
+	if wantLicense || depth != 0 {
+		c.add("license", "%q is not a well-formed SPDX license expression", expr)
+	}
+}
+
+func isOperator(tok string) bool {
+	switch tok {
+	case "AND", "OR", "WITH", "(", ")":
+		return true
+	}
+	return false
 }
 
 // file checks that a required file of the package exists with one of exts.
@@ -239,11 +269,7 @@ func (c *checker) images(images []Image, storage map[string]bool) {
 			c.add(field+".privileged", "privileged containers are not allowed")
 		}
 		if img.Network != "" {
-			if img.Network == "host" {
-				c.add(field+".network", "host networking is not allowed; the Hub gives each App its own network")
-			} else {
-				c.add(field+".network", "%q is not allowed; the Hub gives each App its own network", img.Network)
-			}
+			c.add(field+".network", "%s networking is not allowed; the Hub gives each App its own network", img.Network)
 		}
 		for j, mt := range img.Mounts {
 			mf := fmt.Sprintf("%s.mounts[%d]", field, j)
@@ -283,30 +309,13 @@ func (c *checker) settings(settings []Setting) {
 		}
 		keys[s.Key] = true
 		c.required(field+".label", s.Label)
-		if !slices.Contains(settingTypes, s.Type) {
-			c.add(field+".type", "%q must be one of %s", s.Type, strings.Join(settingTypes, ", "))
+		suits, known := settingTypes[s.Type]
+		if !known {
+			c.add(field+".type", "%q must be one of string, number, boolean, secret", s.Type)
 			continue
 		}
-		if s.Default == nil {
-			continue
-		}
-		ok := false
-		switch s.Type {
-		case "string":
-			_, ok = s.Default.(string)
-		case "number":
-			switch s.Default.(type) {
-			case int, float64:
-				ok = true
-			}
-		case "boolean":
-			_, ok = s.Default.(bool)
-		case "secret":
-			c.add(field+".default", "a secret cannot have a default")
-			continue
-		}
-		if !ok {
-			c.add(field+".default", "%v is not a %s", s.Default, s.Type)
+		if s.Default != nil && !suits(s.Default) {
+			c.add(field+".default", "%v is not a valid default for a %s", s.Default, s.Type)
 		}
 	}
 }

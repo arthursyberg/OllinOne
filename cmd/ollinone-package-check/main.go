@@ -10,7 +10,8 @@
 // screenshots it names. With -previous, the package is also checked as an
 // update of the earlier version in that folder: same App, and a data version
 // that has not decreased. It exits 0 when every check passes, 1 when a check
-// fails, and 2 on a usage error.
+// fails, and 2 on a usage error or when the previous version does not
+// pass its own checks.
 package main
 
 import (
@@ -47,13 +48,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if m != nil && *previous != "" {
 		prev, prevProblems := apppackage.Check(os.DirFS(*previous))
 		if prev == nil || len(prevProblems) != 0 {
-			fmt.Fprintf(stderr, "the previous version in %s does not pass its own checks:\n%s", *previous, apppackage.Problems(prevProblems))
+			fmt.Fprintf(stderr, "the previous version in %s does not pass its own checks:\n%s", *previous, apppackage.FormatProblems(prevProblems))
 			return 2
 		}
 		problems = append(problems, apppackage.CheckUpgrade(prev, m)...)
 	}
 	if len(problems) != 0 {
-		fmt.Fprintf(stdout, "%s fails %d check(s):\n%s", dir, len(problems), apppackage.Problems(problems))
+		fmt.Fprintf(stdout, "%s fails %d check(s):\n%s", dir, len(problems), apppackage.FormatProblems(problems))
 		return 1
 	}
 	fmt.Fprintf(stdout, "%s %s passes every check\n", m.ID, m.Version)

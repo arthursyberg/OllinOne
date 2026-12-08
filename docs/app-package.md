@@ -4,7 +4,7 @@ An App Package is a folder holding `ollinone.yaml`, the manifest, plus the icon 
 
 ## Checks
 
-One checker, `apppackage.Check`, decides whether a package is accepted. The Hub runs it at install, the Community Source runs it on every submission, and App Authors run it locally with `ollinone-package-check`. A package is refused when:
+One checker, `apppackage.Check`, decides whether a package is accepted. It is meant to be run by the Hub at install and by the Community Source on every submission; App Authors run it locally with `ollinone-package-check`. A package is refused when:
 
 - the manifest is not valid YAML, has a field the format does not know, or misses a required field;
 - `license` is not an OSI-approved SPDX identifier (expressions joining OSI-approved identifiers with `AND`, `OR` or `WITH` are fine);

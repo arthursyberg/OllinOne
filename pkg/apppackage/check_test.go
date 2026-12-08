@@ -17,7 +17,7 @@ func fixture(name string) apppackage.Package {
 func TestValidPackagePassesEveryCheck(t *testing.T) {
 	m, problems := apppackage.Check(fixture("valid"))
 	if len(problems) != 0 {
-		t.Fatalf("expected no problems, got:\n%s", apppackage.Problems(problems))
+		t.Fatalf("expected no problems, got:\n%s", apppackage.FormatProblems(problems))
 	}
 	if m.ID != "org.example.notes" || m.DataVersion != 3 {
 		t.Fatalf("manifest not read: id=%q dataVersion=%d", m.ID, m.DataVersion)
@@ -32,5 +32,5 @@ func expectProblem(t *testing.T, problems []apppackage.Problem, field, want stri
 			return
 		}
 	}
-	t.Fatalf("expected a problem on %q mentioning %q, got:\n%s", field, want, apppackage.Problems(problems))
+	t.Fatalf("expected a problem on %q mentioning %q, got:\n%s", field, want, apppackage.FormatProblems(problems))
 }

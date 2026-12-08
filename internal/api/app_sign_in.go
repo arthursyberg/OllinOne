@@ -38,6 +38,8 @@ func (s *server) appSignIn(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, map[string]string{"redirect": next})
+	case errors.Is(err, oidcprovider.ErrNotAllowed):
+		writeError(w, http.StatusForbidden, "app_not_allowed", err.Error())
 	case errors.Is(err, oidcprovider.ErrRequestInvalid):
 		writeError(w, http.StatusNotFound, "sign_in_request_invalid", err.Error())
 	default:

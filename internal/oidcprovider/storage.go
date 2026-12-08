@@ -19,6 +19,7 @@ import (
 type storage struct {
 	db       *pgxpool.Pool
 	users    Users
+	access   Access
 	keys     *keys
 	loginURL string
 }
@@ -155,6 +156,12 @@ func (s *storage) CreateAccessToken(ctx context.Context, r op.TokenRequest) (str
 func (s *storage) insertAccessToken(ctx context.Context, db interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }, clientID string, userID int64, refreshID *string, scopes, audience []string) (string, time.Time, error) {
+	if err := s.allowed(ctx, clientID, userID); err != nil {
+		if errors.Is(err, ErrNotAllowed) {
+			return "", time.Time{}, oidc.ErrInvalidGrant().WithDescription("%s", err.Error())
+		}
+		return "", time.Time{}, err
+	}
 	id := newID()
 	var exp time.Time
 	err := db.QueryRow(ctx, `INSERT INTO oidc_access_tokens
@@ -350,7 +357,24 @@ func (s *storage) accessToken(ctx context.Context, tokenID, sub string) (accessT
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, errors.New("oidcprovider: the access token is invalid or expired")
 	}
-	return t, err
+	if err != nil {
+		return t, err
+	}
+	return t, s.allowed(ctx, t.clientID, userID)
+}
+
+// allowed returns ErrNotAllowed when the User userID is restricted out of
+// the App clientID. Every token the Provider issues or accepts passes
+// here, so restricting a User out takes effect at once.
+func (s *storage) allowed(ctx context.Context, clientID string, userID int64) error {
+	ok, err := s.access.Allowed(ctx, clientID, userID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotAllowed
+	}
+	return nil
 }
 
 // SetUserinfoFromToken fills in the userinfo endpoint's answer, for an

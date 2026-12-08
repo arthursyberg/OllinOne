@@ -101,7 +101,26 @@ func (s *server) refreshShop(w http.ResponseWriter, r *http.Request) {
 	s.getShop(w, r)
 }
 
+// listApps answers the installed Apps the signed-in User may open: their
+// home screen. An Admin managing Apps asks for ?all=true, every installed
+// App whoever may open it.
 func (s *server) listApps(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("all") == "true" {
+		s.adminOnly(s.listAllApps)(w, r)
+		return
+	}
+	hidden, err := s.Access.RestrictedOut(r.Context(), currentUser(r).ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	s.writeApps(w, r, hidden)
+}
+
+func (s *server) listAllApps(w http.ResponseWriter, r *http.Request) { s.writeApps(w, r, nil) }
+
+// writeApps answers the installed Apps but those in hidden.
+func (s *server) writeApps(w http.ResponseWriter, r *http.Request, hidden map[string]bool) {
 	apps, err := s.Lifecycle.List(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
@@ -109,7 +128,9 @@ func (s *server) listApps(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]appJSON, 0, len(apps))
 	for _, a := range apps {
-		out = append(out, toAppJSON(a))
+		if !hidden[a.ID] {
+			out = append(out, toAppJSON(a))
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
 }

@@ -3,6 +3,7 @@ import qrcode from "qrcode-generator";
 import {
   api,
   ApiError,
+  type AppAccess,
   type AppSetting,
   type AppStatus,
   type InstalledApp,
@@ -424,9 +425,66 @@ function size(bytes: number): string {
   return `${i === 0 ? bytes : bytes.toFixed(1)} ${units[i]}`;
 }
 
+// accessEditor lets an Admin choose who may open an App: every User, or
+// only those ticked. Users left out don't see the App and are refused at
+// sign-in to it.
+function accessEditor(appID: string, usernames: string[]): HTMLElement {
+  const error = h("p", { class: "error", role: "alert" });
+  const status = h("p", { class: "meta" });
+  const group = `access-${appID}`;
+  const everyone = h("input", { type: "radio", name: group, value: "everyone" });
+  const chosen = h("input", { type: "radio", name: group, value: "chosen" });
+  const boxes = usernames.map((u) => h("input", { type: "checkbox", value: u }));
+  const picks = h(
+    "div",
+    { class: "access-users" },
+    ...boxes.map((b) => h("label", {}, b, ` ${b.value}`)),
+  );
+  const render = (a: AppAccess) => {
+    everyone.checked = !a.restricted;
+    chosen.checked = a.restricted;
+    for (const b of boxes) b.checked = a.users.includes(b.value);
+    picks.hidden = !a.restricted;
+    status.textContent = a.restricted
+      ? a.users.length === 0
+        ? "Nobody can open it."
+        : `Only ${a.users.join(", ")} can open it.`
+      : "Every User can open it.";
+  };
+  everyone.addEventListener("change", () => (picks.hidden = true));
+  chosen.addEventListener("change", () => (picks.hidden = false));
+  const save = button(
+    "Save",
+    async () =>
+      render(
+        await api.setAppAccess(appID, {
+          restricted: chosen.checked,
+          users: boxes.filter((b) => b.checked).map((b) => b.value),
+        }),
+      ),
+    error,
+  );
+  api
+    .appAccess(appID)
+    .then(render)
+    .catch((err) => (error.textContent = errorText(err)));
+  return h(
+    "fieldset",
+    { class: "access" },
+    h("legend", {}, "Who can open it"),
+    h("label", {}, everyone, " Every User"),
+    h("label", {}, chosen, " Only these Users:"),
+    picks,
+    status,
+    save,
+    error,
+  );
+}
+
 // manageEntry shows one installed App's state, health and App Data size,
-// with buttons to stop, start, restart it and read its logs.
-function manageEntry(installed: InstalledApp, user: User): HTMLElement {
+// with buttons to stop, start, restart, Uninstall it and read its logs,
+// and who may open it.
+function manageEntry(installed: InstalledApp, user: User, usernames: string[]): HTMLElement {
   const error = h("p", { class: "error", role: "alert" });
   const state = h("p", {}, "Checking…");
   const logs = h("pre", { class: "logs", hidden: "" });
@@ -470,6 +528,7 @@ function manageEntry(installed: InstalledApp, user: User): HTMLElement {
     actions,
     error,
     logs,
+    accessEditor(installed.id, usernames),
   );
 }
 
@@ -482,9 +541,10 @@ async function showManageApps(user: User, notice = "") {
   show(nav(user, "manage"), h("h2", {}, "Manage Apps"), top, list, kept);
   showKeptData(kept, user);
   try {
-    const { apps } = await api.apps();
+    const [{ apps }, { users }] = await Promise.all([api.allApps(), api.users()]);
     if (apps.length === 0) list.replaceWith(h("p", {}, "No Apps installed yet."));
-    list.append(...apps.map((a) => manageEntry(a, user)));
+    const usernames = users.map((u) => u.username);
+    list.append(...apps.map((a) => manageEntry(a, user, usernames)));
   } catch (err) {
     list.replaceWith(h("p", { class: "error" }, errorText(err)));
   }

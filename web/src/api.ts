@@ -110,6 +110,12 @@ export interface InstalledApp {
   url: string;
 }
 
+// AppAccess is who may open an App: everyone, or only the Users named.
+export interface AppAccess {
+  restricted: boolean;
+  users: string[];
+}
+
 export interface AppStatus extends InstalledApp {
   state: "running" | "stopped" | "restarting" | "down";
   health: "healthy" | "unhealthy" | "unknown";
@@ -205,7 +211,13 @@ export const api = {
   alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
 
   shop: () => call<{ apps: ShopApp[] }>("GET", "/shop"),
+  // apps are the Apps the signed-in User may open; allApps every installed
+  // App, for Admins.
   apps: () => call<{ apps: InstalledApp[] }>("GET", "/apps"),
+  allApps: () => call<{ apps: InstalledApp[] }>("GET", "/apps?all=true"),
+  appAccess: (id: string) => call<AppAccess>("GET", `/apps/${encodeURIComponent(id)}/access`),
+  setAppAccess: (id: string, access: AppAccess) =>
+    call<AppAccess>("PUT", `/apps/${encodeURIComponent(id)}/access`, access),
   appSignIn: (request: string) => call<{ redirect: string }>("POST", "/app-sign-in", { request }),
   install: (appId: string, settings: SettingValues = {}) =>
     call<{ app: InstalledApp }>("POST", "/apps", { appId, settings }),

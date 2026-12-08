@@ -20,6 +20,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/arthursyberg/OllinOne/internal/access"
 	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/api"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
@@ -116,7 +117,8 @@ func run(log *slog.Logger) error {
 	}
 
 	users := identity.New(db)
-	oidc, err := oidcprovider.New(ctx, db, users, "https://"+cfg.HubName, log)
+	restrictions := access.New(db)
+	oidc, err := oidcprovider.New(ctx, db, users, restrictions, "https://"+cfg.HubName, log)
 	if err != nil {
 		return err
 	}
@@ -146,6 +148,7 @@ func run(log *slog.Logger) error {
 		Trust:               trustGuide,
 		Identity:            users,
 		OIDC:                oidc,
+		Access:              restrictions,
 		Shop:                shop,
 		Lifecycle:           apps,
 		Alerts:              problems,

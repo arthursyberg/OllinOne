@@ -136,16 +136,17 @@ function showSetup() {
   );
 }
 
-function recoveryKitText(code: string, diskKey?: string): string {
+function recoveryKitText(code: string, diskKey?: string, backupKey?: string): string {
   const lines = [
     "OllinOne Recovery Kit",
     "",
     `Hub: ${location.host}`,
     `Created: ${new Date().toISOString().slice(0, 10)}`,
     "",
-    "Emergency Admin recovery code:",
-    code,
   ];
+  if (code) lines.push("Emergency Admin recovery code:", code);
+  else lines.push("Emergency Admin recovery code: keep the one from your earlier Recovery Kit.");
+  if (backupKey) lines.push("", "Backup encryption key (opens your backups; type it exactly as printed):", backupKey);
   if (diskKey) lines.push("", "Disk recovery key (unlocks the data disk if the machine cannot):", diskKey);
   lines.push("", "Keep this outside the Hub, somewhere safe. Anyone holding it can take over your Hub.");
   return lines.join("\n");
@@ -154,11 +155,12 @@ function recoveryKitText(code: string, diskKey?: string): string {
 function showRecoveryKit(started: SetupStarted) {
   const code = started.recoveryKit.recoveryCode;
   const diskKey = started.recoveryKit.diskRecoveryKey;
+  const backupKey = started.recoveryKit.backupKey;
   const print = h("button", { type: "button" }, "Print");
   print.addEventListener("click", () => window.print());
   const download = h("button", { type: "button" }, "Download");
   download.addEventListener("click", () => {
-    const url = URL.createObjectURL(new Blob([recoveryKitText(code, diskKey)], { type: "text/plain" }));
+    const url = URL.createObjectURL(new Blob([recoveryKitText(code, diskKey, backupKey)], { type: "text/plain" }));
     const a = h("a", { href: url, download: "ollinone-recovery-kit.txt" });
     a.click();
     URL.revokeObjectURL(url);
@@ -170,8 +172,13 @@ function showRecoveryKit(started: SetupStarted) {
       { class: "kit" },
       h("p", {}, "Emergency Admin recovery code"),
       h("pre", { class: "code" }, code),
+      ...(backupKey ? [h("p", {}, "Backup encryption key"), h("pre", { class: "code" }, backupKey)] : []),
       ...(diskKey ? [h("p", {}, "Disk recovery key"), h("pre", { class: "code" }, diskKey)] : []),
-      h("p", {}, "Keep this outside the Hub. It lets you regain Admin access if you lose your password."),
+      h(
+        "p",
+        {},
+        "Keep this outside the Hub. It lets you regain Admin access if you lose your password, and open your backups if the machine dies.",
+      ),
     ),
     h("p", { class: "actions" }, print, " ", download),
     h("p", {}, "To finish setup, type the recovery code back to confirm you saved it."),
@@ -328,7 +335,10 @@ function showPasswordReset(token: string) {
   );
 }
 
-function nav(user: User, current: "home" | "security" | "users" | "shop" | "manage" | "updates"): HTMLElement {
+function nav(
+  user: User,
+  current: "home" | "security" | "users" | "shop" | "manage" | "updates" | "backups",
+): HTMLElement {
   const items: [string, typeof current, () => void][] = [
     ["Home", "home", () => showHome(user)],
     ["Your security", "security", () => showSecurity(user)],
@@ -337,6 +347,7 @@ function nav(user: User, current: "home" | "security" | "users" | "shop" | "mana
     items.push(["Shop", "shop", () => showShop(user)]);
     items.push(["Manage Apps", "manage", () => showManageApps(user)]);
     items.push(["Users", "users", () => showUsers(user)]);
+    items.push(["Backups", "backups", () => showBackups(user)]);
     items.push(["Updates", "updates", () => showUpdates(user)]);
   }
   const signOut = button("Sign out", async () => {
@@ -366,10 +377,12 @@ function showHome(user: User) {
   }
   const apps = h("ul", { class: "apps" });
   const alerts = h("div", {});
+  const kit = h("div", {});
   show(
     nav(user, "home"),
     h("p", {}, `Signed in as ${user.username}${user.role === "admin" ? " (Admin)" : ""}.`),
     ...notes,
+    kit,
     alerts,
     h("h2", {}, "Apps"),
     apps,
@@ -387,6 +400,12 @@ function showHome(user: User) {
     .catch((err) => apps.replaceWith(h("p", { class: "error" }, errorText(err))));
   if (user.role === "admin" && user.secondFactor) {
     api
+      .recoveryKit()
+      .then((k) => {
+        if (!k.backupKeySaved && k.backupKey) kit.replaceChildren(updatedKitPrompt(k.backupKey, k.diskRecoveryKey, user));
+      })
+      .catch((err) => kit.replaceChildren(h("p", { class: "error" }, errorText(err))));
+    api
       .alerts()
       .then(({ alerts: list }) => {
         if (list.length === 0) return;
@@ -401,6 +420,98 @@ function showHome(user: User) {
       })
       .catch((err) => alerts.replaceChildren(h("p", { class: "error" }, errorText(err))));
   }
+}
+
+// updatedKitPrompt asks an Admin to save the backup key in their Recovery
+// Kit, which a Hub set up before backups existed did not include.
+function updatedKitPrompt(backupKey: string, diskKey: string | undefined, user: User): HTMLElement {
+  const download = h("button", { type: "button" }, "Download the updated Kit");
+  download.addEventListener("click", () => {
+    const url = URL.createObjectURL(new Blob([recoveryKitText("", diskKey, backupKey)], { type: "text/plain" }));
+    h("a", { href: url, download: "ollinone-recovery-kit.txt" }).click();
+    URL.revokeObjectURL(url);
+  });
+  const print = h("button", { type: "button" }, "Print");
+  print.addEventListener("click", () => window.print());
+  return h(
+    "section",
+    { class: "notice kit" },
+    h("h2", {}, "Update your Recovery Kit"),
+    h(
+      "p",
+      {},
+      "Your Hub now backs everything up every night, encrypted with the key below. Without it, nobody can open the backups, not even you, if this machine dies. Add it to your Recovery Kit and keep it outside the Hub.",
+    ),
+    h("p", {}, "Backup encryption key"),
+    h("pre", { class: "code" }, backupKey),
+    h("p", { class: "actions" }, print, " ", download),
+    h("p", {}, "Type the key back to confirm you saved it."),
+    form([field("Backup key", "backupKey", "text", "off")], "I saved it", async (d) => {
+      await api.recoveryKitSaved(String(d.get("backupKey")));
+      showHome(user);
+    }),
+  );
+}
+
+async function showBackups(user: User, notice = "") {
+  const body = h("div", {}, h("p", {}, "Loading…"));
+  show(nav(user, "backups"), h("h2", {}, "Backups"), ...(notice ? [h("p", { class: "notice" }, notice)] : []), body);
+  let data;
+  let installed: InstalledApp[] = [];
+  let kept: KeptData[] = [];
+  try {
+    [data, { apps: installed }, { keptData: kept }] = await Promise.all([api.backups(), api.apps(), api.keptData()]);
+  } catch (err) {
+    body.replaceChildren(h("p", { class: "error" }, errorText(err)));
+    return;
+  }
+  const names = new Map<string, string>();
+  for (const a of installed) names.set(a.id, a.name);
+  for (const k of kept) names.set(k.appId, `${k.name} (Uninstalled)`);
+  const err = h("p", { class: "error" });
+  const now = button(
+    "Back up now",
+    async () => {
+      await api.takeBackup();
+      await showBackups(user, "Backup taken.");
+    },
+    err,
+  );
+  const status = data.lastSuccessAt
+    ? `Every night the Hub backs up all Apps' data and its own state, encrypted, to its own disk. Last successful backup: ${when(data.lastSuccessAt)}.`
+    : "Every night the Hub backs up all Apps' data and its own state, encrypted, to its own disk. No backup has been taken yet.";
+  const entries = data.backups.map((b) => {
+    const pick = h("select", { name: "app" }, ...b.apps.map((id) => h("option", { value: id }, names.get(id) ?? id)));
+    const rerr = h("p", { class: "error" });
+    const restore = button(
+      "Restore this App",
+      async () => {
+        const app = (pick as HTMLSelectElement).value;
+        const name = names.get(app) ?? app;
+        if (!confirm(`Restore ${name} to this backup? Its data now will be replaced by the backup's.`)) return;
+        await api.restoreApp(b.id, app);
+        await showBackups(user, `${name} was restored to the backup of ${when(b.takenAt)}.`);
+      },
+      rerr,
+    );
+    return h(
+      "li",
+      {},
+      h("p", {}, `${when(b.takenAt)} (${b.kind === "nightly" ? "nightly" : "on demand"})`),
+      h("p", { class: "meta" }, `${b.apps.length} App${b.apps.length === 1 ? "" : "s"} · ${b.id.slice(0, 8)}`),
+      ...(b.apps.length ? [h("p", { class: "actions" }, pick, " ", restore), rerr] : []),
+    );
+  });
+  body.replaceChildren(
+    h("p", {}, status),
+    ...(data.lastError && (!data.lastSuccessAt || (data.lastFailureAt ?? "") > data.lastSuccessAt)
+      ? [h("p", { class: "error" }, `The last backup failed: ${data.lastError}`)]
+      : []),
+    h("p", { class: "actions" }, now),
+    err,
+    h("p", {}, "Kept: the last backup of each of 7 days, 4 weeks and 12 months."),
+    data.backups.length ? h("ul", { class: "backups" }, ...entries) : h("p", {}, "No backups yet."),
+  );
 }
 
 const stateText: Record<AppStatus["state"], string> = {

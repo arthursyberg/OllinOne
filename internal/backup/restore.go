@@ -1,0 +1,210 @@
+package backup
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/arthursyberg/OllinOne/internal/provisioner"
+	"github.com/arthursyberg/OllinOne/internal/secrets"
+)
+
+// Errors Restore returns before it changes anything.
+var (
+	// ErrNoBackup means there is no backup with that id.
+	ErrNoBackup = errNoSnapshot
+	// ErrAppNotInBackup means the backup holds no App Data of the App.
+	ErrAppNotInBackup = errors.New("backup: the backup holds no data of this App")
+	// ErrNoAppData means the Hub has no App Data of the App to restore
+	// into: it was never installed here, or its App Data was Purged.
+	ErrNoAppData = errors.New("backup: the Hub has no data of this App to restore into; install it first")
+)
+
+// Restore puts one App's App Data back as it was in the backup with this
+// id (or the start of it): its databases, its files and its secrets
+// together, so they match each other. An installed App is stopped while
+// that happens and started again after; the App Data of an Uninstalled
+// App is restored where it is kept. Other Apps are not touched. It
+// carries on even if ctx is cancelled once it starts.
+func (b *Backup) Restore(ctx context.Context, backupID, appID string) error {
+	ctx = context.WithoutCancel(ctx)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	snap, err := b.find(ctx, backupID)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(snap.Apps, appID) {
+		return ErrAppNotInBackup
+	}
+	inventory, err := b.data.Inventory(ctx)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(inventory, func(a provisioner.AppData) bool { return a.AppID == appID })
+	if i < 0 {
+		return ErrNoAppData
+	}
+	current := inventory[i]
+
+	// The App's dumps and secrets come out of the backup first, before
+	// the App is stopped.
+	dir := filepath.Join(b.cfg.StagingDir, "restore")
+	defer os.RemoveAll(dir)
+	if err := resetDir(dir); err != nil {
+		return err
+	}
+	stagingVolume, err := b.docker.hubVolume(ctx, b.cfg.StagingDir)
+	if err != nil {
+		return err
+	}
+	res, err := b.restic(ctx, []volumeMount{{Volume: stagingVolume, Subpath: "restore", Target: restoreMount}},
+		"restore", snap.ID+":"+root+"/apps/"+appID+"/data", "--target", restoreMount)
+	if err == nil {
+		err = res.err("restore")
+	}
+	if err != nil {
+		return err
+	}
+	saved, err := readSaved(dir)
+	if err != nil {
+		return err
+	}
+	backedUp, err := b.backedUpStorage(ctx, snap.ID, appID)
+	if err != nil {
+		return err
+	}
+
+	return b.apps.RestoreData(ctx, appID, func(ctx context.Context) error {
+		if err := b.secrets.Restore(ctx, appID, saved); err != nil {
+			return err
+		}
+		for _, pg := range current.Postgres {
+			dump := filepath.Join(dir, "postgres", pg.Name+".dump")
+			if _, err := os.Stat(dump); errors.Is(err, os.ErrNotExist) {
+				continue // the App did not have it then
+			}
+			if err := b.restorePostgres(ctx, pg, dump); err != nil {
+				return fmt.Errorf("backup: database %s: %w", pg.Name, err)
+			}
+		}
+		for _, rd := range current.Redis {
+			file := filepath.Join(dir, "redis", rd.Name+".records")
+			f, err := os.Open(file)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			err = restoreRedis(ctx, b.valkey, rd.Index, f)
+			f.Close()
+			if err != nil {
+				return fmt.Errorf("backup: Redis database %s: %w", rd.Name, err)
+			}
+		}
+		for _, st := range current.Storage {
+			if !slices.Contains(backedUp, st.Name) {
+				continue
+			}
+			res, err := b.restic(ctx, []volumeMount{{Volume: st.Volume, Target: targetMount}},
+				"restore", snap.ID+":"+root+"/apps/"+appID+"/files/"+st.Name, "--target", targetMount, "--delete")
+			if err == nil {
+				err = res.err("restore")
+			}
+			if err != nil {
+				return fmt.Errorf("backup: storage %s: %w", st.Name, err)
+			}
+		}
+		return nil
+	})
+}
+
+// find returns the backup with this id, or the only one it starts.
+func (b *Backup) find(ctx context.Context, id string) (Snapshot, error) {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if id == "" {
+		return Snapshot{}, ErrNoBackup
+	}
+	snaps, err := b.list(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	var found []Snapshot
+	for _, s := range snaps {
+		if strings.HasPrefix(s.ID, id) {
+			found = append(found, s)
+		}
+	}
+	if len(found) != 1 {
+		return Snapshot{}, ErrNoBackup
+	}
+	return found[0], nil
+}
+
+func readSaved(dir string) ([]secrets.Sealed, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "secrets.json"))
+	if err != nil {
+		return nil, fmt.Errorf("backup: the App's secrets: %w", err)
+	}
+	var saved []secrets.Sealed
+	if err := json.Unmarshal(b, &saved); err != nil {
+		return nil, fmt.Errorf("backup: the App's secrets: %w", err)
+	}
+	return saved, nil
+}
+
+// backedUpStorage reads which storage areas of the App the backup holds,
+// from its backup.json.
+func (b *Backup) backedUpStorage(ctx context.Context, id, appID string) ([]string, error) {
+	res, err := b.restic(ctx, nil, "dump", id, root+"/backup.json")
+	if err == nil {
+		err = res.err("dump")
+	}
+	if err != nil {
+		return nil, err
+	}
+	var what contents
+	if err := json.Unmarshal(res.Stdout, &what); err != nil {
+		return nil, fmt.Errorf("backup: reading what the backup holds: %w", err)
+	}
+	for _, a := range what.Apps {
+		if a.ID == appID {
+			return a.Storage, nil
+		}
+	}
+	return nil, ErrAppNotInBackup
+}
+
+// restorePostgres replaces the database with an empty one owned by its
+// App's role and loads the dump into it, as that role.
+func (b *Backup) restorePostgres(ctx context.Context, pg provisioner.PostgresDB, dump string) error {
+	db := pgx.Identifier{pg.Database}.Sanitize()
+	role := pgx.Identifier{pg.Role}.Sanitize()
+	for _, stmt := range []string{
+		`DROP DATABASE IF EXISTS ` + db + ` WITH (FORCE)`,
+		`CREATE DATABASE ` + db + ` OWNER ` + role,
+		`REVOKE ALL ON DATABASE ` + db + ` FROM PUBLIC`,
+	} {
+		if _, err := b.db.Exec(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	f, err := os.Open(dump)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return b.docker.execIn(ctx, "postgres", b.pgEnv(),
+		[]string{"pg_restore", "--username", b.pgUser(), "--dbname", pg.Database, "--role", pg.Role,
+			"--no-owner", "--no-acl", "--exit-on-error", "--single-transaction"},
+		f, nil)
+}

@@ -54,7 +54,28 @@ export interface SetupStatus {
 
 export interface SetupStarted {
   setupToken: string;
-  recoveryKit: { recoveryCode: string; diskRecoveryKey?: string };
+  recoveryKit: { recoveryCode: string; diskRecoveryKey?: string; backupKey?: string };
+}
+
+export interface RecoveryKitStatus {
+  backupKeySaved: boolean;
+  // Present until an Admin confirms saving the backup key.
+  backupKey?: string;
+  diskRecoveryKey?: string;
+}
+
+export interface Backup {
+  id: string;
+  takenAt: string;
+  kind: "nightly" | "on-demand";
+  apps: string[];
+}
+
+export interface Backups {
+  backups: Backup[];
+  lastSuccessAt: string | null;
+  lastFailureAt: string | null;
+  lastError: string;
 }
 
 export interface Update {
@@ -259,6 +280,12 @@ export const api = {
     call<{ lines: LogLine[] }>("GET", `/apps/${encodeURIComponent(id)}/logs?tail=${tail}`),
   uninstall: (id: string, purge = false, confirm = "") =>
     call<void>("DELETE", `/apps/${encodeURIComponent(id)}`, { purge, confirm }),
+  backups: () => call<Backups>("GET", "/backups"),
+  takeBackup: () => call<{ backup: Backup }>("POST", "/backups"),
+  restoreApp: (backupId: string, appId: string) =>
+    call<void>("POST", `/backups/${encodeURIComponent(backupId)}/restore`, { app: appId }),
+  recoveryKit: () => call<RecoveryKitStatus>("GET", "/recovery-kit"),
+  recoveryKitSaved: (backupKey: string) => call<{ backupKeySaved: boolean }>("POST", "/recovery-kit/saved", { backupKey }),
   keptData: () => call<{ keptData: KeptData[] }>("GET", "/kept-data"),
   purge: (id: string, confirm: string) =>
     call<void>("POST", `/kept-data/${encodeURIComponent(id)}/purge`, { confirm }),

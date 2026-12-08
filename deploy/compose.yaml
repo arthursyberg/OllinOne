@@ -47,6 +47,11 @@ services:
       OLLINONE_VALKEY_SOCKET: /run/valkey-admin/valkey.sock
       OLLINONE_VALKEY_PASSWORD_FILE: /run/valkey-admin/hub-password
       OLLINONE_SECRETS_KEY_FILE: /var/lib/ollinone/hub/secrets.key
+      OLLINONE_BACKUP_KEY_FILE: /var/lib/ollinone/hub/backup.key
+      OLLINONE_BACKUP_STAGING_DIR: /var/lib/ollinone/backup
+      OLLINONE_BACKUP_AT: ${OLLINONE_BACKUP_AT:-02:30}
+      OLLINONE_BACKUP_MAX_AGE: ${OLLINONE_BACKUP_MAX_AGE:-24h}
+      TZ: ${TZ:-}
     # The Hub owns the Docker engine: it alone starts App containers.
     group_add: ["${OLLINONE_DOCKER_GID:-999}"]
     volumes:
@@ -54,8 +59,13 @@ services:
       - caddy-admin:/run/caddy-admin
       - postgres-socket:/run/postgresql
       - valkey-admin:/run/valkey-admin
-      # The key that encrypts Apps' secrets, kept apart from the database.
+      # The key that encrypts Apps' secrets, kept apart from the database,
+      # and the backup key.
       - hub-secrets:/var/lib/ollinone/hub
+      # Database dumps wait here for the nightly backup. The backups
+      # themselves are in the <project>-backups volume, which the Hub
+      # creates and only its backup runner mounts.
+      - backup-staging:/var/lib/ollinone/backup
       - ${OLLINONE_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       # Files the Core installer leaves for the Hub, such as the disk
       # recovery key. A Core sets OLLINONE_CORE_DIR to /var/lib/ollinone/core;
@@ -156,5 +166,6 @@ volumes:
   valkey: {}
   valkey-admin: {}
   hub-secrets: {}
+  backup-staging: {}
   caddy-data: {}
   caddy-config: {}

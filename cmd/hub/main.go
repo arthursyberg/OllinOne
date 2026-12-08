@@ -19,6 +19,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
+	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/internal/router"
 	"github.com/arthursyberg/OllinOne/internal/sources"
@@ -79,13 +80,19 @@ func run(log *slog.Logger) error {
 		srcs = append(srcs, sources.Source{Name: sources.Community, URL: cfg.CommunitySource})
 	}
 	shop := sources.New(srcs, cfg.SourcesCache, log)
+	users := identity.New(db)
+	oidc, err := oidcprovider.New(ctx, db, users, "https://"+cfg.HubName, log)
+	if err != nil {
+		return err
+	}
 	apps, err := lifecycle.New(lifecycle.Config{
 		Instance:     cfg.Instance,
 		AppDomain:    cfg.AppDomain,
 		CaddyHTTPS:   cfg.CaddyHTTPS,
 		RootCA:       rootCA,
 		StartTimeout: cfg.AppStartTimeout,
-	}, db, shop, provisioner.New(db, "postgres", 5432), rt, log)
+		HubHost:      cfg.HubName,
+	}, db, shop, provisioner.New(db, "postgres", 5432), rt, oidc, log)
 	if err != nil {
 		return err
 	}
@@ -93,7 +100,8 @@ func run(log *slog.Logger) error {
 
 	handler := api.New(api.Deps{
 		Web:                 web.Dist(),
-		Identity:            identity.New(db),
+		Identity:            users,
+		OIDC:                oidc,
 		Shop:                shop,
 		Lifecycle:           apps,
 		Home:                home,

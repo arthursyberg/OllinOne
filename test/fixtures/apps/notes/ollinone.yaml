@@ -28,8 +28,8 @@ needs:
     - name: main
       engine: postgres
 
-# Single sign-on and notices arrive in later tickets; the fixture App
-# declares them because every App must.
+# Users sign in through the Hub (signin.go). Notices arrive in a later
+# ticket; the fixture App declares them because every App must.
 oidc:
   redirectPaths:
     - /auth/callback

@@ -37,8 +37,25 @@ Every container receives these environment variables:
 | `OLLINONE_APP_URL` | The App's own address, such as `https://notes.hub.home.arpa` |
 | `OLLINONE_POSTGRES_<NAME>_URL` | A `postgres://` URL for the database named `<name>` in `needs.databases` (upper case, `-` becomes `_`) |
 | `OLLINONE_POSTGRES_<NAME>_HOST`, `_PORT`, `_DATABASE`, `_USER`, `_PASSWORD` | The same connection details, one by one |
+| `OLLINONE_OIDC_ISSUER` | The Hub's OpenID Connect issuer, such as `https://hub.home.arpa/oidc` |
+| `OLLINONE_OIDC_CLIENT_ID`, `OLLINONE_OIDC_CLIENT_SECRET` | The App's client, registered at install |
+| `OLLINONE_HUB_CA` | The Hub's root certificate (PEM), which the App's server must trust to reach the issuer over HTTPS |
 
 The App's credentials open only its own databases. The App owns them and may create any tables it likes.
+
+## Signing Users in
+
+Apps never keep their own logins: every App signs Users in through the Hub's OpenID Connect Provider, and a User signed in at the Hub arrives at the App signed in. At install the Hub registers a client for the App, allowed to send Users back only to `https://<the App's address><path>` for each path in `oidc.redirectPaths`, and hands the App the variables above. The client goes when the App does.
+
+- Use the authorization code flow with PKCE (`S256`). Requests without PKCE, with the `plain` method, or for any other flow are refused. Only `response_mode=query` is offered.
+- Authenticate to the token endpoint with the client secret, by HTTP Basic or in the form body.
+- Scopes: `openid`; `profile` adds `preferred_username` (and `name`), the User's Hub username; `offline_access` adds a refresh token, which rotates at every use. The subject (`sub`) is the User's stable id on this Hub.
+- Access tokens are opaque and last 15 minutes; use them at the userinfo endpoint. ID tokens are signed RS256 and carry the profile claims.
+- Discover everything from `$OLLINONE_OIDC_ISSUER/.well-known/openid-configuration`. On the App's network the Hub's name leads to Caddy, so the App's server reaches the issuer at the same address browsers do, over HTTPS from the Hub's certificate authority (`OLLINONE_HUB_CA`).
+
+The fixture App's [`signin.go`](../test/fixtures/apps/notes/signin.go) is a complete example with the `zitadel/oidc` relying party.
+
+## Address and sandbox
 
 The App picks its address with `web.address`, one DNS name such as `notes`, and is served at `https://<address>.<the Hub's domain>`: on a Hub at `hub.home.arpa`, `notes` is served at `https://notes.hub.home.arpa`. The Hub refuses to install an App whose address another installed App already has. Caddy terminates HTTPS and forwards plain HTTP to the web image on `web.port`. The install succeeds once `web.healthCheck` answers 2xx through that address.
 

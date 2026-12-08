@@ -11,6 +11,7 @@
 //	GET  /sandbox              its addresses, uid, capabilities, no_new_privs, and whether / is writable
 //	GET  /reach?addr=host:port whether it can open a TCP connection there
 //	GET  /connect?database=x   whether its credentials (or &user=&password=) open a database
+//	GET  /login, /auth/callback, /me   sign in through the Hub (see signin.go)
 //
 // With FIXTURE_MODE=crash it writes a note and exits at start, never
 // passing its health check.
@@ -51,6 +52,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	newSignIn(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := db.Ping(r.Context()); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)

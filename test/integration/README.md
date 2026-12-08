@@ -2,7 +2,7 @@
 
 These tests start a real Hub with real Docker, PostgreSQL and Caddy and drive
 it only the way the outside world can: through the Hub API (`/api/v1/...`),
-later the OIDC endpoints, and App routes, all over HTTPS. They never reach
+the OIDC endpoints, and App routes, all over HTTPS. They never reach
 into a Hub module or assert on how Docker or Caddy were called.
 
 ## Running
@@ -74,7 +74,8 @@ Rules, because several runs share one Docker host:
 Fixture App Packages live in `test/fixtures/apps/<name>/`: a Go program, a
 `Dockerfile` (`FROM scratch`, the binary copied in) and the package files,
 with `{{IMAGE}}` where the image reference goes. `notes` is the fixture App:
-it keeps notes in its PostgreSQL database and reports what it can see from
+it keeps notes in its PostgreSQL database, signs Users in through the Hub
+(`/login`, then `/me` says who is signed in), and reports what it can see from
 inside its sandbox (see the routes in its `main.go`). Each fixture App is
 built in two variants: `harness.FixtureOK`, and `harness.FixtureCrash`,
 which writes a note and exits at start so its install fails late.

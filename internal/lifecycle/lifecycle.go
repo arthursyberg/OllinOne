@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -30,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/internal/router"
 	"github.com/arthursyberg/OllinOne/internal/sources"
@@ -54,6 +56,17 @@ type Config struct {
 	// StartTimeout bounds how long a new App may take to answer its
 	// health check.
 	StartTimeout time.Duration
+	// HubHost is the name Apps reach the Hub by, the host of the OIDC
+	// issuer. On each App's network it names Caddy, so an App's server
+	// reaches the Hub through the front door like a browser does.
+	HubHost string
+}
+
+// Clients registers Apps with the Hub's OpenID Connect Provider. A client
+// belongs to the App's record and goes when it does.
+type Clients interface {
+	Register(ctx context.Context, appID string, redirectURIs []string) (oidcprovider.Credentials, error)
+	Remove(ctx context.Context, appID string) error
 }
 
 // App is an installed App.
@@ -86,8 +99,9 @@ type Lifecycle struct {
 	db     *pgxpool.Pool
 	shop   *sources.Shop
 	data   *provisioner.Provisioner
-	router *router.Router
-	docker *engine
+	router  *router.Router
+	clients Clients
+	docker  *engine
 	log    *slog.Logger
 	probe  *http.Client
 
@@ -98,8 +112,8 @@ type Lifecycle struct {
 
 // New returns a Lifecycle. It talks to the Docker engine named by the
 // usual DOCKER_* environment variables.
-func New(cfg Config, db *pgxpool.Pool, shop *sources.Shop, data *provisioner.Provisioner, rt *router.Router, log *slog.Logger) (*Lifecycle, error) {
-	docker, err := newEngine(cfg.Instance)
+func New(cfg Config, db *pgxpool.Pool, shop *sources.Shop, data *provisioner.Provisioner, rt *router.Router, clients Clients, log *slog.Logger) (*Lifecycle, error) {
+	docker, err := newEngine(cfg.Instance, cfg.HubHost)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +134,7 @@ func New(cfg Config, db *pgxpool.Pool, shop *sources.Shop, data *provisioner.Pro
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &Lifecycle{cfg: cfg, db: db, shop: shop, data: data, router: rt, docker: docker, log: log, probe: probe}, nil
+	return &Lifecycle{cfg: cfg, db: db, shop: shop, data: data, router: rt, clients: clients, docker: docker, log: log, probe: probe}, nil
 }
 
 // Close releases the Docker client.
@@ -235,6 +249,24 @@ func (in *install) run(ctx context.Context) (App, error) {
 	}
 	env = append(env, "OLLINONE_APP_URL=https://"+host)
 
+	// The App signs Users in through the Hub. Its client goes with its
+	// record if the install fails; removing it first keeps undo explicit.
+	in.onUndo(func(ctx context.Context) error { return l.clients.Remove(ctx, m.ID) })
+	redirects := make([]string, 0, len(m.OIDC.RedirectPaths))
+	for _, p := range m.OIDC.RedirectPaths {
+		redirects = append(redirects, "https://"+host+p)
+	}
+	creds, err := l.clients.Register(ctx, m.ID, redirects)
+	if err != nil {
+		return App{}, err
+	}
+	env = append(env,
+		"OLLINONE_OIDC_ISSUER="+creds.Issuer,
+		"OLLINONE_OIDC_CLIENT_ID="+creds.ClientID,
+		"OLLINONE_OIDC_CLIENT_SECRET="+creds.ClientSecret,
+		"OLLINONE_HUB_CA="+l.rootCAPEM(),
+	)
+
 	in.onUndo(func(ctx context.Context) error { return l.docker.removeApp(ctx, m.ID) })
 	if err := l.docker.createApp(ctx, m, env); err != nil {
 		return App{}, err
@@ -348,6 +380,15 @@ func (l *Lifecycle) Recover(ctx context.Context) error {
 	}
 	errs = append(errs, l.syncRoutes(ctx, ""))
 	return errors.Join(errs...)
+}
+
+// rootCAPEM is the Hub's root certificate in PEM, which Apps trust to
+// reach the Hub over HTTPS.
+func (l *Lifecycle) rootCAPEM() string {
+	if l.cfg.RootCA == nil {
+		return ""
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: l.cfg.RootCA.Raw}))
 }
 
 func webImage(m *apppackage.Manifest) apppackage.Image {

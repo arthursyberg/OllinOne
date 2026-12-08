@@ -80,9 +80,12 @@ async function start() {
   const token = location.hash.slice(1);
   if (location.pathname === "/join") return showJoin(token);
   if (location.pathname === "/reset-password") return showPasswordReset(token);
+  if (location.pathname === "/app-sign-in") {
+    appSignInRequest = new URLSearchParams(location.search).get("request");
+  }
   try {
     const { user } = await api.session();
-    return showHome(user);
+    return goHome(user);
   } catch (err) {
     if (!(err instanceof ApiError && err.status === 401)) return show(h("p", { class: "error" }, errorText(err)));
   }
@@ -165,7 +168,27 @@ function showRecoveryKit(started: SetupStarted) {
   );
 }
 
+// appSignInRequest is an App's sign-in request this page was opened for:
+// once the User is signed in at the Hub, they go back to the App.
+let appSignInRequest: string | null = null;
+
+async function continueToApp(request: string) {
+  show(h("p", {}, "Signing you in to the App…"));
+  try {
+    const { redirect } = await api.appSignIn(request);
+    location.replace(redirect);
+  } catch (err) {
+    appSignInRequest = null;
+    show(
+      h("h2", {}, "Could not sign you in to the App"),
+      h("p", { class: "error" }, errorText(err)),
+      h("p", {}, h("a", { href: "/" }, "Go to the Hub")),
+    );
+  }
+}
+
 function goHome(user: User) {
+  if (appSignInRequest) return void continueToApp(appSignInRequest);
   history.replaceState(null, "", "/");
   showHome(user);
 }
@@ -173,6 +196,7 @@ function goHome(user: User) {
 function showSignIn() {
   show(
     h("h2", {}, "Sign in"),
+    ...(appSignInRequest ? [h("p", {}, "Sign in to the Hub to continue to the App.")] : []),
     form(
       [
         field("Username", "username", "text", "username"),

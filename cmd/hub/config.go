@@ -37,6 +37,11 @@ type config struct {
 	// OLLINONE_SOURCES_CACHE: where Sources are cloned.
 	SourcesCache string
 
+	// HubName is the Hub's own name: the first OLLINONE_HUB_HOSTS entry
+	// that is a name, not an address. Its OIDC issuer is
+	// https://<HubName>/oidc, and Apps reach the Hub by it.
+	HubName string
+
 	// OLLINONE_HUB_UPSTREAM: where Caddy reaches this process.
 	HubUpstream string
 	// OLLINONE_PKI_DIR: volume shared with Caddy for the root CA files.
@@ -81,19 +86,23 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return c, errors.New("OLLINONE_APP_START_TIMEOUT is not a duration such as 3m")
 	}
 	c.AppStartTimeout = timeout
-	if c.AppDomain == "" {
-		for _, h := range c.HubHosts {
-			if net.ParseIP(h) == nil {
-				c.AppDomain = h
-				break
-			}
+	for _, h := range c.HubHosts {
+		if net.ParseIP(h) == nil {
+			c.HubName = h
+			break
 		}
+	}
+	if c.AppDomain == "" {
+		c.AppDomain = c.HubName
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("OLLINONE_DATABASE_URL is required")
 	}
 	if len(c.HubHosts) == 0 {
 		return c, errors.New("OLLINONE_HUB_HOSTS is empty")
+	}
+	if c.HubName == "" {
+		c.HubName = c.HubHosts[0]
 	}
 	return c, nil
 }

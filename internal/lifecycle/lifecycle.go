@@ -205,8 +205,8 @@ func (in *install) run(ctx context.Context) (App, error) {
 	web := webImage(m)
 	upstream := net.JoinHostPort(l.docker.containerName(m.ID, web.Name), fmt.Sprint(m.Web.Port))
 
-	_, err := l.db.Exec(ctx, `INSERT INTO apps (id, source, version, name, host, upstream, state)
-		VALUES ($1, $2, $3, $4, $5, $6, 'installing')`, m.ID, in.source, m.Version, m.Name, host, upstream)
+	_, err := l.db.Exec(ctx, `INSERT INTO apps (id, source, version, name, host, upstream, health_check, state)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'installing')`, m.ID, in.source, m.Version, m.Name, host, upstream, m.Web.HealthCheck)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -281,22 +281,13 @@ func (l *Lifecycle) syncRoutes(ctx context.Context, installing string) error {
 func (l *Lifecycle) waitHealthy(ctx context.Context, m *apppackage.Manifest, host string) error {
 	ctx, cancel := context.WithTimeout(ctx, l.cfg.StartTimeout)
 	defer cancel()
-	url := "https://" + host + m.Web.HealthCheck
 	var last string
 	for {
 		if err := l.docker.appRunning(ctx, m); err != nil {
 			return err
 		}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		resp, err := l.probe.Do(req)
-		if err == nil {
-			resp.Body.Close()
-			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				return nil
-			}
-			last = resp.Status
-		} else {
-			last = err.Error()
+		if last = l.checkHealth(ctx, host, m.Web.HealthCheck); last == "" {
+			return nil
 		}
 		select {
 		case <-ctx.Done():

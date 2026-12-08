@@ -1,12 +1,16 @@
 package lifecycle
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
@@ -237,4 +241,121 @@ func (e *engine) remove(ctx context.Context, match func(map[string]string) bool)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// containerState is what App Lifecycle reads of one of an App's
+// containers.
+type containerState struct {
+	// Name is the container's name within its App: the package's image
+	// name.
+	Name       string
+	ID         string
+	Running    bool
+	Restarting bool
+	// Restarts counts how often Docker restarted it after it exited since
+	// it was last started.
+	Restarts int
+}
+
+// appContainers returns the state of every container of the App.
+func (e *engine) appContainers(ctx context.Context, appID string) ([]containerState, error) {
+	res, err := e.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: make(client.Filters).
+		Add("label", labelInstance+"="+e.instance).
+		Add("label", labelApp+"="+appID)})
+	if err != nil {
+		return nil, fmt.Errorf("lifecycle: docker: %w", err)
+	}
+	out := make([]containerState, 0, len(res.Items))
+	for _, item := range res.Items {
+		in, err := e.cli.ContainerInspect(ctx, item.ID, client.ContainerInspectOptions{})
+		if cerrdefs.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lifecycle: docker: %w", err)
+		}
+		c := in.Container
+		s := containerState{ID: c.ID, Restarts: c.RestartCount}
+		if c.Config != nil {
+			s.Name = c.Config.Hostname
+		}
+		if c.State != nil {
+			s.Running, s.Restarting = c.State.Running, c.State.Restarting
+		}
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// stopTimeout is how long an App's container has to stop after SIGTERM.
+const stopTimeout = 10
+
+// stopApp, startApp and restartApp stop, start and restart every
+// container of the App.
+func (e *engine) stopApp(ctx context.Context, appID string) error {
+	return e.eachContainer(ctx, appID, func(id string) error {
+		t := stopTimeout
+		_, err := e.cli.ContainerStop(ctx, id, client.ContainerStopOptions{Timeout: &t})
+		return err
+	})
+}
+
+func (e *engine) startApp(ctx context.Context, appID string) error {
+	return e.eachContainer(ctx, appID, func(id string) error {
+		_, err := e.cli.ContainerStart(ctx, id, client.ContainerStartOptions{})
+		return err
+	})
+}
+
+func (e *engine) restartApp(ctx context.Context, appID string) error {
+	return e.eachContainer(ctx, appID, func(id string) error {
+		t := stopTimeout
+		_, err := e.cli.ContainerRestart(ctx, id, client.ContainerRestartOptions{Timeout: &t})
+		return err
+	})
+}
+
+func (e *engine) eachContainer(ctx context.Context, appID string, f func(id string) error) error {
+	cs, err := e.appContainers(ctx, appID)
+	if err != nil {
+		return err
+	}
+	if len(cs) == 0 {
+		return fmt.Errorf("lifecycle: the App has no containers")
+	}
+	var errs []error
+	for _, c := range cs {
+		if err := f(c.ID); err != nil {
+			errs = append(errs, fmt.Errorf("lifecycle: container %s: %w", c.Name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// containerLogs returns the last tail lines each container of the App
+// wrote, from both its streams.
+func (e *engine) containerLogs(ctx context.Context, appID string, tail int) ([]LogLine, error) {
+	cs, err := e.appContainers(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	var lines []LogLine
+	for _, c := range cs {
+		rc, err := e.cli.ContainerLogs(ctx, c.ID, client.ContainerLogsOptions{
+			ShowStdout: true, ShowStderr: true, Timestamps: true, Tail: strconv.Itoa(tail),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("lifecycle: logs of %s: %w", c.Name, err)
+		}
+		var stdout, stderr bytes.Buffer
+		_, err = stdcopy.StdCopy(&stdout, &stderr, rc)
+		rc.Close()
+		if err != nil {
+			return nil, fmt.Errorf("lifecycle: logs of %s: %w", c.Name, err)
+		}
+		lines = append(lines, parseLogs(c.Name, "stdout", stdout.String())...)
+		lines = append(lines, parseLogs(c.Name, "stderr", stderr.String())...)
+	}
+	return lines, nil
 }

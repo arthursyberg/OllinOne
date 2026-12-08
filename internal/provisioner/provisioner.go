@@ -171,6 +171,14 @@ func (p *Provisioner) DropPending(ctx context.Context, appID string) error {
 	return errors.Join(errs...)
 }
 
+// DataBytes returns the disk the App's kept databases take.
+func (p *Provisioner) DataBytes(ctx context.Context, appID string) (int64, error) {
+	var n int64
+	err := p.db.QueryRow(ctx, `SELECT coalesce(sum(pg_database_size(database)), 0)::bigint
+		FROM app_databases WHERE app_id = $1 AND NOT pending`, appID).Scan(&n)
+	return n, err
+}
+
 // PendingApps lists Apps with databases an unfinished install left.
 func (p *Provisioner) PendingApps(ctx context.Context) ([]string, error) {
 	rows, err := p.db.Query(ctx, `SELECT DISTINCT app_id FROM app_databases WHERE pending`)

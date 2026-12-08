@@ -178,6 +178,12 @@ func TestAdminOnlyEndpointsRefuseEveryoneElse(t *testing.T) {
 		{http.MethodGet, "/api/v1/invites", nil},
 		{http.MethodPost, "/api/v1/invites", nil},
 		{http.MethodDelete, "/api/v1/invites/1", nil},
+		{http.MethodGet, "/api/v1/apps/org.example.app", nil},
+		{http.MethodPost, "/api/v1/apps/org.example.app/stop", nil},
+		{http.MethodPost, "/api/v1/apps/org.example.app/start", nil},
+		{http.MethodPost, "/api/v1/apps/org.example.app/restart", nil},
+		{http.MethodGet, "/api/v1/apps/org.example.app/logs", nil},
+		{http.MethodGet, "/api/v1/alerts", nil},
 	}
 	anonymous := hub.Client(t)
 	for _, e := range endpoints {

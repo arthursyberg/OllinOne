@@ -15,7 +15,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/api"
+	"github.com/arthursyberg/OllinOne/internal/disk"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
@@ -91,11 +93,13 @@ func run(log *slog.Logger) error {
 	}
 	defer apps.Close()
 
+	problems := alerts.New(db)
 	handler := api.New(api.Deps{
 		Web:                 web.Dist(),
 		Identity:            identity.New(db),
 		Shop:                shop,
 		Lifecycle:           apps,
+		Alerts:              problems,
 		Home:                home,
 		Proxies:             homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
 		DiskRecoveryKeyFile: cfg.DiskRecoveryKeyFile,
@@ -115,6 +119,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	log.Info("caddy configured")
+	// Watch Apps' health and the data disk's free space, raising Alerts.
+	go apps.Watch(ctx, cfg.CheckInterval, problems)
+	dataDisk := &disk.Watcher{Path: cfg.DataDiskPath, AlertPercent: cfg.DiskAlertPercent, Alerts: problems, Log: log}
+	go dataDisk.Run(ctx, cfg.CheckInterval)
 	go func() {
 		if err := shop.Refresh(ctx); err != nil {
 			log.Warn("fetching Sources", "err", err)

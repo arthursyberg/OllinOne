@@ -6,7 +6,7 @@
 // Everything created during an install stays "pending" until the install
 // keeps it (Keep). DropPending removes what is still pending, which is how
 // a failed install, or a Hub stopped mid-install, removes only what it
-// created. Kept App Data is never removed here: that is Purge's job.
+// created. Kept App Data is removed only by Purge (see purge.go).
 package provisioner
 
 import (
@@ -66,6 +66,9 @@ type Volumes interface {
 	VolumeExists(ctx context.Context, name string) (bool, error)
 	// RemoveVolume removes the volume called name, if it exists.
 	RemoveVolume(ctx context.Context, name string) error
+	// VolumeSizes returns the disk each of this Hub's volumes takes, by
+	// name.
+	VolumeSizes(ctx context.Context) (map[string]int64, error)
 	// VolumeName is the name of the volume holding one of an App's
 	// storage areas.
 	VolumeName(appID, storage string) string
@@ -207,9 +210,10 @@ func (p *Provisioner) createPostgres(ctx context.Context, appID, name, database,
 		appID, name).Scan(&pending)
 	switch {
 	case err == nil && !pending:
-		// Kept App Data: set the password the Secrets module holds, which
-		// is the role's own unless it was made before passwords were kept.
-		_, err = p.db.Exec(ctx, fmt.Sprintf(`ALTER ROLE %s PASSWORD %s`, ident(role), literal(password)))
+		// Kept App Data: let the role sign in again (Release stopped it)
+		// with the password the Secrets module holds, which is the role's
+		// own unless it was made before passwords were kept.
+		_, err = p.db.Exec(ctx, fmt.Sprintf(`ALTER ROLE %s LOGIN PASSWORD %s`, ident(role), literal(password)))
 		return err
 	case err == nil:
 		return errUnfinished
@@ -355,117 +359,6 @@ func (p *Provisioner) Keep(ctx context.Context, appID string) error {
 		}
 	}
 	return p.cfg.Secrets.Keep(ctx, appID)
-}
-
-// DropPending removes the App Data an unfinished install of the App
-// created, and forgets it. It is safe to repeat.
-func (p *Provisioner) DropPending(ctx context.Context, appID string) error {
-	errs := []error{p.dropPendingPostgres(ctx, appID)}
-	if p.cfg.Valkey != nil {
-		errs = append(errs, p.dropPendingRedis(ctx, appID))
-	}
-	if p.cfg.Volumes != nil {
-		errs = append(errs, p.dropPendingStorage(ctx, appID))
-	}
-	errs = append(errs, p.cfg.Secrets.DropPending(ctx, appID))
-	return errors.Join(errs...)
-}
-
-func (p *Provisioner) dropPendingPostgres(ctx context.Context, appID string) error {
-	rows, err := p.db.Query(ctx, `SELECT database, role FROM app_databases WHERE app_id = $1 AND pending`, appID)
-	if err != nil {
-		return err
-	}
-	type pair struct{ database, role string }
-	pairs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (pair, error) {
-		var x pair
-		return x, r.Scan(&x.database, &x.role)
-	})
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, x := range pairs {
-		_, err := p.db.Exec(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS %s WITH (FORCE)`, ident(x.database)))
-		if err == nil {
-			_, err = p.db.Exec(ctx, fmt.Sprintf(`DROP ROLE IF EXISTS %s`, ident(x.role)))
-		}
-		if err == nil {
-			_, err = p.db.Exec(ctx, `DELETE FROM app_databases WHERE database = $1 AND pending`, x.database)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("provisioner: dropping %s: %w", x.database, err))
-		}
-	}
-	return errors.Join(errs...)
-}
-
-// DataBytes returns the disk the App's kept App Data takes. Today that is
-// its PostgreSQL databases; its Redis databases and file storage are not
-// counted yet.
-func (p *Provisioner) DataBytes(ctx context.Context, appID string) (int64, error) {
-	var n int64
-	err := p.db.QueryRow(ctx, `SELECT coalesce(sum(pg_database_size(database)), 0)::bigint
-		FROM app_databases WHERE app_id = $1 AND NOT pending`, appID).Scan(&n)
-	return n, err
-}
-
-func (p *Provisioner) dropPendingRedis(ctx context.Context, appID string) error {
-	rows, err := p.db.Query(ctx, `SELECT db_index, acl_user FROM app_redis_databases WHERE app_id = $1 AND pending`, appID)
-	if err != nil {
-		return err
-	}
-	type db struct {
-		index int
-		user  string
-	}
-	dbs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (db, error) {
-		var x db
-		return x, r.Scan(&x.index, &x.user)
-	})
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, x := range dbs {
-		// Deleting the user also disconnects it.
-		err := p.cfg.Valkey.Do(ctx, "ACL", "DELUSER", x.user).Err()
-		if err == nil {
-			err = p.saveACL(ctx)
-		}
-		if err == nil {
-			err = p.flushRedis(ctx, x.index)
-		}
-		if err == nil {
-			_, err = p.db.Exec(ctx, `DELETE FROM app_redis_databases WHERE acl_user = $1 AND pending`, x.user)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("provisioner: dropping Redis database %d: %w", x.index, err))
-		}
-	}
-	return errors.Join(errs...)
-}
-
-func (p *Provisioner) dropPendingStorage(ctx context.Context, appID string) error {
-	rows, err := p.db.Query(ctx, `SELECT volume FROM app_storage WHERE app_id = $1 AND pending`, appID)
-	if err != nil {
-		return err
-	}
-	volumes, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, v := range volumes {
-		err := p.cfg.Volumes.RemoveVolume(ctx, v)
-		if err == nil {
-			_, err = p.db.Exec(ctx, `DELETE FROM app_storage WHERE volume = $1 AND pending`, v)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("provisioner: removing volume %s: %w", v, err))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // PendingApps lists Apps with App Data an unfinished install left.

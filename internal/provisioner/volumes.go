@@ -72,3 +72,20 @@ func (v *DockerVolumes) RemoveVolume(ctx context.Context, name string) error {
 	}
 	return err
 }
+
+// VolumeSizes returns the disk each of this Hub's volumes takes. Docker
+// measures them all at once, which takes a moment on a full disk.
+func (v *DockerVolumes) VolumeSizes(ctx context.Context) (map[string]int64, error) {
+	du, err := v.cli.DiskUsage(ctx, client.DiskUsageOptions{Volumes: true, Verbose: true})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	for _, vol := range du.Volumes.Items {
+		if vol.Labels["ollinone.instance"] != v.instance || vol.UsageData == nil || vol.UsageData.Size < 0 {
+			continue
+		}
+		out[vol.Name] = vol.UsageData.Size
+	}
+	return out, nil
+}

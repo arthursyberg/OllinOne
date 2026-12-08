@@ -18,16 +18,19 @@ func (s *server) routesApps(mux *http.ServeMux) {
 }
 
 type shopAppJSON struct {
-	ID          string        `json:"id"`
-	Name        string        `json:"name"`
-	Version     string        `json:"version"`
-	Description string        `json:"description"`
-	Category    string        `json:"category"`
-	License     string        `json:"license"`
-	Author      string        `json:"author"`
-	Source      string        `json:"source"`
-	Installed   bool          `json:"installed"`
-	Settings    []settingJSON `json:"settings"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	Description string `json:"description"`
+	Category    string `json:"category"`
+	License     string `json:"license"`
+	Author      string `json:"author"`
+	Source      string `json:"source"`
+	Installed   bool   `json:"installed"`
+	// KeptData says installing it picks up App Data it kept when it was
+	// Uninstalled.
+	KeptData bool          `json:"keptData"`
+	Settings []settingJSON `json:"settings"`
 }
 
 // settingJSON is a setting the install screen asks the Admin for.
@@ -62,6 +65,11 @@ func (s *server) getShop(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	kept, err := s.Lifecycle.HasKeptData(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	isInstalled := map[string]bool{}
 	for _, a := range installed {
 		isInstalled[a.ID] = true
@@ -76,7 +84,7 @@ func (s *server) getShop(w http.ResponseWriter, r *http.Request) {
 		out = append(out, shopAppJSON{
 			ID: m.ID, Name: m.Name, Version: m.Version, Description: m.Description,
 			Category: m.Category, License: m.License, Author: m.Author,
-			Source: string(l.Source), Installed: isInstalled[m.ID], Settings: settings,
+			Source: string(l.Source), Installed: isInstalled[m.ID], KeptData: kept[m.ID], Settings: settings,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out})

@@ -85,6 +85,9 @@ export interface ShopApp {
   author: string;
   source: "official" | "community";
   installed: boolean;
+  // keptData: installing it picks up the App Data it kept when it was
+  // Uninstalled.
+  keptData: boolean;
   settings: AppSetting[];
 }
 
@@ -120,6 +123,15 @@ export interface LogLine {
   stream: "stdout" | "stderr";
   time: string;
   text: string;
+}
+
+// KeptData is the App Data an Uninstalled App kept, until it is installed
+// again or Purged.
+export interface KeptData {
+  appId: string;
+  name: string;
+  uninstalledAt: string | null;
+  bytes: number;
 }
 
 export interface Alert {
@@ -201,4 +213,9 @@ export const api = {
     call<{ app: AppStatus }>("POST", `/apps/${encodeURIComponent(id)}/${action}`),
   appLogs: (id: string, tail = 200) =>
     call<{ lines: LogLine[] }>("GET", `/apps/${encodeURIComponent(id)}/logs?tail=${tail}`),
+  uninstall: (id: string, purge = false, confirm = "") =>
+    call<void>("DELETE", `/apps/${encodeURIComponent(id)}`, { purge, confirm }),
+  keptData: () => call<{ keptData: KeptData[] }>("GET", "/kept-data"),
+  purge: (id: string, confirm: string) =>
+    call<void>("POST", `/kept-data/${encodeURIComponent(id)}/purge`, { confirm }),
 };

@@ -21,6 +21,7 @@ type shopApp struct {
 	Version   string `json:"version"`
 	Source    string `json:"source"`
 	Installed bool   `json:"installed"`
+	KeptData  bool   `json:"keptData"`
 }
 
 type installedApp struct {

@@ -6,6 +6,7 @@ import {
   type AppSetting,
   type AppStatus,
   type InstalledApp,
+  type KeptData,
   type Link,
   type SettingValues,
   type SetupStarted,
@@ -425,7 +426,7 @@ function size(bytes: number): string {
 
 // manageEntry shows one installed App's state, health and App Data size,
 // with buttons to stop, start, restart it and read its logs.
-function manageEntry(installed: InstalledApp): HTMLElement {
+function manageEntry(installed: InstalledApp, user: User): HTMLElement {
   const error = h("p", { class: "error", role: "alert" });
   const state = h("p", {}, "Checking…");
   const logs = h("pre", { class: "logs", hidden: "" });
@@ -450,6 +451,9 @@ function manageEntry(installed: InstalledApp): HTMLElement {
         },
         error,
       ),
+      button("Uninstall…", async () => {
+        actions.replaceWith(uninstallForm(installed, user));
+      }),
     );
   };
   api
@@ -471,14 +475,99 @@ function manageEntry(installed: InstalledApp): HTMLElement {
 
 async function showManageApps(user: User) {
   const list = h("ul", { class: "shop" });
-  show(nav(user, "manage"), h("h2", {}, "Manage Apps"), list);
+  const kept = h("section", {}, h("h2", {}, "Kept data of Uninstalled Apps"));
+  show(nav(user, "manage"), h("h2", {}, "Manage Apps"), list, kept);
+  showKeptData(kept, user);
   try {
     const { apps } = await api.apps();
     if (apps.length === 0) list.replaceWith(h("p", {}, "No Apps installed yet."));
-    list.append(...apps.map(manageEntry));
+    list.append(...apps.map((a) => manageEntry(a, user)));
   } catch (err) {
     list.replaceWith(h("p", { class: "error" }, errorText(err)));
   }
+}
+
+// purgeField asks the Admin to type the App's name to confirm a Purge.
+function purgeField(name: string): HTMLElement {
+  const input = h("input", { name: "confirm", autocomplete: "off", required: "" });
+  return h("label", {}, `Type "${name}" to confirm. Purged data cannot be brought back.`, input);
+}
+
+// uninstallForm confirms an Uninstall, which keeps the App's data unless
+// the Admin ticks Purge and types the App's name.
+function uninstallForm(installed: InstalledApp, user: User): HTMLElement {
+  const purge = h("input", { type: "checkbox", name: "purge" });
+  const confirm = purgeField(installed.name);
+  confirm.hidden = true;
+  confirm.querySelector("input")!.required = false;
+  purge.addEventListener("change", () => {
+    confirm.hidden = !purge.checked;
+    confirm.querySelector("input")!.required = purge.checked;
+  });
+  const f = form(
+    [
+      h(
+        "p",
+        {},
+        `Uninstalling ${installed.name} removes it and its settings. Its data is kept: installing it again from the Shop picks it back up.`,
+      ),
+      h("label", { class: "check" }, purge, " Also Purge its data: delete its databases and files for good"),
+      confirm,
+    ],
+    "Uninstall",
+    async (d) => {
+      await api.uninstall(installed.id, purge.checked, String(d.get("confirm") ?? ""));
+      showManageApps(user);
+    },
+  );
+  const cancel = button("Cancel", async () => showManageApps(user));
+  return h("section", { class: "notice" }, h("h3", {}, `Uninstall ${installed.name}?`), f, cancel);
+}
+
+// showKeptData lists the data Uninstalled Apps kept, with a Purge for each.
+async function showKeptData(section: HTMLElement, user: User) {
+  try {
+    const { keptData } = await api.keptData();
+    if (keptData.length === 0) {
+      section.append(h("p", {}, "None. Data an App kept when it was Uninstalled shows here."));
+      return;
+    }
+    section.append(h("ul", { class: "shop" }, ...keptData.map((k) => keptEntry(k, user))));
+  } catch (err) {
+    section.append(h("p", { class: "error" }, errorText(err)));
+  }
+}
+
+function keptEntry(k: KeptData, user: User): HTMLElement {
+  const actions = h("div", {});
+  const entry = h(
+    "li",
+    {},
+    h("strong", {}, k.name),
+    h(
+      "p",
+      { class: "meta" },
+      `${size(k.bytes)}` + (k.uninstalledAt ? ` · Uninstalled ${when(k.uninstalledAt)}` : ""),
+    ),
+    h("p", {}, "Installing it again from the Shop picks this data back up."),
+    actions,
+  );
+  actions.append(
+    button("Purge…", async () => {
+      actions.replaceWith(
+        h(
+          "section",
+          { class: "notice" },
+          form([purgeField(k.name)], "Purge", async (d) => {
+            await api.purge(k.appId, String(d.get("confirm")));
+            showManageApps(user);
+          }),
+          button("Cancel", async () => showManageApps(user)),
+        ),
+      );
+    }),
+  );
+  return entry;
 }
 
 // settingInput is the field for one of an App's settings, filled in with
@@ -584,6 +673,7 @@ function shopEntry(app: ShopApp, user: User): HTMLElement {
     app.source === "community" ? h("span", { class: "unreviewed" }, " unreviewed") : "",
     h("p", {}, app.description),
     h("p", { class: "meta" }, `${app.author} · ${app.license} · ${app.category}`),
+    app.keptData && !app.installed ? h("p", {}, "Its data was kept when it was Uninstalled: installing it picks it back up.") : "",
     install,
     status,
   );

@@ -3,6 +3,9 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/url"
+	"path"
+	"strings"
 
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
@@ -13,6 +16,8 @@ import (
 func (s *server) routesApps(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+Prefix+"/shop", s.adminOnly(s.getShop))
 	mux.HandleFunc("POST "+Prefix+"/shop/refresh", s.adminOnly(s.refreshShop))
+	mux.HandleFunc("GET "+Prefix+"/shop/{id}", s.adminOnly(s.getShopApp))
+	mux.HandleFunc("GET "+Prefix+"/shop/{id}/files/{name...}", s.adminOnly(s.getShopFile))
 	mux.HandleFunc("GET "+Prefix+"/apps", s.signedIn(s.listApps))
 	mux.HandleFunc("POST "+Prefix+"/apps", s.adminOnly(s.installApp))
 }
@@ -26,11 +31,38 @@ type shopAppJSON struct {
 	License     string `json:"license"`
 	Author      string `json:"author"`
 	Source      string `json:"source"`
-	Installed   bool   `json:"installed"`
+	// Unreviewed marks an App from the Community Source, which the
+	// OllinOne team has not reviewed.
+	Unreviewed bool `json:"unreviewed"`
+	// Icon and Screenshots are the Hub's addresses for the package's
+	// images.
+	Icon        string    `json:"icon"`
+	Screenshots []string  `json:"screenshots"`
+	Needs       needsJSON `json:"needs"`
+	// SisterApp is set when the App has a phone app, connected by Pairing.
+	SisterApp *sisterAppJSON `json:"sisterApp"`
+	Installed bool           `json:"installed"`
 	// KeptData says installing it picks up App Data it kept when it was
 	// Uninstalled.
 	KeptData bool          `json:"keptData"`
 	Settings []settingJSON `json:"settings"`
+}
+
+// needsJSON is what an App needs from the Hub: its App Data.
+type needsJSON struct {
+	Databases []databaseJSON `json:"databases"`
+	Storage   []string       `json:"storage"`
+	Secrets   []string       `json:"secrets"`
+}
+
+type databaseJSON struct {
+	Name   string `json:"name"`
+	Engine string `json:"engine"`
+}
+
+type sisterAppJSON struct {
+	AppStore  string `json:"appStore,omitempty"`
+	PlayStore string `json:"playStore,omitempty"`
 }
 
 // settingJSON is a setting the install screen asks the Admin for.
@@ -57,21 +89,95 @@ func toAppJSON(a lifecycle.App) appJSON {
 	return appJSON{ID: a.ID, Name: a.Name, Version: a.Version, Source: string(a.Source), URL: a.URL, SisterApp: a.SisterApp}
 }
 
+// getShop lists the Apps the Sources offer, narrowed by the query
+// parameters q (part of the name), category and source, with every
+// category there is to filter by.
 func (s *server) getShop(w http.ResponseWriter, r *http.Request) {
 	listings, err := s.Shop.List(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	installed, err := s.Lifecycle.List(r.Context())
+	q := r.URL.Query()
+	shown := sources.Filter(listings, sources.Query{
+		Text:     q.Get("q"),
+		Category: q.Get("category"),
+		Source:   sources.Name(q.Get("source")),
+	})
+	out, ok := s.shopApps(w, r, shown)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"apps": out, "categories": sources.Categories(listings)})
+}
+
+// getShopApp is an App's page in the Shop.
+func (s *server) getShopApp(w http.ResponseWriter, r *http.Request) {
+	listing, err := s.Shop.Get(r.Context(), r.PathValue("id"))
+	if errors.Is(err, sources.ErrNotListed) {
+		writeError(w, http.StatusNotFound, "not_in_shop", "no Source lists an App with this id")
+		return
+	}
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
+	out, ok := s.shopApps(w, r, []sources.Listing{listing})
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"app": out[0]})
+}
+
+// getShopFile serves a listed App's icon or one of its screenshots.
+func (s *server) getShopFile(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	b, err := s.Shop.File(r.Context(), r.PathValue("id"), name)
+	switch {
+	case errors.Is(err, sources.ErrNotListed):
+		writeError(w, http.StatusNotFound, "not_in_shop", "no Source lists an App with this id")
+		return
+	case errors.Is(err, sources.ErrNoSuchFile):
+		writeError(w, http.StatusNotFound, "no_such_file", "the App Package names no such icon or screenshot")
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", imageType(name))
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	// An SVG icon must never run as a document.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	_, _ = w.Write(b)
+}
+
+// imageType is the media type of an icon or screenshot, by the extensions
+// the checker allows.
+func imageType(name string) string {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".svg":
+		return "image/svg+xml"
+	}
+	return "application/octet-stream"
+}
+
+// shopApps describes listings as the Shop shows them.
+func (s *server) shopApps(w http.ResponseWriter, r *http.Request, listings []sources.Listing) ([]shopAppJSON, bool) {
+	installed, err := s.Lifecycle.List(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return nil, false
+	}
 	kept, err := s.Lifecycle.HasKeptData(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
-		return
+		return nil, false
 	}
 	isInstalled := map[string]bool{}
 	for _, a := range installed {
@@ -80,23 +186,67 @@ func (s *server) getShop(w http.ResponseWriter, r *http.Request) {
 	out := make([]shopAppJSON, 0, len(listings))
 	for _, l := range listings {
 		m := l.Manifest
+		file := func(name string) string {
+			return Prefix + "/shop/" + url.PathEscape(m.ID) + "/files/" + escapePath(name)
+		}
 		settings := make([]settingJSON, 0, len(m.Settings))
 		for _, st := range m.Settings {
 			settings = append(settings, settingJSON{Key: st.Key, Label: st.Label, Type: st.Type, Default: st.Default, Required: st.Required})
 		}
+		screenshots := make([]string, 0, len(m.Screenshots))
+		for _, sc := range m.Screenshots {
+			screenshots = append(screenshots, file(sc))
+		}
+		needs := needsJSON{Databases: []databaseJSON{}, Storage: []string{}, Secrets: []string{}}
+		for _, db := range m.Needs.Databases {
+			needs.Databases = append(needs.Databases, databaseJSON{Name: db.Name, Engine: db.Engine})
+		}
+		for _, st := range m.Needs.Storage {
+			needs.Storage = append(needs.Storage, st.Name)
+		}
+		for _, sec := range m.Needs.Secrets {
+			needs.Secrets = append(needs.Secrets, sec.Name)
+		}
+		var sister *sisterAppJSON
+		if m.SisterApp != nil {
+			sister = &sisterAppJSON{AppStore: m.SisterApp.Stores.AppStore, PlayStore: m.SisterApp.Stores.PlayStore}
+		}
+		icon := ""
+		if m.Icon != "" {
+			icon = file(m.Icon)
+		}
 		out = append(out, shopAppJSON{
 			ID: m.ID, Name: m.Name, Version: m.Version, Description: m.Description,
 			Category: m.Category, License: m.License, Author: m.Author,
-			Source: string(l.Source), Installed: isInstalled[m.ID], KeptData: kept[m.ID], Settings: settings,
+			Source: string(l.Source), Unreviewed: l.Unreviewed(),
+			Icon: icon, Screenshots: screenshots, Needs: needs, SisterApp: sister,
+			Installed: isInstalled[m.ID], KeptData: kept[m.ID], Settings: settings,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
+	return out, true
 }
 
+// escapePath escapes each segment of a slash-separated path.
+func escapePath(p string) string {
+	parts := strings.Split(p, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
+}
+
+// refreshShop fetches the Sources now, switches Apps the Official Source
+// has promoted over to it, and answers with the Shop.
 func (s *server) refreshShop(w http.ResponseWriter, r *http.Request) {
-	if err := s.Shop.Refresh(r.Context()); err != nil {
+	fetchErr := s.Shop.Refresh(r.Context())
+	// What was fetched still counts, even if one Source failed.
+	if _, err := s.Lifecycle.FollowPromotions(r.Context()); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if fetchErr != nil {
 		if s.Log != nil {
-			s.Log.Warn("refreshing Sources", "err", err)
+			s.Log.Warn("refreshing Sources", "err", fetchErr)
 		}
 		writeError(w, http.StatusBadGateway, "source_unreachable", "a Source could not be fetched; the Shop shows what was fetched before")
 		return

@@ -11,12 +11,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
@@ -45,6 +49,13 @@ const (
 	Community Name = "community"
 )
 
+// The fixed addresses OllinOne publishes its Sources at. A Hub reads these
+// unless its configuration names others, as tests do.
+const (
+	OfficialURL  = "https://github.com/arthursyberg/ollinone-official-source.git"
+	CommunityURL = "https://github.com/arthursyberg/ollinone-community-source.git"
+)
+
 // Source says where to fetch one Source from.
 type Source struct {
 	Name Name
@@ -57,12 +68,21 @@ type Source struct {
 type Listing struct {
 	Source   Name
 	Manifest *apppackage.Manifest
-	// pkg is the App Package's files, for the checker.
+	// pkg is the App Package's files, for the checker; dir is the folder
+	// they are in.
 	pkg apppackage.Package
+	dir string
 }
+
+// Unreviewed says the OllinOne team has not reviewed the App by hand: it
+// comes from the Community Source.
+func (l Listing) Unreviewed() bool { return l.Source != Official }
 
 // ErrNotListed means no Source lists the App.
 var ErrNotListed = errors.New("sources: no Source lists this App")
+
+// ErrNoSuchFile means the App Package names no such icon or screenshot.
+var ErrNoSuchFile = errors.New("sources: the App Package names no such file")
 
 // Shop is the Shop's view of the Sources: the App Packages they list.
 type Shop struct {
@@ -141,6 +161,121 @@ func (c *Shop) List(ctx context.Context) ([]Listing, error) {
 		}
 	}
 	return append([]Listing(nil), c.entries...), nil
+}
+
+// Get returns the listing of the App with the given id.
+func (c *Shop) Get(ctx context.Context, appID string) (Listing, error) {
+	listings, err := c.List(ctx)
+	if err != nil {
+		return Listing{}, err
+	}
+	for _, l := range listings {
+		if l.Manifest.ID == appID {
+			return l, nil
+		}
+	}
+	return Listing{}, ErrNotListed
+}
+
+// File returns the icon or a screenshot of the listed App with the given
+// id, by the path its manifest names it with. No other file of a package
+// is served, and none outside it: a symbolic link that leads out of the
+// package is refused.
+func (c *Shop) File(ctx context.Context, appID, name string) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, l := range c.entries {
+		if l.Manifest.ID != appID {
+			continue
+		}
+		if name == "" || (name != l.Manifest.Icon && !slices.Contains(l.Manifest.Screenshots, name)) {
+			return nil, ErrNoSuchFile
+		}
+		root, err := os.OpenRoot(l.dir)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		f, err := root.Open(name)
+		if err != nil {
+			return nil, ErrNoSuchFile
+		}
+		defer f.Close()
+		if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+			return nil, ErrNoSuchFile
+		}
+		return io.ReadAll(io.LimitReader(f, maxFile))
+	}
+	return nil, ErrNotListed
+}
+
+// maxFile caps the size of an icon or screenshot the Hub serves.
+const maxFile = 10 << 20
+
+// Run refreshes the Sources every interval until ctx ends, starting at
+// once, and calls after (if set) after each refresh, whether or not every
+// Source could be fetched.
+func (c *Shop) Run(ctx context.Context, interval time.Duration, after func(context.Context)) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		if err := c.Refresh(ctx); err != nil && c.log != nil && ctx.Err() == nil {
+			c.log.Warn("fetching Sources", "err", err)
+		}
+		if after != nil && ctx.Err() == nil {
+			after(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Query narrows the Shop to the Apps an Admin is looking for. Empty
+// fields match everything.
+type Query struct {
+	// Text matches an App whose name contains it, ignoring case.
+	Text     string
+	Category string
+	Source   Name
+}
+
+// Filter returns the listings that match q, in their order.
+func Filter(listings []Listing, q Query) []Listing {
+	text := strings.ToLower(strings.TrimSpace(q.Text))
+	var out []Listing
+	for _, l := range listings {
+		m := l.Manifest
+		if text != "" && !strings.Contains(strings.ToLower(m.Name), text) {
+			continue
+		}
+		if q.Category != "" && !strings.EqualFold(strings.TrimSpace(m.Category), strings.TrimSpace(q.Category)) {
+			continue
+		}
+		if q.Source != "" && l.Source != q.Source {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// Categories returns the categories the listings use, sorted, each once
+// however App Authors capitalised it (Filter ignores case too).
+func Categories(listings []Listing) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, l := range listings {
+		c := strings.ToLower(strings.TrimSpace(l.Manifest.Category))
+		if c != "" && !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Check returns the listing of the App with the given id and what the
@@ -230,7 +365,8 @@ func read(name Name, repo string, log *slog.Logger) []Listing {
 		if !e.IsDir() {
 			continue
 		}
-		pkg := os.DirFS(filepath.Join(appsDir, e.Name()))
+		dir := filepath.Join(appsDir, e.Name())
+		pkg := os.DirFS(dir)
 		m, problems := apppackage.Check(pkg)
 		if m == nil || m.ID == "" {
 			if log != nil {
@@ -238,7 +374,7 @@ func read(name Name, repo string, log *slog.Logger) []Listing {
 			}
 			continue
 		}
-		out = append(out, Listing{Source: name, Manifest: m, pkg: pkg})
+		out = append(out, Listing{Source: name, Manifest: m, pkg: pkg, dir: dir})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Manifest.Name < out[j].Manifest.Name })
 	return out

@@ -86,7 +86,7 @@ func (d *DockerConnector) Start(ctx context.Context, token string) error {
 			// in process lists. Only root on the Core can inspect it.
 			Env: []string{"TUNNEL_TOKEN=" + token},
 			// The instance label lets the platform's tooling find (and
-			// clean up) it; App Lifecycle leaves alone what has no App label.
+			// clean up) it; the Hub's clean-up of App containers leaves alone what has no App label.
 			Labels: map[string]string{"ollinone.instance": d.instance, "ollinone.platform": "cloudflared"},
 		},
 		HostConfig: &container.HostConfig{

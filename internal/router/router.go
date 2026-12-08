@@ -234,9 +234,7 @@ func markRemote() obj {
 // upstream, telling it the browser used HTTPS (Cloudflare's edge ended it),
 // so Apps build https addresses.
 func tunnelRoute(id, host, upstream string) obj {
-	route := proxyRoute(id, obj{"host": []string{host}}, upstream)
-	route["handle"].([]obj)[0]["headers"] = obj{"request": obj{"set": obj{"X-Forwarded-Proto": []string{"https"}}}}
-	return route
+	return proxyRoute(id, obj{"host": []string{host}}, upstream, obj{"X-Forwarded-Proto": []string{"https"}})
 }
 
 // notFound answers what no route matched.
@@ -244,15 +242,20 @@ func notFound() obj {
 	return obj{"@id": "not-found", "handle": []obj{{"handler": "static_response", "status_code": http.StatusNotFound}}}
 }
 
-// proxyRoute sends requests that match to upstream.
-func proxyRoute(id string, match obj, upstream string) obj {
+// proxyRoute sends requests that match to upstream, setting the request
+// headers in setHeaders, if given, on the way.
+func proxyRoute(id string, match obj, upstream string, setHeaders ...obj) obj {
+	proxy := obj{
+		"handler":   "reverse_proxy",
+		"upstreams": []obj{{"dial": upstream}},
+	}
+	if len(setHeaders) > 0 {
+		proxy["headers"] = obj{"request": obj{"set": setHeaders[0]}}
+	}
 	return obj{
 		"@id":      id,
 		"match":    []obj{match},
 		"terminal": true,
-		"handle": []obj{{
-			"handler":   "reverse_proxy",
-			"upstreams": []obj{{"dial": upstream}},
-		}},
+		"handle":   []obj{proxy},
 	}
 }

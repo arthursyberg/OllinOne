@@ -244,7 +244,7 @@ func run(log *slog.Logger) error {
 // access is on, else its own name.
 func hubURL(hubName, remoteDomain string) string {
 	if remoteDomain != "" {
-		return "https://" + remoteaccess.HubHost(remoteDomain)
+		return remoteaccess.HubURL(remoteDomain)
 	}
 	return "https://" + hubName
 }

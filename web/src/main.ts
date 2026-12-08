@@ -715,7 +715,8 @@ async function showRemoteAccess(user: User) {
     h("strong", {}, "Cloudflare can see your traffic. "),
     "Remote access sends every visit from outside your home through Cloudflare, which ends the secure connection at its own servers. " +
       "Cloudflare can therefore see everything that passes through the tunnel: pages, files and sign-ins. " +
-      "At home, the Hub never sends anything through Cloudflare unless you open it at your remote address. " +
+      "While remote access is on, signing in to Apps goes through your remote address, and so through Cloudflare, even at home. " +
+      "With it off, nothing the Hub serves passes through Cloudflare. " +
       "Remote access is optional: the Hub works at home without it.",
   );
 
@@ -810,7 +811,7 @@ async function showRemoteAccess(user: User) {
   );
 
   const setup = form(
-    [h("label", {}, "Install command or tunnel token", h("input", { name: "token", autocomplete: "off" }))],
+    [h("label", {}, "Install command or tunnel token", h("input", { name: "token", type: "password", autocomplete: "off" }))],
     "Check the tunnel and turn remote access on",
     async (d) => {
       error.textContent = "";

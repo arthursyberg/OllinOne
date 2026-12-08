@@ -21,7 +21,7 @@ A problem with a **Hub** that an **Admin** should know about, such as an **App**
 _Avoid_: Notification, warning, incident
 
 **Remote Access**:
-Reaching a **Hub** and every **App** from outside the home, at the **Admin**'s own domain, through a Cloudflare Tunnel in the **Admin**'s own Cloudflare account. Optional, off until an **Admin** turns it on, and the same sign-in and restrictions apply as at home. Cloudflare can see the traffic that passes through it.
+Reaching a **Hub** and every **App** from outside the home, at the **Admin**'s own domain, through a Cloudflare Tunnel in the **Admin**'s own Cloudflare account. Optional, off until an **Admin** turns it on, and the same sign-in and **Restrictions** apply as at home. Cloudflare can see the traffic that passes through it.
 _Avoid_: Port forwarding, external access, cloud access
 
 ## People

@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -33,7 +34,7 @@ func (e *engine) readdressApp(ctx context.Context, appID string, caddyAliases []
 			have = ep.Aliases
 		}
 	}
-	if !sameAliases(have, caddyAliases) {
+	if !sameAliases(have, caddyAliases, in.Container.ID) {
 		if _, err := e.cli.NetworkDisconnect(ctx, netName, client.NetworkDisconnectOptions{Container: caddy, Force: true}); err != nil {
 			return false, fmt.Errorf("lifecycle: taking Caddy off the App's network: %w", err)
 		}
@@ -60,11 +61,16 @@ func (e *engine) readdressApp(ctx context.Context, appID string, caddyAliases []
 	return recreated, nil
 }
 
-// sameAliases reports whether have holds every alias in want. Docker may
-// list the container's own short id among its aliases too.
-func sameAliases(have, want []string) bool {
+// sameAliases reports whether have is exactly want, leaving out the
+// container's own short id, which Docker may list among its aliases.
+func sameAliases(have, want []string, containerID string) bool {
 	for _, a := range want {
 		if !slices.Contains(have, a) {
+			return false
+		}
+	}
+	for _, a := range have {
+		if !slices.Contains(want, a) && !strings.HasPrefix(containerID, a) {
 			return false
 		}
 	}
@@ -72,7 +78,10 @@ func sameAliases(have, want []string) bool {
 }
 
 // setEnv recreates the container with the variables in set, unless it
-// already has them. It reports whether it recreated it.
+// already has them. It reports whether it recreated it. The old container
+// is set aside under another name until the new one has started, and comes
+// back if the new one cannot be made, so a failure never leaves the App
+// without its container.
 func (e *engine) setEnv(ctx context.Context, id, netName string, set map[string]string) (bool, error) {
 	in, err := e.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
@@ -88,26 +97,51 @@ func (e *engine) setEnv(ctx context.Context, id, netName string, set map[string]
 	}
 	cfg := *c.Config
 	cfg.Env = env
+	name := strings.TrimPrefix(c.Name, "/")
 	wasRunning := c.State != nil && (c.State.Running || c.State.Restarting)
-	if _, err := e.cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil {
+	if _, err := e.cli.ContainerStop(ctx, id, client.ContainerStopOptions{}); err != nil {
 		return false, err
 	}
+	aside := name + "-readdressing"
+	if _, err := e.cli.ContainerRename(ctx, id, client.ContainerRenameOptions{NewName: aside}); err != nil {
+		return false, e.restore(ctx, id, name, wasRunning, err)
+	}
 	created, err := e.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
-		Name:       strings.TrimPrefix(c.Name, "/"),
+		Name:       name,
 		Config:     &cfg,
 		HostConfig: c.HostConfig,
 		NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
 			netName: {Aliases: []string{cfg.Hostname}},
 		}},
 	})
+	if err == nil && wasRunning {
+		_, err = e.cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{})
+	}
 	if err != nil {
+		if created.ID != "" {
+			_, _ = e.cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
+		}
+		return false, e.restore(ctx, id, name, wasRunning, err)
+	}
+	if _, err := e.cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil {
 		return true, err
 	}
-	if !wasRunning {
-		return true, nil
+	return true, nil
+}
+
+// restore puts a container set aside by setEnv back as it was, and
+// returns cause with whatever went wrong doing so.
+func (e *engine) restore(ctx context.Context, id, name string, start bool, cause error) error {
+	errs := []error{cause}
+	if _, err := e.cli.ContainerRename(ctx, id, client.ContainerRenameOptions{NewName: name}); err != nil {
+		errs = append(errs, err)
 	}
-	_, err = e.cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{})
-	return true, err
+	if start {
+		if _, err := e.cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // withEnv returns env with each variable in set given its value, and

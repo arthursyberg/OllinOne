@@ -49,3 +49,6 @@ func HubHost(domain string) string { return HubHostLabel + "." + domain }
 // AppHost is an App's remote address under domain: <address>.<domain>, one
 // level down, which Cloudflare's free certificate covers.
 func AppHost(domain, address string) string { return address + "." + domain }
+
+// HubURL is the Hub's remote address under domain: https://hub.<domain>.
+func HubURL(domain string) string { return "https://" + HubHost(domain) }

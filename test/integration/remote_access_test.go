@@ -246,7 +246,9 @@ func wantRemoteOff(t *testing.T, hub *harness.Hub, admin, app *harness.Client) {
 
 func installedAppsWithRemote(t *testing.T, c *harness.Client) []struct{ ID, URL, RemoteURL string } {
 	t.Helper()
-	var out struct{ Apps []struct{ ID, URL, RemoteURL string } }
+	var out struct {
+		Apps []struct{ ID, URL, RemoteURL string }
+	}
 	c.Get("/api/v1/apps").JSON(t, &out)
 	return out.Apps
 }

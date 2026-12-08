@@ -54,6 +54,12 @@ What the harness gives you (`test/integration/harness`):
   redirects. `Get`, `Post`, `Do`, `DoWithHeaders` and `DoURL` return a fully read
   `*harness.Response`; `r.JSON(t, &v)` decodes it. `Cookies`/`SetCookies` move
   a session between clients.
+- `harness.CloudflaredStub(t)` is a local image of a stand-in for cloudflared
+  (`test/fixtures/cloudflared`), for `WithEnv("OLLINONE_CLOUDFLARED_IMAGE", ...)`:
+  it answers `/ready` as cloudflared does, and never connects with a token
+  whose secret is `refused`. Tests cannot reach Cloudflare itself.
+- `hub.ComposeErr(args...)` runs a `docker compose` command and returns its
+  error instead of failing the test.
 - `hub.RootCA()` is the Hub's root certificate, `hub.Restart(t, services...)`
   restarts services (all by default) and waits for HTTPS again, and
   `hub.Compose(t, args...)` runs any `docker compose` command on the stack.
@@ -67,7 +73,9 @@ Rules, because several runs share one Docker host:
   them with the project's random name and remove them in `t.Cleanup`.
 - Assert only on what an Admin, User, App or Sister App could observe.
   `hub.Compose` is for setting up conditions (restarting, simulating a lost
-  volume), not for peeking at state.
+  volume), not for peeking at state. The one exception: remote access tests send
+  requests to Caddy's server for the tunnel from inside Caddy's container,
+  as cloudflared would, because nothing outside the stack can reach it.
 
 ## Fixture Apps and Sources
 

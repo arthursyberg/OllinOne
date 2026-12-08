@@ -42,7 +42,7 @@ type remoteAccessJSON struct {
 func toRemoteAccessJSON(st remoteaccess.Status) remoteAccessJSON {
 	out := remoteAccessJSON{On: st.On, Domain: st.Domain, TunnelID: st.TunnelID, Connected: st.Connected, Origin: tunnelOrigin}
 	if st.Domain != "" {
-		out.HubURL = "https://" + remoteaccess.HubHost(st.Domain)
+		out.HubURL = remoteaccess.HubURL(st.Domain)
 	}
 	return out
 }

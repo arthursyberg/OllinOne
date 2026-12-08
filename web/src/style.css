@@ -1,0 +1,18 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1d2330;
+  background: #f5f6f8;
+}
+body { margin: 0; }
+main { max-width: 32rem; margin: 3rem auto; padding: 0 1rem; }
+label { display: block; margin: 0 0 1rem; }
+input { display: block; width: 100%; box-sizing: border-box; padding: 0.5rem; margin-top: 0.25rem; font: inherit; }
+button { font: inherit; padding: 0.5rem 1rem; cursor: pointer; }
+.error { color: #b00020; min-height: 1.2em; }
+.kit { background: #fff; border: 2px dashed #1d2330; padding: 1rem; }
+.code { font-size: 1.3rem; letter-spacing: 0.05em; white-space: pre-wrap; }
+@media print {
+  body * { visibility: hidden; }
+  .kit, .kit * { visibility: visible; }
+  .kit { position: absolute; top: 0; left: 0; right: 0; }
+}

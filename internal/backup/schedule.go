@@ -78,7 +78,7 @@ func (b *Backup) checkOverdue(ctx context.Context) {
 	}
 	for _, r := range repos {
 		var age time.Duration
-		err := b.db.QueryRow(ctx, `SELECT extract(epoch FROM now() - greatest(since, coalesce(last_success_at, since)))::float8 * 1e9
+		err := b.db.QueryRow(ctx, `SELECT (extract(epoch FROM now() - greatest(since, coalesce(last_success_at, since))) * 1e9)::bigint
 			FROM backup_status WHERE repository = $1`, r.name).Scan(&age)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue // not backed up to yet: Run or Take starts it

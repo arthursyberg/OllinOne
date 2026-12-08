@@ -92,6 +92,7 @@ type firstAdmin struct {
 	client       *harness.Client
 	password     string
 	recoveryCode string
+	backupKey    string
 	auth         *authenticator
 }
 
@@ -113,7 +114,7 @@ func setUpAdminWithSecondFactor(t *testing.T, hub *harness.Hub, username string)
 		t.Fatalf("finish setup: %s %s", r.Status, r.Body)
 	}
 	return &firstAdmin{client: c, password: password, recoveryCode: started.RecoveryKit.RecoveryCode,
-		auth: turnOnSecondFactor(t, c)}
+		backupKey: started.RecoveryKit.BackupKey, auth: turnOnSecondFactor(t, c)}
 }
 
 // turnOnSecondFactor turns on two-factor sign-in for the User signed in

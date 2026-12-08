@@ -187,6 +187,31 @@ func (h *Hub) WaitReady(t testing.TB) {
 	h.waitReady(t)
 }
 
+// TryReady checks once whether the Hub answers over HTTPS, re-reading its
+// root CA and Caddy's ports first, and says why not. For a test that waits
+// through a Hub restart its own way (a whole-Hub restore restarts the Hub
+// and changes its root CA).
+func (h *Hub) TryReady() error {
+	root, err := h.readRoot()
+	if err != nil {
+		return err
+	}
+	h.root = root
+	if err := h.discoverPorts(); err != nil {
+		return err
+	}
+	client := &http.Client{Transport: h.Transport(), Timeout: 5 * time.Second}
+	resp, err := client.Get(h.URL + "/api/v1/health")
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("health: %s", resp.Status)
+	}
+	return nil
+}
+
 // ComposeEnv is the environment the stack's Compose commands run with:
 // with Project, what a Core's own tools need to drive this stack as if it
 // were the Core's platform.

@@ -72,6 +72,19 @@ export interface SignedIn {
 export interface SetupStatus {
   open: boolean;
   homeNetwork: boolean;
+  // Present when first-run setup can restore a whole Hub from a backup.
+  canRestore?: boolean;
+  filesystems?: string[];
+  // How the last whole-Hub restore went, if there was one.
+  restore?: HubRestoreStatus;
+}
+
+export interface HubRestoreStatus {
+  state: "restoring" | "restored" | "failed";
+  backupTakenAt: string;
+  error?: string;
+  problems?: string[];
+  updatedAt: string;
 }
 
 export interface SetupStarted {
@@ -343,6 +356,7 @@ export const api = {
   startSetup: (username: string, password: string) => call<SetupStarted>("POST", "/setup", { username, password }),
   completeSetup: (setupToken: string, recoveryCode: string) =>
     call<{ user: User }>("POST", "/setup/complete", { setupToken, recoveryCode }),
+  restoreHub: (body: Record<string, string>) => call<{ backup: { id: string; takenAt: string } }>("POST", "/setup/restore", body),
   session: () => call<{ user: User }>("GET", "/session"),
   signIn: (req: SignInRequest) => call<SignedIn>("POST", "/session", req),
   signOut: () => call<void>("DELETE", "/session"),

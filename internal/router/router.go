@@ -6,6 +6,9 @@ package router
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -32,6 +35,10 @@ type Config struct {
 	HubUpstream string
 	// CaddyPKIDir is where Caddy finds the root CA files.
 	CaddyPKIDir string
+	// RootCA is the root certificate in those files. It names the CA
+	// inside Caddy, so a Hub restored onto a fresh Core, whose root
+	// changed, never serves what Caddy issued under the fresh root.
+	RootCA *x509.Certificate
 }
 
 // RemotePort is the port of Caddy's plain-HTTP server for Cloudflare
@@ -132,8 +139,16 @@ func (r *Router) load(ctx context.Context, body []byte) error {
 
 type obj = map[string]any
 
-// caCaddyID names the Hub's CA inside Caddy's pki app.
-const caCaddyID = "ollinone"
+// caCaddyID names the Hub's CA inside Caddy's pki app: Caddy keeps the
+// intermediate certificate it derives from the root, and every certificate
+// it issues, under this name, so the name changes with the root.
+func (r *Router) caCaddyID() string {
+	if r.cfg.RootCA == nil {
+		return "ollinone"
+	}
+	sum := sha256.Sum256(r.cfg.RootCA.Raw)
+	return "ollinone-" + hex.EncodeToString(sum[:6])
+}
 
 func (r *Router) caddyConfig(remoteHub string, apps []AppRoute) obj {
 	hubHosts := append([]string(nil), r.cfg.HubHosts...)
@@ -175,10 +190,11 @@ func (r *Router) caddyConfig(remoteHub string, apps []AppRoute) obj {
 			"automatic_https": obj{"disable": true},
 		}
 	}
+	caID := r.caCaddyID()
 	return obj{
 		"admin": obj{"listen": AdminListen(r.cfg.CaddyAdmin)},
 		"apps": obj{
-			"pki": obj{"certificate_authorities": obj{caCaddyID: obj{
+			"pki": obj{"certificate_authorities": obj{caID: obj{
 				"name":          "OllinOne Hub CA",
 				"install_trust": false,
 				"root": obj{
@@ -192,7 +208,7 @@ func (r *Router) caddyConfig(remoteHub string, apps []AppRoute) obj {
 			// stays below the 7-day intermediate Caddy derives from our root.
 			"tls": obj{"automation": obj{"policies": []obj{{
 				"subjects": subjects,
-				"issuers":  []obj{{"module": "internal", "ca": caCaddyID, "lifetime": "72h"}},
+				"issuers":  []obj{{"module": "internal", "ca": caID, "lifetime": "72h"}},
 			}}}},
 			"http": obj{"servers": servers},
 		},

@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -61,6 +62,23 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	backupCfg := backup.Config{
+		Instance:      cfg.Instance,
+		KeyFile:       cfg.BackupKeyFile,
+		HubSecretsDir: filepath.Dir(cfg.SecretsKeyFile),
+		StagingDir:    cfg.BackupStagingDir,
+		At:            cfg.BackupAt,
+		MaxAge:        cfg.BackupMaxAge,
+		TestEvery:     cfg.BackupTestEvery,
+		HostFolders:   cfg.BackupHostFolders,
+	}
+	// A whole-Hub restore first-run setup started puts the Hub's state
+	// back now, before anything reads it; its Apps come back below.
+	restoring, err := backup.ResumeHubRestore(ctx, backupCfg, cfg.DatabaseURL, log)
+	if err != nil {
+		return err
+	}
+
 	db, err := store.Open(ctx, cfg.DatabaseURL, 60*time.Second)
 	if err != nil {
 		return err
@@ -89,6 +107,7 @@ func run(log *slog.Logger) error {
 		HubHosts:    cfg.HubHosts,
 		HubUpstream: cfg.HubUpstream,
 		CaddyPKIDir: cfg.PKIDir,
+		RootCA:      rootCA,
 	})
 	var srcs []sources.Source
 	if cfg.OfficialSource != "" {
@@ -187,21 +206,16 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	problems := alerts.New(db)
-	backups, err := backup.New(backup.Config{
-		Instance:      cfg.Instance,
-		KeyFile:       cfg.BackupKeyFile,
-		HubSecretsDir: filepath.Dir(cfg.SecretsKeyFile),
-		StagingDir:    cfg.BackupStagingDir,
-		At:            cfg.BackupAt,
-		MaxAge:        cfg.BackupMaxAge,
-		TestEvery:     cfg.BackupTestEvery,
-		HostFolders:   cfg.BackupHostFolders,
-	}, db, data, sec, dataCfg.Valkey, apps, problems, log)
+	backups, err := backup.New(backupCfg, db, data, sec, dataCfg.Valkey, apps, problems, log)
 	if err != nil {
 		return err
 	}
 	defer backups.Close()
 	var caddyConfigured atomic.Bool
+	// restart ends the Hub so Docker starts it again: a whole-Hub restore
+	// runs as the Hub starts.
+	restart := make(chan struct{})
+	var restartOnce sync.Once
 	updateStatus := updates.Reader{Path: cfg.UpdateStatusFile}
 	handler := api.New(api.Deps{
 		Web:                 web.Dist(),
@@ -222,6 +236,7 @@ func run(log *slog.Logger) error {
 		DiskRecoveryKeyFile: cfg.DiskRecoveryKeyFile,
 		Updates:             updateStatus,
 		RemoteAccess:        remote,
+		Restart:             func() { restartOnce.Do(func() { close(restart) }) },
 		Ready: func(ctx context.Context) error {
 			if !caddyConfigured.Load() {
 				return errors.New("caddy is not configured yet")
@@ -236,6 +251,11 @@ func run(log *slog.Logger) error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("hub listening", "addr", cfg.Listen, "hosts", cfg.HubHosts)
+
+	// Apps of a restored Hub come back before anything else touches them.
+	if restoring != nil {
+		backups.FinishHubRestore(ctx, restoring, apps)
+	}
 
 	// Recover rolls back installs a stopped Hub left unfinished and pushes
 	// every installed App's route to Caddy with the Hub's own.
@@ -277,6 +297,11 @@ func run(log *slog.Logger) error {
 			return err
 		}
 		return nil
+	case <-restart:
+		log.Info("restarting to restore the Hub from its backup")
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return srv.Shutdown(shutdown)
 	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

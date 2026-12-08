@@ -207,3 +207,65 @@ func mergeEnv(have, set []string) ([]string, bool) {
 	}
 	return out, changed
 }
+
+// InstalledApps lists the installed Apps by id.
+func (l *Lifecycle) InstalledApps(ctx context.Context) ([]string, error) {
+	rows, err := l.db.Query(ctx, `SELECT id FROM apps WHERE state = 'installed' ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// Rebuild brings an App back on a fresh Core, after a whole-Hub restore
+// put back the Hub's state but none of the App's containers: it runs
+// restore, which puts back the App's App Data, then provisions that App
+// Data again, makes the App's containers from the package it had, with the
+// settings it had, gives it its route and starts it (unless an Admin had
+// stopped it), and waits until it is healthy. Its sign-in client keeps its
+// tokens, so Users and phones stay signed in. The App Data of an
+// Uninstalled App is only restored. Either way the deleted-User list is
+// replayed to the App.
+func (l *Lifecycle) Rebuild(ctx context.Context, appID string, _ apppackage.DataVersion, restore func(context.Context) error) error {
+	ctx = context.WithoutCancel(ctx)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	var state string
+	err := l.db.QueryRow(ctx, `SELECT state FROM apps WHERE id = $1`, appID).Scan(&state)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return errors.Join(restore(ctx), l.replay(ctx, appID))
+	case err != nil:
+		return err
+	case state != "installed":
+		return fmt.Errorf("lifecycle: the App is %s", state)
+	}
+	a, err := l.installed(ctx, appID)
+	if err != nil {
+		return err
+	}
+	m, err := l.Manifest(ctx, appID)
+	if err != nil {
+		return err
+	}
+	if m == nil {
+		return fmt.Errorf("lifecycle: the Hub kept no package of %s to install it again from", appID)
+	}
+	settings, err := l.keptSettings(ctx, appID, m)
+	if err != nil {
+		return err
+	}
+	manifest, err := FormatManifest(m)
+	if err != nil {
+		return err
+	}
+	if err := l.PullImages(ctx, m); err != nil {
+		return err
+	}
+	if err := restore(ctx); err != nil {
+		return err
+	}
+	host := m.Web.Address + "." + l.cfg.AppDomain
+	return errors.Join(l.swap(ctx, a, m, host, settings, manifest), l.replay(ctx, appID))
+}

@@ -39,8 +39,9 @@ type Session struct {
 }
 
 // RecoveryKit is the set of emergency keys the Admin keeps outside the Hub.
-// First-run setup fills in the Admin recovery code; later modules add the
-// backup encryption key and the disk's recovery key.
+// Identity fills in the Admin recovery code; the API adds the disk's
+// recovery key left by the Core installer, and the Backup module will add
+// the backup encryption key.
 type RecoveryKit struct {
 	RecoveryCode string
 }

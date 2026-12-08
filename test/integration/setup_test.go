@@ -4,6 +4,8 @@ package integration
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/arthursyberg/OllinOne/test/integration/harness"
@@ -135,5 +137,35 @@ func TestClientCannotClaimAHomeAddress(t *testing.T) {
 	r := c.DoWithHeaders(http.MethodPost, "/api/v1/setup", req, http.Header{"X-Forwarded-For": {"192.0.2.10"}})
 	if r.StatusCode != http.StatusForbidden {
 		t.Fatalf("setup with a spoofed X-Forwarded-For: %s %s", r.Status, r.Body)
+	}
+}
+
+func TestRecoveryKitHoldsTheDiskRecoveryKeyOnACore(t *testing.T) {
+	t.Parallel()
+	// What the Core installer leaves for the Hub on an encrypted disk.
+	const diskKey = "123456-234567-345678-456789-567890-678901-789012-890123"
+	coreDir := t.TempDir()
+	if err := os.Chmod(coreDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(coreDir, "disk-recovery-key"), []byte(diskKey+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hub := harness.Start(t, harness.WithEnv("OLLINONE_CORE_DIR", coreDir))
+	c := hub.Client(t)
+
+	r := c.Post("/api/v1/setup", map[string]string{"username": "ana", "password": "correct horse battery"})
+	if r.StatusCode != http.StatusCreated {
+		t.Fatalf("start setup: %s %s", r.Status, r.Body)
+	}
+	var started struct {
+		RecoveryKit struct {
+			RecoveryCode    string `json:"recoveryCode"`
+			DiskRecoveryKey string `json:"diskRecoveryKey"`
+		} `json:"recoveryKit"`
+	}
+	r.JSON(t, &started)
+	if started.RecoveryKit.DiskRecoveryKey != diskKey || started.RecoveryKit.RecoveryCode == "" {
+		t.Fatalf("Recovery Kit = %s, want the recovery code and the disk recovery key", r.Body)
 	}
 }

@@ -6,7 +6,7 @@ Integration branch: `claude/project-thread-2g8kmo` (local repo at /home/user/Oll
 
 ## Repo layout (decided; follow it so parallel tickets merge cleanly)
 
-- `go.mod` at repo root, module path `github.com/arthursyberg/ollinone`, Go 1.24 (installed at /usr/local/go).
+- `go.mod` at repo root, module path `github.com/arthursyberg/OllinOne`, Go 1.24 (installed at /usr/local/go).
 - `cmd/hub/` – the Hub binary. `cmd/ollinone-package/` – the App Author checker CLI.
 - `pkg/apppackage/` – App Package manifest types + the pure checker (public: Community Source CI imports it).
 - `internal/<module>/` – one package per Hub module named in the spec (identity, oidcprovider, pairing, sources, lifecycle, provisioner, secrets, router, backup, remoteaccess, notices, updater, alerts), plus `internal/api/` (versioned HTTP JSON API under `/api/v1/`) and `internal/store/` (Hub's own PostgreSQL, migrations).

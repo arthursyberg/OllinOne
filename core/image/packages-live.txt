@@ -1,6 +1,9 @@
 # The live system on the thumbstick that runs the installer.
 linux-image-amd64
 firmware-linux-free
+firmware-misc-nonfree
+firmware-realtek
+firmware-bnx2
 live-boot
 initramfs-tools
 systemd-sysv
@@ -22,3 +25,4 @@ ca-certificates
 docker.io
 docker-compose
 less
+openssh-client

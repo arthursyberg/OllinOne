@@ -7,12 +7,15 @@
 # SNAPSHOT and every timestamp is clamped to it, so the same commit and
 # SNAPSHOT give the same image, byte for byte.
 #
-#   build.sh <repo dir> <output dir> <platform compose file>
+#   build.sh <repo dir> <output dir> <platform dir>
+#
+# The platform dir holds compose.yaml and the files it refers to; the
+# installer copies it to /opt/ollinone.
 set -euo pipefail
 
 repo=$(realpath "$1")
 out=$(realpath "$2")
-compose=$(realpath "$3")
+platform=$(realpath "$3")
 here=$repo/core/image
 
 SNAPSHOT=${SNAPSHOT:-20261201T000000Z}
@@ -21,9 +24,9 @@ export SOURCE_DATE_EPOCH=$(date -u -d "${SNAPSHOT:0:4}-${SNAPSHOT:4:2}-${SNAPSHO
 MIRROR=${MIRROR:-http://snapshot.debian.org/archive/debian/$SNAPSHOT}
 SECURITY_MIRROR=${SECURITY_MIRROR:-http://snapshot.debian.org/archive/debian-security/$SNAPSHOT}
 SOURCES=(
-	"deb [check-valid-until=no] $MIRROR $SUITE main"
-	"deb [check-valid-until=no] $MIRROR $SUITE-updates main"
-	"deb [check-valid-until=no] $SECURITY_MIRROR $SUITE-security main"
+	"deb [check-valid-until=no] $MIRROR $SUITE main non-free-firmware"
+	"deb [check-valid-until=no] $MIRROR $SUITE-updates main non-free-firmware"
+	"deb [check-valid-until=no] $SECURITY_MIRROR $SUITE-security main non-free-firmware"
 )
 
 work=$(mktemp -d)
@@ -55,18 +58,18 @@ cat >"$work/debian.sources" <<EOF
 Types: deb
 URIs: http://deb.debian.org/debian
 Suites: $SUITE $SUITE-updates
-Components: main
+Components: main non-free-firmware
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 
 Types: deb
 URIs: http://deb.debian.org/debian-security
 Suites: $SUITE-security
-Components: main
+Components: main non-free-firmware
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 EOF
 
 mmdebstrap_common=(
-	--mode=root --variant=apt --components=main
+	--mode=root --variant=apt
 	--aptopt='Acquire::Check-Valid-Until "false"'
 	--dpkgopt='path-exclude=/usr/share/doc/*'
 	--dpkgopt='path-include=/usr/share/doc/*/copyright'
@@ -81,6 +84,7 @@ mmdebstrap "${mmdebstrap_common[@]}" \
 	--customize-hook='mv "$1/etc/issue.ollinone" "$1/etc/issue"' \
 	--customize-hook='chroot "$1" systemctl enable systemd-networkd systemd-resolved ollinone.service' \
 	--customize-hook='mkdir -p "$1/opt/ollinone" "$1/var/lib/ollinone"' \
+	--customize-hook='rm -f "$1"/etc/ssh/ssh_host_*' \
 	--customize-hook='rm -f "$1/etc/apt/sources.list"' \
 	--customize-hook="upload '$work/debian.sources' /etc/apt/sources.list.d/debian.sources" \
 	--customize-hook='rm -rf "$1"/var/lib/apt/lists/* "$1"/var/cache/apt/*.bin' \
@@ -108,7 +112,7 @@ rm -rf "$work"/live/boot/initrd.img-*
 mksquashfs "$work/live" "$iso/live/filesystem.squashfs" -comp zstd -noappend -quiet -reproducible
 rm -rf "$work/live"
 mv "$work/core.tar.zst" "$iso/live/core.tar.zst"
-cp "$compose" "$iso/live/platform/compose.yaml"
+cp -r "$platform/." "$iso/live/platform/"
 cp "$here/iso/grub.cfg" "$iso/boot/grub/grub.cfg"
 echo "OllinOne installer $SUITE $SNAPSHOT" >"$iso/.disk/info"
 

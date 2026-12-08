@@ -16,7 +16,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/arthursyberg/ollinone/core/installer"
+	"github.com/arthursyberg/OllinOne/core/installer"
 )
 
 const (

@@ -305,6 +305,7 @@ func (s *server) installApp(w http.ResponseWriter, r *http.Request) {
 	app, err := s.Lifecycle.Install(r.Context(), in.AppID, in.Settings)
 	var refused *lifecycle.RefusedError
 	var badSettings *lifecycle.SettingsError
+	var tooNew *provisioner.DataTooNewError
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusCreated, map[string]any{"app": toAppJSON(app)})
@@ -314,6 +315,9 @@ func (s *server) installApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "package_refused", err.Error())
 	case errors.As(err, &badSettings):
 		writeError(w, http.StatusUnprocessableEntity, "invalid_settings", apppackage.FormatProblems(badSettings.Problems))
+	case errors.As(err, &tooNew):
+		writeError(w, http.StatusConflict, "data_too_new",
+			"the App's kept data was written by a newer version than this one, which cannot read it: "+tooNew.Error())
 	case errors.Is(err, provisioner.ErrFull):
 		writeError(w, http.StatusInsufficientStorage, "no_redis_database_free", "every Redis database the Hub has is in use")
 	case errors.Is(err, provisioner.ErrUnsupported):

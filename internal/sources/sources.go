@@ -93,6 +93,8 @@ type Shop struct {
 	mu      sync.Mutex
 	loaded  bool
 	entries []Listing
+	// all holds every Source's listings, an App in both Sources twice.
+	all []Listing
 	// dirs is the current clone of each Source.
 	dirs map[Name]string
 }
@@ -132,7 +134,7 @@ func (c *Shop) refreshLocked(ctx context.Context) error {
 		if err != nil {
 			os.RemoveAll(dir)
 			errs = append(errs, fmt.Errorf("sources: fetching the %s Source: %w", src.Name, err))
-			for _, e := range c.entries {
+			for _, e := range c.all {
 				if e.Source == src.Name {
 					entries = append(entries, e)
 				}
@@ -145,6 +147,7 @@ func (c *Shop) refreshLocked(ctx context.Context) error {
 		c.dirs[src.Name] = dir
 		entries = append(entries, read(src.Name, dir, c.log)...)
 	}
+	c.all = entries
 	c.entries = dedupe(entries)
 	c.loaded = true
 	return errors.Join(errs...)
@@ -282,6 +285,17 @@ func Categories(listings []Listing) []string {
 // checker finds wrong with its package. It holds the Shop while it reads
 // the package, so a refresh cannot remove the files from under it.
 func (c *Shop) Check(ctx context.Context, appID string) (Listing, []apppackage.Problem, error) {
+	return c.check(ctx, appID, "")
+}
+
+// CheckIn is Check for the App's listing in one Source only, whether or
+// not the other Source lists it too: an App installed from a Source is
+// offered only the versions that Source lists.
+func (c *Shop) CheckIn(ctx context.Context, appID string, source Name) (Listing, []apppackage.Problem, error) {
+	return c.check(ctx, appID, source)
+}
+
+func (c *Shop) check(ctx context.Context, appID string, source Name) (Listing, []apppackage.Problem, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.loaded {
@@ -289,8 +303,12 @@ func (c *Shop) Check(ctx context.Context, appID string) (Listing, []apppackage.P
 			return Listing{}, nil, err
 		}
 	}
-	for _, l := range c.entries {
-		if l.Manifest.ID == appID {
+	entries := c.entries
+	if source != "" {
+		entries = c.all
+	}
+	for _, l := range entries {
+		if l.Manifest.ID == appID && (source == "" || l.Source == source) {
 			m, problems := apppackage.Check(l.pkg)
 			if m != nil {
 				l.Manifest = m

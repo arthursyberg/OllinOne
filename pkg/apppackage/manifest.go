@@ -20,6 +20,9 @@ type Manifest struct {
 	Icon        string   `yaml:"icon"`
 	Screenshots []string `yaml:"screenshots"`
 	Category    string   `yaml:"category"`
+	// Changes says what changed in this version, for the Admin deciding
+	// whether to update to it. Optional.
+	Changes string `yaml:"changes"`
 
 	// DataVersion numbers the shape of the App's App Data. It never decreases
 	// from one version of the App to the next, so the Hub can refuse to run an

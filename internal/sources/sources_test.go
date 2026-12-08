@@ -208,3 +208,28 @@ func TestRunRefreshesTheSourcesOnItsOwn(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckInReadsOnlyThatSourcesVersion(t *testing.T) {
+	newer := app("org.example.notes", "Notes", "productivity")
+	newer["ollinone.yaml"] = strings.Replace(newer["ollinone.yaml"], "version: 1.0.0", "version: 1.1.0", 1)
+	official := source(t, app("org.example.notes", "Notes", "productivity"))
+	community := source(t, newer, app("org.example.photos", "Photos", "media"))
+	shop := New([]Source{{Official, official}, {Community, community}}, t.TempDir(), nil)
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		source Name
+		want   string
+	}{{Official, "1.0.0"}, {Community, "1.1.0"}} {
+		l, _, err := shop.CheckIn(ctx, "org.example.notes", tc.source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.Source != tc.source || l.Manifest.Version != tc.want {
+			t.Fatalf("CheckIn(%s) = %s %s, want %s", tc.source, l.Source, l.Manifest.Version, tc.want)
+		}
+	}
+	if _, _, err := shop.CheckIn(ctx, "org.example.photos", Official); !errors.Is(err, ErrNotListed) {
+		t.Fatalf("CheckIn of an App the Official Source lacks: %v", err)
+	}
+}

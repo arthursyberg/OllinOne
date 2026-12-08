@@ -25,6 +25,7 @@ import (
 
 	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/api"
+	"github.com/arthursyberg/OllinOne/internal/appupdates"
 	"github.com/arthursyberg/OllinOne/internal/backup"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
@@ -213,6 +214,7 @@ func run(log *slog.Logger) error {
 		UserDeletionGrace:   cfg.UserDeletionGrace,
 		Alerts:              problems,
 		Backup:              backups,
+		AppUpdates:          appupdates.New(db, shop, apps, backups, data, log),
 		Home:                home,
 		Proxies:             homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
 		DiskRecoveryKeyFile: cfg.DiskRecoveryKeyFile,

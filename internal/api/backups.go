@@ -7,6 +7,7 @@ import (
 
 	"github.com/arthursyberg/OllinOne/internal/backup"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
+	"github.com/arthursyberg/OllinOne/internal/provisioner"
 )
 
 // Backups and the Recovery Kit's backup key (Admin-only).
@@ -92,6 +93,9 @@ func (s *server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, backup.ErrNoAppData):
 		writeError(w, http.StatusConflict, "no_app_data",
 			"the Hub has no data of this App to restore into: install it first, then restore")
+	case errors.As(err, new(*provisioner.DataTooNewError)):
+		writeError(w, http.StatusConflict, "data_too_new",
+			"this backup holds data from a newer version of the App than the one installed, which cannot read it: "+err.Error())
 	case errors.Is(err, lifecycle.ErrInstalling):
 		writeError(w, http.StatusConflict, "installing", "the App is being installed; restore it once that finishes")
 	default:

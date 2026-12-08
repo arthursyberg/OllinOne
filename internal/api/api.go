@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/arthursyberg/OllinOne/internal/alerts"
+	"github.com/arthursyberg/OllinOne/internal/appupdates"
 	"github.com/arthursyberg/OllinOne/internal/backup"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
@@ -59,6 +60,9 @@ type Deps struct {
 	// Backup takes and restores backups and holds the backup key for the
 	// Recovery Kit. Nil leaves backups out of the API.
 	Backup *backup.Backup
+	// AppUpdates offers new versions of installed Apps and applies them
+	// on approval. Nil leaves App updates out of the API.
+	AppUpdates *appupdates.Updates
 	// Home defines the home network; Proxies says whose X-Forwarded-For
 	// to believe when telling where a request comes from.
 	Home    *homenet.Policy
@@ -91,6 +95,7 @@ func New(d Deps) http.Handler {
 	s.routesPairing(mux)
 	mux.Handle("GET "+trust.GuidePath, d.Trust)
 	mux.Handle("GET "+trust.GuidePath+"/", d.Trust)
+	s.routesAppUpdates(mux)
 	s.routesRunning(mux)
 	s.routesUpdates(mux)
 	s.routesUninstall(mux)

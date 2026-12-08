@@ -148,6 +148,11 @@ func (s *Store) SealSetting(appID, key, value string) []byte {
 	return s.box.Seal(label(appID, "setting:"+key), value)
 }
 
+// OpenSetting opens a value SealSetting sealed.
+func (s *Store) OpenSetting(appID, key string, sealed []byte) (string, error) {
+	return s.box.Open(label(appID, "setting:"+key), sealed)
+}
+
 func label(appID, name string) string { return appID + "\x00" + name }
 
 // Ensure returns the App's secret called name, generating it when the App

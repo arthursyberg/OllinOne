@@ -23,6 +23,7 @@ tar
 zstd
 ca-certificates
 docker.io
+docker-cli
 docker-compose
 less
 openssh-client

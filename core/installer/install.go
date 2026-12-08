@@ -95,6 +95,7 @@ func (in *Installer) run(env []string, name string, args ...string) (string, err
 	cmd.Stdout = io.MultiWriter(&out, in.Log)
 	cmd.Stderr = io.MultiWriter(&out, in.Log)
 	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(in.Log, "(%s: %v)\n", name, err)
 		return out.String(), fmt.Errorf("%s failed: %w: %s", name, err, lastLines(out.String(), 5))
 	}
 	return out.String(), nil

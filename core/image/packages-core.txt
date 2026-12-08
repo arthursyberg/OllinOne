@@ -27,6 +27,7 @@ e2fsprogs
 dosfstools
 ca-certificates
 docker.io
+docker-cli
 docker-compose
 unattended-upgrades
 # Key-only SSH as root, for repairs.

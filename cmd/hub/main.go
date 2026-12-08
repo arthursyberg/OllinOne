@@ -17,7 +17,6 @@ import (
 
 	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/api"
-	"github.com/arthursyberg/OllinOne/internal/disk"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
@@ -121,7 +120,7 @@ func run(log *slog.Logger) error {
 	log.Info("caddy configured")
 	// Watch Apps' health and the data disk's free space, raising Alerts.
 	go apps.Watch(ctx, cfg.CheckInterval, problems)
-	dataDisk := &disk.Watcher{Path: cfg.DataDiskPath, AlertPercent: cfg.DiskAlertPercent, Alerts: problems, Log: log}
+	dataDisk := &alerts.DiskWatcher{Path: cfg.DataDiskPath, AlertPercent: cfg.DiskAlertPercent, Alerts: problems, Log: log}
 	go dataDisk.Run(ctx, cfg.CheckInterval)
 	go func() {
 		if err := shop.Refresh(ctx); err != nil {

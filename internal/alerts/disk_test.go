@@ -1,20 +1,20 @@
-package disk
+package alerts
 
 import "testing"
 
 func TestPercentFullCountsOnlyUsableSpace(t *testing.T) {
 	// 100 used, 300 free to the Hub, 100 reserved for the system.
-	u := Usage{Total: 500, Used: 100, Free: 300}
+	u := DiskUsage{Total: 500, Used: 100, Free: 300}
 	if got := u.PercentFull(); got != 25 {
 		t.Fatalf("PercentFull = %v, want 25", got)
 	}
-	if got := (Usage{}).PercentFull(); got != 0 {
+	if got := (DiskUsage{}).PercentFull(); got != 0 {
 		t.Fatalf("an empty disk is %v%% full", got)
 	}
 }
 
 func TestMeasureReadsARealDisk(t *testing.T) {
-	u, err := Measure(t.TempDir())
+	u, err := MeasureDisk(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

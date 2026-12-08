@@ -28,6 +28,10 @@ const (
 // own network.
 const postgresAlias = "postgres"
 
+// appOOMScoreAdj makes App processes the kernel's first choice to kill
+// when the machine runs out of memory (the range is -1000 to 1000).
+const appOOMScoreAdj = 500
+
 // engine is the Docker engine, seen as App Lifecycle needs it.
 type engine struct {
 	cli      *client.Client
@@ -155,8 +159,12 @@ func (e *engine) createApp(ctx context.Context, m *apppackage.Manifest, env []st
 				},
 				RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 				Resources:     container.Resources{PidsLimit: &pids},
-				LogConfig:     container.LogConfig{Type: "local", Config: map[string]string{"max-size": "10m"}},
-				NetworkMode:   container.NetworkMode(netName),
+				// When memory runs out, the kernel kills an App's process
+				// before the Hub's or its database's: a runaway App can
+				// only take itself down.
+				OomScoreAdj: appOOMScoreAdj,
+				LogConfig:   container.LogConfig{Type: "local", Config: map[string]string{"max-size": "10m"}},
+				NetworkMode: container.NetworkMode(netName),
 			},
 			NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
 				netName: {Aliases: []string{img.Name}},

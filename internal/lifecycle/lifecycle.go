@@ -128,18 +128,15 @@ func (l *Lifecycle) Close() error { return l.docker.Close() }
 
 // List returns the installed Apps.
 func (l *Lifecycle) List(ctx context.Context) ([]App, error) {
-	rows, err := l.db.Query(ctx, `SELECT id, name, version, source, host FROM apps
-		WHERE state = 'installed' ORDER BY name, id`)
+	apps, err := l.installedApps(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (App, error) {
-		var a App
-		var host string
-		err := r.Scan(&a.ID, &a.Name, &a.Version, &a.Source, &host)
-		a.URL = "https://" + host
-		return a, err
-	})
+	out := make([]App, 0, len(apps))
+	for _, a := range apps {
+		out = append(out, a.App)
+	}
+	return out, nil
 }
 
 // Install installs the App with the given id from the Shop and returns it

@@ -58,7 +58,6 @@ type config struct {
 	// OLLINONE_DISK_ALERT_PERCENT: how full (in percent) that disk may get
 	// before an Alert is raised.
 	DiskAlertPercent float64
-
 	// OLLINONE_DISK_RECOVERY_KEY_FILE: the data disk's recovery key, left by
 	// the Core installer for the Recovery Kit; absent off a Core.
 	DiskRecoveryKeyFile string

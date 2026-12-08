@@ -26,11 +26,6 @@ const (
 	// DiskNearlyFull: the disk holding App Data is nearly full. Subject:
 	// the disk.
 	DiskNearlyFull Kind = "disk_nearly_full"
-	// BackupFailed, TestRestoreFailed and UpdateRolledBack are raised by
-	// Backup and the Updater.
-	BackupFailed      Kind = "backup_failed"
-	TestRestoreFailed Kind = "test_restore_failed"
-	UpdateRolledBack  Kind = "update_rolled_back"
 )
 
 // Alert is one open problem.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -71,8 +72,14 @@ type installedApp struct {
 	stopped     bool
 }
 
+// installedApps returns every installed App.
+func (l *Lifecycle) installedApps(ctx context.Context) ([]installedApp, error) {
+	return l.queryInstalled(ctx, ``)
+}
+
+// installed returns the installed App with this id, or ErrNotInstalled.
 func (l *Lifecycle) installed(ctx context.Context, appID string) (installedApp, error) {
-	apps, err := l.installedApps(ctx, appID)
+	apps, err := l.queryInstalled(ctx, `AND id = $1`, appID)
 	if err != nil {
 		return installedApp{}, err
 	}
@@ -82,11 +89,9 @@ func (l *Lifecycle) installed(ctx context.Context, appID string) (installedApp, 
 	return apps[0], nil
 }
 
-// installedApps returns the installed App with id appID, or every
-// installed App when appID is empty.
-func (l *Lifecycle) installedApps(ctx context.Context, appID string) ([]installedApp, error) {
+func (l *Lifecycle) queryInstalled(ctx context.Context, where string, args ...any) ([]installedApp, error) {
 	rows, err := l.db.Query(ctx, `SELECT id, name, version, source, host, coalesce(health_check, ''), stopped
-		FROM apps WHERE state = 'installed' AND ($1 = '' OR id = $1) ORDER BY name, id`, appID)
+		FROM apps WHERE state = 'installed' `+where+` ORDER BY name, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -169,27 +174,38 @@ func (l *Lifecycle) checkHealth(ctx context.Context, host, path string) string {
 // Stop stops an installed App. It stays stopped, across Hub and machine
 // restarts, until an Admin starts it.
 func (l *Lifecycle) Stop(ctx context.Context, appID string) error {
-	if err := l.setStopped(ctx, appID, true); err != nil {
-		return err
-	}
-	return l.docker.stopApp(ctx, appID)
+	return l.run(ctx, appID, true, l.docker.stopApp)
 }
 
 // Start starts an installed App.
 func (l *Lifecycle) Start(ctx context.Context, appID string) error {
-	if err := l.setStopped(ctx, appID, false); err != nil {
-		return err
-	}
-	return l.docker.startApp(ctx, appID)
+	return l.run(ctx, appID, false, l.docker.startApp)
 }
 
 // Restart stops and starts an installed App, or starts it if it was
 // stopped.
 func (l *Lifecycle) Restart(ctx context.Context, appID string) error {
-	if err := l.setStopped(ctx, appID, false); err != nil {
+	return l.run(ctx, appID, false, l.docker.restartApp)
+}
+
+// run records whether an Admin wants the App stopped, then has Docker do
+// it. The record comes first, so Watch never takes an App being stopped
+// for a problem; if Docker fails, the record goes back to what it was.
+func (l *Lifecycle) run(ctx context.Context, appID string, stop bool, do func(context.Context, string) error) error {
+	a, err := l.installed(ctx, appID)
+	if err != nil {
 		return err
 	}
-	return l.docker.restartApp(ctx, appID)
+	if err := l.setStopped(ctx, appID, stop); err != nil {
+		return err
+	}
+	if err := do(ctx, appID); err != nil {
+		if rerr := l.setStopped(context.WithoutCancel(ctx), appID, a.stopped); rerr != nil {
+			err = errors.Join(err, rerr)
+		}
+		return err
+	}
+	return nil
 }
 
 func (l *Lifecycle) setStopped(ctx context.Context, appID string, stopped bool) error {
@@ -262,40 +278,53 @@ const unhealthyAfter = 3
 // once the App is healthy, stopped or Uninstalled. It runs until ctx ends.
 func (l *Lifecycle) Watch(ctx context.Context, interval time.Duration, al *alerts.Alerts) {
 	failures := map[string]int{}
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	for {
+	alerts.Every(ctx, interval, func() {
 		if err := l.checkAll(ctx, al, failures); err != nil && ctx.Err() == nil {
 			l.log.Warn("checking App health", "err", err)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
+	})
 }
 
 func (l *Lifecycle) checkAll(ctx context.Context, al *alerts.Alerts, failures map[string]int) error {
-	apps, err := l.installedApps(ctx, "")
+	apps, err := l.installedApps(ctx)
 	if err != nil {
 		return err
 	}
+	// Check every App at once, so a few hung Apps cannot hold up a round.
+	type result struct {
+		problem string
+		err     error
+	}
+	results := make([]result, len(apps))
+	var wg sync.WaitGroup
+	for i, a := range apps {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i].problem, results[i].err = l.problem(ctx, a)
+		}()
+	}
+	wg.Wait()
+
 	// failing: Apps whose open Alert, if any, stays open.
 	var failing []string
 	var errs []error
 	seen := map[string]bool{}
-	for _, a := range apps {
+	for i, a := range apps {
 		seen[a.ID] = true
-		problem := l.problem(ctx, a)
-		if problem == "" {
+		switch r := results[i]; {
+		case r.err != nil:
+			// The Hub could not tell: leave any Alert as it is.
+			failing = append(failing, a.ID)
+			errs = append(errs, r.err)
+		case r.problem == "":
 			delete(failures, a.ID)
-			continue
-		}
-		failures[a.ID]++
-		failing = append(failing, a.ID)
-		if failures[a.ID] >= unhealthyAfter {
-			errs = append(errs, al.Raise(ctx, alerts.AppUnhealthy, a.ID, problem))
+		default:
+			failures[a.ID]++
+			failing = append(failing, a.ID)
+			if failures[a.ID] >= unhealthyAfter {
+				errs = append(errs, al.Raise(ctx, alerts.AppUnhealthy, a.ID, r.problem))
+			}
 		}
 	}
 	for id := range failures {
@@ -309,25 +338,25 @@ func (l *Lifecycle) checkAll(ctx context.Context, al *alerts.Alerts, failures ma
 
 // problem returns what is wrong with an App that should be running, or ""
 // when nothing is.
-func (l *Lifecycle) problem(ctx context.Context, a installedApp) string {
+func (l *Lifecycle) problem(ctx context.Context, a installedApp) (string, error) {
 	if a.stopped {
-		return ""
+		return "", nil
 	}
 	cs, err := l.docker.appContainers(ctx, a.ID)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	switch stateOf(false, cs) {
 	case Restarting:
-		return fmt.Sprintf("%s keeps crashing: Docker is restarting it. Its logs may say why.", a.Name)
+		return fmt.Sprintf("%s keeps crashing: Docker is restarting it. Its logs may say why.", a.Name), nil
 	case Down:
-		return fmt.Sprintf("%s is not running. Try starting it; its logs may say why it stopped.", a.Name)
+		return fmt.Sprintf("%s is not running. Try starting it; its logs may say why it stopped.", a.Name), nil
 	}
 	if a.healthCheck == "" {
-		return ""
+		return "", nil
 	}
 	if detail := l.checkHealth(ctx, a.host, a.healthCheck); detail != "" {
-		return fmt.Sprintf("%s is running but failing its health check (%s). Its logs may say why.", a.Name, detail)
+		return fmt.Sprintf("%s is running but failing its health check (%s). Its logs may say why.", a.Name, detail), nil
 	}
-	return ""
+	return "", nil
 }

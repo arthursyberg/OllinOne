@@ -362,6 +362,12 @@ const stateText: Record<AppStatus["state"], string> = {
   down: "Not running",
 };
 
+const healthText: Record<AppStatus["health"], string> = {
+  healthy: ", healthy",
+  unhealthy: ", unhealthy",
+  unknown: "",
+};
+
 function size(bytes: number): string {
   const units = ["B", "kB", "MB", "GB", "TB"];
   let i = 0;
@@ -380,8 +386,7 @@ function manageEntry(installed: InstalledApp): HTMLElement {
   const logs = h("pre", { class: "logs", hidden: "" });
   const actions = h("div", {});
   const render = (st: AppStatus) => {
-    const health =
-      st.state !== "running" ? "" : st.health === "healthy" ? ", healthy" : st.health === "unhealthy" ? ", unhealthy" : "";
+    const health = st.state === "running" ? healthText[st.health] : "";
     state.textContent = `${stateText[st.state]}${health}. App Data: ${size(st.dataBytes)}.`;
     if (st.restarts > 0) state.textContent += ` Crashed ${st.restarts} time${st.restarts === 1 ? "" : "s"} since it started.`;
     if (st.healthDetail) state.textContent += ` Health check: ${st.healthDetail}.`;
@@ -396,7 +401,7 @@ function manageEntry(installed: InstalledApp): HTMLElement {
           const { lines } = await api.appLogs(st.id);
           logs.textContent = lines.map((l) => `${l.time} ${l.container} ${l.text}`).join("\n") || "No logs yet.";
           logs.hidden = false;
-          render(st);
+          render((await api.appStatus(st.id)).app);
         },
         error,
       ),

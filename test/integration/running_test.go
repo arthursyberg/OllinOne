@@ -115,7 +115,7 @@ func appAnswers(t *testing.T, hub *harness.Hub, url string) bool {
 	return resp.StatusCode < 300
 }
 
-func installNotes(t *testing.T, hub *harness.Hub, admin *harness.Client, id string) {
+func installNotes(t *testing.T, admin *harness.Client, id string) {
 	t.Helper()
 	if r := install(admin, id); r.StatusCode != http.StatusCreated {
 		t.Fatalf("install %s: %s %s", id, r.Status, r.Body)
@@ -127,7 +127,7 @@ func TestAdminStopsStartsAndRestartsAnApp(t *testing.T) {
 	source := harness.FixtureSource(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK})
 	hub := harness.Start(t, harness.WithOfficialSource(source))
 	admin := signedInAdmin(t, hub)
-	installNotes(t, hub, admin, notesID)
+	installNotes(t, admin, notesID)
 	app := hub.Client(t)
 	if r := app.DoURL(http.MethodPost, notesURL+"/notes", map[string]string{"text": "milk"}); r.StatusCode != http.StatusCreated {
 		t.Fatalf("adding a note: %s %s", r.Status, r.Body)
@@ -203,7 +203,7 @@ func TestAdminReadsAnAppsLogsAndDiskUse(t *testing.T) {
 	source := harness.FixtureSource(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK})
 	hub := harness.Start(t, harness.WithOfficialSource(source))
 	admin := signedInAdmin(t, hub)
-	installNotes(t, hub, admin, notesID)
+	installNotes(t, admin, notesID)
 
 	before := appStatusOf(t, admin, notesID).DataBytes
 	if before <= 0 {
@@ -263,7 +263,7 @@ func TestAnUnhealthyAppRaisesAnAlertUntilItRecovers(t *testing.T) {
 	source := harness.FixtureSource(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK})
 	hub := harness.Start(t, harness.WithOfficialSource(source), fastChecks)
 	admin := signedInAdmin(t, hub)
-	installNotes(t, hub, admin, notesID)
+	installNotes(t, admin, notesID)
 	app := hub.Client(t)
 
 	if _, ok := findAlert(alerts(t, admin), "app_unhealthy", notesID); ok {
@@ -292,9 +292,10 @@ func TestAnUnhealthyAppRaisesAnAlertUntilItRecovers(t *testing.T) {
 
 	// An App an Admin stopped on purpose is not a problem.
 	admin.Post("/api/v1/apps/"+notesID+"/stop", nil)
-	time.Sleep(5 * time.Second)
-	if _, ok := findAlert(alerts(t, admin), "app_unhealthy", notesID); ok {
-		t.Fatal("a stopped App raised an Alert")
+	for end := time.Now().Add(6 * time.Second); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
+		if _, ok := findAlert(alerts(t, admin), "app_unhealthy", notesID); ok {
+			t.Fatal("a stopped App raised an Alert")
+		}
 	}
 }
 
@@ -309,8 +310,8 @@ func TestACrashingAppLeavesTheHubAndOtherAppsRunning(t *testing.T) {
 		}})
 	hub := harness.Start(t, harness.WithOfficialSource(source), fastChecks)
 	admin := signedInAdmin(t, hub)
-	installNotes(t, hub, admin, notesID)
-	installNotes(t, hub, admin, otherID)
+	installNotes(t, admin, notesID)
+	installNotes(t, admin, otherID)
 	otherURL := "https://other." + harness.DefaultHost
 
 	for i := 1; i <= 3; i++ {

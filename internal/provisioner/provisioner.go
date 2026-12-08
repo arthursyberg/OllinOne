@@ -171,7 +171,9 @@ func (p *Provisioner) DropPending(ctx context.Context, appID string) error {
 	return errors.Join(errs...)
 }
 
-// DataBytes returns the disk the App's kept databases take.
+// DataBytes returns the disk the App's kept App Data takes. Today that is
+// its PostgreSQL databases: Redis and file storage, when they arrive, must
+// be counted here too.
 func (p *Provisioner) DataBytes(ctx context.Context, appID string) (int64, error) {
 	var n int64
 	err := p.db.QueryRow(ctx, `SELECT coalesce(sum(pg_database_size(database)), 0)::bigint

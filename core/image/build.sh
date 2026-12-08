@@ -104,8 +104,8 @@ mkdir -p "$iso/live/platform" "$iso/boot/grub" "$iso/.disk" "$iso/EFI/boot"
 cp "$work"/live/boot/vmlinuz-* "$iso/live/vmlinuz"
 cp "$work"/live/boot/initrd.img-* "$iso/live/initrd.img"
 rm -rf "$work"/live/boot/initrd.img-*
-mksquashfs "$work/live" "$iso/live/filesystem.squashfs" -comp zstd -noappend -quiet \
-	-reproducible -mkfs-time "$SOURCE_DATE_EPOCH" -all-time "$SOURCE_DATE_EPOCH"
+# SOURCE_DATE_EPOCH sets the squashfs and file timestamps.
+mksquashfs "$work/live" "$iso/live/filesystem.squashfs" -comp zstd -noappend -quiet -reproducible
 rm -rf "$work/live"
 mv "$work/core.tar.zst" "$iso/live/core.tar.zst"
 cp "$compose" "$iso/live/platform/compose.yaml"

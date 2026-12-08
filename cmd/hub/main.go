@@ -188,11 +188,13 @@ func run(log *slog.Logger) error {
 	go dataDisk.Run(ctx, cfg.CheckInterval)
 	coreUpdates := &updates.Watcher{Status: updateStatus, Alerts: problems, Log: log}
 	go coreUpdates.Run(ctx, cfg.CheckInterval)
-	go func() {
-		if err := shop.Refresh(ctx); err != nil {
-			log.Warn("fetching Sources", "err", err)
+	// Fetch the Sources now and every refresh interval, switching Apps
+	// the Official Source has promoted over to it.
+	go shop.Run(ctx, cfg.SourcesRefreshInterval, func(ctx context.Context) {
+		if _, err := apps.FollowPromotions(ctx); err != nil {
+			log.Warn("following promotions to the Official Source", "err", err)
 		}
-	}()
+	})
 
 	select {
 	case err := <-errc:

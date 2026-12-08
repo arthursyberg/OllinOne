@@ -3,8 +3,8 @@
 //
 // A Release is a numbered set of platform container images (the Hub, its
 // PostgreSQL and Caddy), each pinned by digest. OllinOne publishes the
-// newest one as a small JSON document with a detached Ed25519 signature
-// next to it (<url>.sig, base64). The Core fetches both with a bare GET
+// newest one as a small JSON document with a detached minisign signature
+// next to it (<url>.minisig; see docs/RELEASING.md). The Core fetches both with a bare GET
 // (no identifiers, no telemetry: it is the Core's only contact with
 // OllinOne), and applies the Release only if the signature verifies with
 // the key the Core was built with, its version is newer than the running
@@ -25,11 +25,12 @@ package updater
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
+
+	"aead.dev/minisign"
 )
 
 // Platform runs the Core's platform containers.
@@ -51,8 +52,8 @@ type Platform interface {
 type Updater struct {
 	// ReleaseURL is where OllinOne publishes the newest Release.
 	ReleaseURL string
-	// ReleaseKey verifies the Release's signature.
-	ReleaseKey ed25519.PublicKey
+	// ReleaseKey is OllinOne's minisign public key; nil when not set.
+	ReleaseKey *minisign.PublicKey
 	Platform   Platform
 	// ReleaseEnv is the release env file Compose reads the images from.
 	ReleaseEnv string
@@ -103,12 +104,12 @@ func (u *Updater) Run(ctx context.Context) error {
 func (u *Updater) save(s Status) error { return writeStatus(u.StatusFile, s) }
 
 func (u *Updater) check(ctx context.Context, status *Status, current Release) error {
-	if u.ReleaseURL == "" || len(u.ReleaseKey) != ed25519.PublicKeySize {
+	if u.ReleaseURL == "" || u.ReleaseKey == nil {
 		// Not a failure of this Core: it was built without a release address.
 		status.CheckError = "updates are not set up on this Core: no release address or key"
 		return nil
 	}
-	next, err := fetchRelease(ctx, u.ReleaseURL, u.ReleaseKey)
+	next, err := fetchRelease(ctx, u.ReleaseURL, *u.ReleaseKey)
 	if err != nil {
 		return err
 	}

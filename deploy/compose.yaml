@@ -101,7 +101,7 @@ services:
   # held to one database each, which Redis 8 cannot do (see
   # docs/adr/0008-valkey-serves-apps-redis-databases.md).
   valkey:
-    image: valkey/valkey:9.2.1-alpine3.24@sha256:89a978dab433c98ba6dfcd06cb94a8adb57ccc465306d35e4e03bd3ce5083b66
+    image: ${OLLINONE_VALKEY_IMAGE:-valkey/valkey:9.2.1-alpine3.24@sha256:89a978dab433c98ba6dfcd06cb94a8adb57ccc465306d35e4e03bd3ce5083b66}
     restart: unless-stopped
     entrypoint: ["/bin/sh", "/etc/ollinone/valkey-start.sh"]
     environment:

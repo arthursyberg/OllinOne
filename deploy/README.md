@@ -48,7 +48,7 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `OLLINONE_DB_PASSWORD` | `hub` | Password of the Hub's PostgreSQL user. The Hub signs in over a Unix socket only it shares with PostgreSQL; `postgres/pg_hba.conf` refuses this user over the network, which every App can reach. |
 | `OLLINONE_HTTPS_PUBLISH` / `OLLINONE_HTTP_PUBLISH` | `443:443` / `80:80` | Docker port publishing for Caddy. |
 | `OLLINONE_HUB_IMAGE` | `ollinone/hub:dev` | Hub image to run. |
-| `OLLINONE_POSTGRES_IMAGE` / `OLLINONE_CADDY_IMAGE` | `postgres:17-alpine` / `caddy:2.11.9-alpine` | PostgreSQL and Caddy images to run. On a Core, these and `OLLINONE_HUB_IMAGE` come from the running Release (see `core/README.md`). |
+| `OLLINONE_POSTGRES_IMAGE` / `OLLINONE_VALKEY_IMAGE` / `OLLINONE_CADDY_IMAGE` | see `compose.yaml` | PostgreSQL, Valkey and Caddy images to run. On a Core, these and `OLLINONE_HUB_IMAGE` come from the running Release (see `core/README.md`). |
 | `OLLINONE_APP_DOMAIN` | first name in `OLLINONE_HUB_HOSTS` | Apps are served at `<app>.<domain>`. The names must resolve to this machine (a wildcard DNS entry for `*.<domain>` is easiest). |
 | `OLLINONE_OFFICIAL_SOURCE` / `OLLINONE_COMMUNITY_SOURCE` | OllinOne's fixed addresses (see `internal/sources`) | Git URLs of the Sources the Shop lists; `off` leaves one out. A path on the Hub's disk must be a bare repository. |
 | `OLLINONE_SOURCES_REFRESH_INTERVAL` | `1h` | How often the Hub fetches both Sources again, so new Apps and versions appear on their own. An App installed from the Community Source switches to the Official Source once promoted there, keeping its App Data. |

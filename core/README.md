@@ -60,8 +60,8 @@ machine's IP), `OLLINONE_CORE_DIR` and a random `OLLINONE_DB_PASSWORD`.
 Debian security updates install automatically through unattended-upgrades,
 which restarts the machine at 04:00 when an update needs it.
 
-Everything else is a **Release**: the Hub's, PostgreSQL's and Caddy's
-images, pinned by digest, published by OllinOne as a small signed JSON
+Everything else is a **Release**: the Hub's, PostgreSQL's, Valkey's and
+Caddy's images, pinned by digest, published by OllinOne as a small signed JSON
 document. Every night between 02:00 and 02:45, and five minutes after
 every start, `ollinone-update.timer` runs
 `ollinone-update` (`updater/`, ADR 0008), which:
@@ -88,8 +88,9 @@ needed, without saving the database again over the good copy.
 It records the outcome in `/var/lib/ollinone/core/updates.json`, which the
 Hub reads to show Admins the running Release and the update history, and to
 raise an Alert for each rollback. `/etc/ollinone/update.env` holds the
-release address and key; while either is empty the Core does not update
-itself and the Hub says so.
+release address (this repo's latest GitHub Release) and OllinOne's minisign
+public key; while the key is empty the Core does not update itself and the
+Hub says so.
 
 To run a check by hand: `systemctl start ollinone-update.service`, then
 `journalctl -u ollinone-update`.
@@ -103,13 +104,15 @@ A Release is published as `release.json`:
   "images": {
     "hub": "ghcr.io/…/hub@sha256:…",
     "postgres": "postgres:17-alpine@sha256:…",
-    "caddy": "caddy:2.11.9-alpine@sha256:…"
+    "caddy": "caddy:2.11.9-alpine@sha256:…",
+    "valkey": "valkey/valkey:…@sha256:…"
   }
 }
 ```
 
-with `release.json.sig` next to it: the base64 Ed25519 signature of the
-file's exact bytes. A service left out keeps its image from the compose
+with `release.json.minisig` next to it: its minisign signature. OllinOne
+publishes both as assets of the latest GitHub Release of this repo; see
+`docs/RELEASING.md`. A service left out keeps its image from the compose
 file. A Release must not move PostgreSQL to a new major version: that needs
 a data migration the updater does not do.
 

@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"aead.dev/minisign"
 )
 
 // Release is one published set of platform images.
@@ -37,6 +37,7 @@ var Services = map[string]string{
 	"hub":      "OLLINONE_HUB_IMAGE",
 	"postgres": "OLLINONE_POSTGRES_IMAGE",
 	"caddy":    "OLLINONE_CADDY_IMAGE",
+	"valkey":   "OLLINONE_VALKEY_IMAGE",
 }
 
 const releaseVersionVar = "OLLINONE_RELEASE"
@@ -51,17 +52,16 @@ const maxRelease = 1 << 20
 
 // fetchRelease downloads the Release and its signature with bare GETs and
 // checks both.
-func fetchRelease(ctx context.Context, url string, key ed25519.PublicKey) (Release, error) {
+func fetchRelease(ctx context.Context, url string, key minisign.PublicKey) (Release, error) {
 	body, err := get(ctx, url)
 	if err != nil {
 		return Release{}, err
 	}
-	sigText, err := get(ctx, url+".sig")
+	sig, err := get(ctx, url+".minisig")
 	if err != nil {
 		return Release{}, err
 	}
-	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sigText)))
-	if err != nil || !ed25519.Verify(key, body, sig) {
+	if !minisign.Verify(key, body, sig) {
 		return Release{}, errors.New("the release's signature does not match OllinOne's key; ignoring it")
 	}
 	var r Release

@@ -3,9 +3,7 @@
 package integration
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -18,21 +16,23 @@ import (
 	"testing"
 	"time"
 
+	"aead.dev/minisign"
+
 	"github.com/arthursyberg/OllinOne/test/integration/harness"
 )
 
 // releaseServer plays OllinOne publishing Releases: a signed JSON document
 // and its signature.
 type releaseServer struct {
-	pub      ed25519.PublicKey
-	key      ed25519.PrivateKey
+	pub      minisign.PublicKey
+	key      minisign.PrivateKey
 	mu       sync.Mutex
 	manifest []byte
 	srv      *httptest.Server
 }
 
 func newReleaseServer(t *testing.T) *releaseServer {
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := minisign.GenerateEdDSAKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,8 +43,8 @@ func newReleaseServer(t *testing.T) *releaseServer {
 		switch r.URL.Path {
 		case "/release.json":
 			w.Write(rs.manifest)
-		case "/release.json.sig":
-			w.Write([]byte(base64.StdEncoding.EncodeToString(ed25519.Sign(rs.key, rs.manifest))))
+		case "/release.json.minisig":
+			w.Write(minisign.Sign(rs.key, rs.manifest))
 		default:
 			http.NotFound(w, r)
 		}
@@ -135,7 +135,7 @@ func (c *core) update(t *testing.T) {
 	cmd := exec.Command(c.bin)
 	cmd.Env = append(c.hub.ComposeEnv(),
 		"OLLINONE_RELEASE_URL="+c.releases.srv.URL+"/release.json",
-		"OLLINONE_RELEASE_KEY="+base64.StdEncoding.EncodeToString(c.releases.pub),
+		"OLLINONE_RELEASE_KEY="+c.releases.pub.String(),
 		"OLLINONE_COMPOSE=docker compose",
 		"OLLINONE_COMPOSE_PROJECT="+c.hub.Project(),
 		"OLLINONE_PLATFORM_DIR="+filepath.Join(harness.RepoRoot(), "deploy"),

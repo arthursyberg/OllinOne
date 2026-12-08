@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+
+	"github.com/arthursyberg/OllinOne/internal/notices"
 )
 
 // ErrInstalling means the App is being installed, so its App Data cannot
@@ -22,6 +24,7 @@ var ErrInstalling = errors.New("lifecycle: the App is being installed")
 // left (database passwords included), its containers are given those
 // secrets, and it is started again unless an Admin had stopped it. The
 // App Data of an Uninstalled App stays closed until it is installed.
+// Every restore ends by replaying the deleted-User list to the App.
 func (l *Lifecycle) RestoreData(ctx context.Context, appID string, restore func(context.Context) error) error {
 	ctx = context.WithoutCancel(ctx)
 	l.mu.Lock()
@@ -31,8 +34,9 @@ func (l *Lifecycle) RestoreData(ctx context.Context, appID string, restore func(
 	err := l.db.QueryRow(ctx, `SELECT state FROM apps WHERE id = $1`, appID).Scan(&state)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		// Uninstalled: nothing runs on its kept App Data.
-		return restore(ctx)
+		// Uninstalled: nothing runs on its kept App Data. Deleted Users'
+		// notices wait for it to be installed again.
+		return errors.Join(restore(ctx), l.replay(ctx, appID))
 	case err != nil:
 		return err
 	case state == "installing":
@@ -74,7 +78,26 @@ func (l *Lifecycle) RestoreData(ctx context.Context, appID string, restore func(
 		}
 	}
 	errs = append(errs, l.setStopped(ctx, appID, a.stopped))
+	if err := l.replay(ctx, appID); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
+}
+
+// replay has the App erase every deleted User again, since the backup may
+// predate their deletion. A notice the App does not confirm now stays
+// queued and is retried like any other, so that alone does not fail the
+// restore: the Admin sees it among the User Deletions.
+func (l *Lifecycle) replay(ctx context.Context, appID string) error {
+	if l.cfg.Notices == nil {
+		return nil
+	}
+	err := l.cfg.Notices.Replay(ctx, appID)
+	if errors.Is(err, notices.ErrUnconfirmed) {
+		l.log.Warn("the App has not yet confirmed User Deletions after a restore; retrying", "app", appID, "err", err)
+		return nil
+	}
+	return err
 }
 
 // waitHealthyAgain waits until an installed App answers its health check

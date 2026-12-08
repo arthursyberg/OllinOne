@@ -10,12 +10,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/backup"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
+	"github.com/arthursyberg/OllinOne/internal/notices"
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/pairing"
 	"github.com/arthursyberg/OllinOne/internal/remoteaccess"
@@ -46,6 +48,12 @@ type Deps struct {
 	Restrictions *restrictions.Restrictions
 	// Pairing connects phones' Sister Apps to Apps.
 	Pairing *pairing.Pairing
+	// Notices delivers User Deletion notices to Apps; Admins see which
+	// Apps have confirmed each. Nil shows none.
+	Notices *notices.Notices
+	// UserDeletionGrace is how long an Admin may undo a User Deletion;
+	// zero means identity.UserDeletionGrace.
+	UserDeletionGrace time.Duration
 	// Alerts is the list of Hub problems Admins see.
 	Alerts *alerts.Alerts
 	// Backup takes and restores backups and holds the backup key for the
@@ -88,6 +96,7 @@ func New(d Deps) http.Handler {
 	s.routesUninstall(mux)
 	s.routesRemoteAccess(mux)
 	s.routesBackups(mux)
+	s.routesUserDeletion(mux)
 	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")
 	}))

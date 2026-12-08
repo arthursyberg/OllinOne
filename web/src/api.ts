@@ -25,6 +25,28 @@ export interface Invite {
   expiresAt: string;
 }
 
+// UserDeletion is a User Deletion: undoable until eraseAt, then sent to
+// every App, each of which confirms it. username is null once erased.
+export interface UserDeletion {
+  id: string;
+  username: string | null;
+  deletedBy: string;
+  deletedAt: string;
+  eraseAt: string;
+  erasedAt: string | null;
+  canUndo: boolean;
+  complete: boolean;
+  apps: {
+    id: string;
+    name: string;
+    installed: boolean;
+    attempts: number;
+    lastError?: string;
+    nextAttemptAt?: string;
+    confirmedAt: string | null;
+  }[];
+}
+
 export interface SessionInfo {
   id: number;
   current: boolean;
@@ -294,6 +316,9 @@ export const api = {
   createPasswordReset: (username: string) =>
     call<Link>("POST", `/users/${encodeURIComponent(username)}/password-reset`),
   resetSecondFactor: (username: string) => call<void>("DELETE", `/users/${encodeURIComponent(username)}/second-factor`),
+  deleteUser: (username: string) => call<UserDeletion>("DELETE", `/users/${encodeURIComponent(username)}`),
+  userDeletions: () => call<{ deletions: UserDeletion[] }>("GET", "/user-deletions"),
+  undoUserDeletion: (id: string) => call<UserInfo>("POST", `/user-deletions/${encodeURIComponent(id)}/undo`),
   invites: () => call<{ invites: Invite[] }>("GET", "/invites"),
   createInvite: () => call<Link>("POST", "/invites"),
   revokeInvite: (id: number) => call<void>("DELETE", `/invites/${id}`),

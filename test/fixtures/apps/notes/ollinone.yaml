@@ -54,8 +54,8 @@ settings:
     label: Token for an outside service
     type: secret
 
-# Users sign in through the Hub (signin.go). Notices arrive in a later
-# ticket; the fixture App declares them because every App must.
+# Users sign in through the Hub (signin.go), and the Hub's notices arrive
+# at the notice endpoint (notices.go).
 oidc:
   redirectPaths:
     - /auth/callback

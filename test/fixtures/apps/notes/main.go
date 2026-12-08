@@ -6,7 +6,9 @@
 // Routes:
 //
 //	GET  /healthz              200 once its PostgreSQL and Redis databases answer
-//	GET  /notes, POST /notes   list notes, add {"text": "..."}
+//	GET  /notes, POST /notes   list notes, add {"text": "...", "owner": "<subject>", "shared": true}
+//	GET  /notes/owners         every note with its owner and whether it is shared
+//	POST /ollinone/notices     Core notices, such as User Deletion (see notices.go)
 //	GET  /whoami               the database and role it is connected as
 //	GET  /sandbox              its addresses, uid, capabilities, no_new_privs, and whether / is writable
 //	GET  /reach?addr=host:port whether it can open a TCP connection there
@@ -58,8 +60,18 @@ func main() {
 	if err := waitForDB(ctx, db); err != nil {
 		log.Fatal(err)
 	}
-	if _, err := db.Exec(ctx, `CREATE TABLE IF NOT EXISTS notes (id serial PRIMARY KEY, text text NOT NULL)`); err != nil {
-		log.Fatal(err)
+	for _, q := range []string{
+		`CREATE TABLE IF NOT EXISTS notes (id serial PRIMARY KEY, text text NOT NULL)`,
+		// owner is the OIDC subject of the User a note belongs to; a
+		// shared note stays when its owner is deleted.
+		`ALTER TABLE notes ADD COLUMN IF NOT EXISTS owner text`,
+		`ALTER TABLE notes ADD COLUMN IF NOT EXISTS shared boolean NOT NULL DEFAULT false`,
+		`CREATE TABLE IF NOT EXISTS notices_received (seq serial PRIMARY KEY, id text NOT NULL,
+			subject text NOT NULL, received_at timestamptz NOT NULL DEFAULT now())`,
+	} {
+		if _, err := db.Exec(ctx, q); err != nil {
+			log.Fatal(err)
+		}
 	}
 	opts, err := redis.ParseURL(os.Getenv("OLLINONE_REDIS_CACHE_URL"))
 	if err != nil {
@@ -74,6 +86,7 @@ func main() {
 	var sick atomic.Bool
 	mux := http.NewServeMux()
 	newSignIn(mux)
+	newNotices(mux, db)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if sick.Load() {
 			http.Error(w, "sick on purpose", http.StatusServiceUnavailable)
@@ -102,13 +115,39 @@ func main() {
 		}
 		writeJSON(w, map[string]any{"notes": append([]string{}, notes...)})
 	})
+	mux.HandleFunc("GET /notes/owners", func(w http.ResponseWriter, r *http.Request) {
+		type note struct {
+			Text   string `json:"text"`
+			Owner  string `json:"owner"`
+			Shared bool   `json:"shared"`
+		}
+		rows, err := db.Query(r.Context(), `SELECT text, coalesce(owner, ''), shared FROM notes ORDER BY id`)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		notes, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (note, error) {
+			var n note
+			return n, r.Scan(&n.Text, &n.Owner, &n.Shared)
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]any{"notes": append([]note{}, notes...)})
+	})
 	mux.HandleFunc("POST /notes", func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ Text string }
+		var in struct {
+			Text   string
+			Owner  *string
+			Shared bool
+		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if _, err := db.Exec(r.Context(), `INSERT INTO notes (text) VALUES ($1)`, in.Text); err != nil {
+		if _, err := db.Exec(r.Context(), `INSERT INTO notes (text, owner, shared) VALUES ($1, $2, $3)`,
+			in.Text, in.Owner, in.Shared); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

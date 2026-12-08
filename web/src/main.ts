@@ -18,6 +18,7 @@ import {
   type SignInRequest,
   type SisterApp,
   type User,
+  type UserDeletion,
 } from "./api";
 
 const app = document.getElementById("app")!;
@@ -1471,12 +1472,64 @@ function linkBox(what: string, l: Link): HTMLElement {
   );
 }
 
+// deletedUsers lists User Deletions: those that can still be undone, and
+// for erased Users which Apps have confirmed erasing them.
+function deletedUsers(deletions: UserDeletion[], reload: () => Promise<void>, error: HTMLElement): Node[] {
+  if (deletions.length === 0) return [];
+  const items = deletions.map((d) => {
+    const who = d.username ?? `A deleted User (#${d.id})`;
+    if (d.canUndo) {
+      return h(
+        "li",
+        {},
+        h("span", {}, `${who}, deleted by ${d.deletedBy || "a former Admin"}; erased ${when(d.eraseAt)} unless undone.`),
+        button(
+          "Undo",
+          async () => {
+            await api.undoUserDeletion(d.id);
+            await reload();
+          },
+          error,
+        ),
+      );
+    }
+    const confirmed = d.apps.filter((a) => a.confirmedAt).length;
+    const status = d.erasedAt
+      ? d.complete
+        ? `Erased ${when(d.erasedAt)}; every App has confirmed.`
+        : `Erased ${when(d.erasedAt)}; ${confirmed} of ${d.apps.length} Apps have confirmed.`
+      : "Being erased now.";
+    return h(
+      "li",
+      {},
+      h("span", {}, `${who}: ${status}`),
+      h(
+        "ul",
+        {},
+        ...d.apps.map((a) =>
+          h(
+            "li",
+            {},
+            a.confirmedAt
+              ? `${a.name}: confirmed ${when(a.confirmedAt)}`
+              : !a.installed
+                ? `${a.name}: waiting until it is installed again`
+                : `${a.name}: not yet confirmed` +
+                  (a.attempts ? `, ${a.attempts} tries (${a.lastError ?? "no answer"}); trying again ${when(a.nextAttemptAt ?? null)}` : ""),
+          ),
+        ),
+      ),
+    );
+  });
+  return [h("h2", {}, "Deleted Users"), h("ul", { class: "list" }, ...items)];
+}
+
 async function showUsers(user: User) {
   const error = h("p", { class: "error", role: "alert" });
   const linkArea = h("div", {});
-  let users, invites;
+  let users, invites, deletions;
   try {
-    [{ users }, { invites }] = await Promise.all([api.users(), api.invites()]);
+    [{ users }, { invites }, { deletions }] = await Promise.all([api.users(), api.invites(), api.userDeletions()]);
   } catch (err) {
     return show(nav(user, "users"), h("p", { class: "error" }, errorText(err)));
   }
@@ -1558,6 +1611,24 @@ async function showUsers(user: User) {
           ),
         );
       }
+      actions.push(
+        button(
+          "Delete",
+          async () => {
+            if (
+              !confirm(
+                `Delete ${u.username}? They are signed out everywhere now, phones included. ` +
+                  "You can undo this for 24 hours; after that every App erases everything of theirs, " +
+                  'keeping only what they shared with others, credited to "deleted user".',
+              )
+            )
+              return;
+            await api.deleteUser(u.username);
+            await reload();
+          },
+          error,
+        ),
+      );
     }
     return h(
       "tr",
@@ -1581,6 +1652,7 @@ async function showUsers(user: User) {
     ),
     error,
     linkArea,
+    ...deletedUsers(deletions, reload, error),
     h("h2", {}, "Invites"),
     button(
       "Create invite link",

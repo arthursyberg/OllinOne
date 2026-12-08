@@ -219,7 +219,7 @@ func (s *Service) SignIn(ctx context.Context, c Credentials) (SignedIn, error) {
 		var locked bool
 		err := tx.QueryRow(ctx, `SELECT id, username, role, password_hash, totp_secret, totp_last_step,
 				coalesce(second_factor_locked_until > now(), false)
-			FROM users WHERE username = $1 FOR UPDATE`,
+			FROM users WHERE username = $1 AND deleted_at IS NULL FOR UPDATE`,
 			c.Username).Scan(&u.ID, &u.Username, &u.Role, &hash, &secret, &lastStep, &locked)
 		if errors.Is(err, pgx.ErrNoRows) {
 			_, _ = checkPassword(dummyHash, c.Password)
@@ -277,7 +277,7 @@ func (s *Service) SessionUser(ctx context.Context, token string) (User, error) {
 	var u User
 	err := s.db.QueryRow(ctx, `UPDATE sessions s SET last_seen_at = now()
 		FROM users u
-		WHERE u.id = s.user_id AND s.token_hash = $1 AND s.expires_at > now()
+		WHERE u.id = s.user_id AND s.token_hash = $1 AND s.expires_at > now() AND u.deleted_at IS NULL
 		RETURNING u.id, u.username, u.role, u.totp_secret IS NOT NULL`,
 		tokenHash(token)).Scan(&u.ID, &u.Username, &u.Role, &u.SecondFactor)
 	if errors.Is(err, pgx.ErrNoRows) {

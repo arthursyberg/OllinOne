@@ -1,5 +1,6 @@
 import "./style.css";
-import { api, ApiError, type SetupStarted, type ShopApp, type User } from "./api";
+import qrcode from "qrcode-generator";
+import { api, ApiError, type Link, type SetupStarted, type ShopApp, type SignInRequest, type User } from "./api";
 
 const app = document.getElementById("app")!;
 
@@ -17,6 +18,27 @@ function h<K extends keyof HTMLElementTagNameMap>(
 
 function show(...nodes: Node[]) {
   app.replaceChildren(h("h1", {}, "OllinOne Hub"), ...nodes);
+}
+
+// button builds a button whose click handler shows errors in errorEl.
+function button(label: string, onClick: () => Promise<void>, errorEl?: HTMLElement): HTMLButtonElement {
+  const b = h("button", { type: "button" }, label);
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    if (errorEl) errorEl.textContent = "";
+    try {
+      await onClick();
+    } catch (err) {
+      if (errorEl) errorEl.textContent = errorText(err);
+    } finally {
+      b.disabled = false;
+    }
+  });
+  return b;
+}
+
+function when(iso: string | null): string {
+  return iso ? new Date(iso).toLocaleString() : "never";
 }
 
 function errorText(err: unknown): string {
@@ -53,6 +75,11 @@ function field(label: string, name: string, type = "text", autocomplete = ""): H
 }
 
 async function start() {
+  // Links an Admin hands out carry their one-time token in the fragment,
+  // which never reaches a server log.
+  const token = location.hash.slice(1);
+  if (location.pathname === "/join") return showJoin(token);
+  if (location.pathname === "/reset-password") return showPasswordReset(token);
   try {
     const { user } = await api.session();
     return showHome(user);
@@ -63,7 +90,11 @@ async function start() {
   if (!status.open) return showSignIn();
   if (!status.homeNetwork) {
     return show(
-      h("p", {}, "This Hub has not been set up yet. First-run setup is only available from the home network the Hub is on."),
+      h(
+        "p",
+        {},
+        "This Hub has not been set up yet. First-run setup is only available from the home network the Hub is on.",
+      ),
     );
   }
   showSetup();
@@ -74,7 +105,10 @@ function showSetup() {
     h("h2", {}, "Welcome! Create the first Admin"),
     h("p", {}, "The first Admin can install Apps and manage the Hub."),
     form(
-      [field("Username", "username", "text", "username"), field("Password (at least 12 characters)", "password", "password", "new-password")],
+      [
+        field("Username", "username", "text", "username"),
+        field("Password (at least 12 characters)", "password", "password", "new-password"),
+      ],
       "Continue",
       async (d) => {
         const started = await api.startSetup(String(d.get("username")), String(d.get("password")));
@@ -118,9 +152,7 @@ function showRecoveryKit(started: SetupStarted) {
       { class: "kit" },
       h("p", {}, "Emergency Admin recovery code"),
       h("pre", { class: "code" }, code),
-      ...(diskKey
-        ? [h("p", {}, "Disk recovery key"), h("pre", { class: "code" }, diskKey)]
-        : []),
+      ...(diskKey ? [h("p", {}, "Disk recovery key"), h("pre", { class: "code" }, diskKey)] : []),
       h("p", {}, "Keep this outside the Hub. It lets you regain Admin access if you lose your password."),
     ),
     h("p", { class: "actions" }, print, " ", download),
@@ -133,71 +165,192 @@ function showRecoveryKit(started: SetupStarted) {
   );
 }
 
+function goHome(user: User) {
+  history.replaceState(null, "", "/");
+  showHome(user);
+}
+
 function showSignIn() {
   show(
     h("h2", {}, "Sign in"),
     form(
-      [field("Username", "username", "text", "username"), field("Password", "password", "password", "current-password")],
+      [
+        field("Username", "username", "text", "username"),
+        field("Password", "password", "password", "current-password"),
+      ],
       "Sign in",
       async (d) => {
-        const { user } = await api.signIn(String(d.get("username")), String(d.get("password")));
-        showHome(user);
+        const req = { username: String(d.get("username")), password: String(d.get("password")) };
+        try {
+          goHome((await api.signIn(req)).user);
+        } catch (err) {
+          if (err instanceof ApiError && err.code === "second_factor_required") return showSecondFactorSignIn(req);
+          throw err;
+        }
       },
     ),
   );
 }
 
-function signOutButton(): HTMLButtonElement {
-  const signOut = h("button", { type: "button" }, "Sign out");
-  signOut.addEventListener("click", async () => {
+function showSecondFactorSignIn(req: SignInRequest) {
+  const lost = h(
+    "button",
+    { type: "button", class: "link" },
+    "Lost your authenticator? Admins can use the Recovery Kit",
+  );
+  lost.addEventListener("click", () => showRecoverySignIn(req));
+  show(
+    h("h2", {}, "Two-factor sign-in"),
+    form([field("Code from your authenticator app", "code", "text", "one-time-code")], "Sign in", async (d) => {
+      goHome((await api.signIn({ ...req, code: String(d.get("code")) })).user);
+    }),
+    h("p", {}, lost),
+  );
+}
+
+function showRecoverySignIn(req: SignInRequest) {
+  show(
+    h("h2", {}, "Sign in with your Recovery Kit"),
+    h(
+      "p",
+      {},
+      "Type the emergency Admin recovery code from your Recovery Kit. It works once: you get a new code to keep in its place, and you set up two-factor sign-in again.",
+    ),
+    form([field("Recovery code", "recoveryCode", "text", "off")], "Sign in", async (d) => {
+      const signed = await api.signIn({ ...req, recoveryCode: String(d.get("recoveryCode")) });
+      if (!signed.recoveryKit) return goHome(signed.user);
+      showNewRecoveryCode(signed.recoveryKit.recoveryCode, signed.user);
+    }),
+  );
+}
+
+function showNewRecoveryCode(code: string, user: User) {
+  const download = h("button", { type: "button" }, "Download");
+  download.addEventListener("click", () => {
+    const url = URL.createObjectURL(new Blob([recoveryKitText(code)], { type: "text/plain" }));
+    h("a", { href: url, download: "ollinone-recovery-code.txt" }).click();
+    URL.revokeObjectURL(url);
+  });
+  const print = h("button", { type: "button" }, "Print");
+  print.addEventListener("click", () => window.print());
+  show(
+    h("h2", {}, "Your new recovery code"),
+    h(
+      "p",
+      {},
+      "The code you used no longer works. Replace it in your Recovery Kit with this one, which is shown only now.",
+    ),
+    h("section", { class: "kit" }, h("p", {}, "Emergency Admin recovery code"), h("pre", { class: "code" }, code)),
+    h("p", { class: "actions" }, print, " ", download),
+    form([field("Type the new code to confirm you saved it", "confirm", "text", "off")], "Continue", async (d) => {
+      const typed = String(d.get("confirm")).toUpperCase().replace(/[\s-]/g, "");
+      if (typed !== code.replace(/-/g, "")) throw new Error("That is not the new code.");
+      goHome(user);
+    }),
+  );
+}
+
+function showJoin(token: string) {
+  show(
+    h("h2", {}, "Join this Hub"),
+    h("p", {}, "You were invited to this Hub. Choose your username and password."),
+    form(
+      [
+        field("Username", "username", "text", "username"),
+        field("Password (at least 12 characters)", "password", "password", "new-password"),
+      ],
+      "Join",
+      async (d) => {
+        goHome((await api.join(token, String(d.get("username")), String(d.get("password")))).user);
+      },
+    ),
+  );
+}
+
+function showPasswordReset(token: string) {
+  show(
+    h("h2", {}, "Choose a new password"),
+    form(
+      [field("New password (at least 12 characters)", "password", "password", "new-password")],
+      "Set password",
+      async (d) => {
+        await api.completePasswordReset(token, String(d.get("password")));
+        history.replaceState(null, "", "/");
+        showSignIn();
+      },
+    ),
+  );
+}
+
+function nav(user: User, current: "home" | "security" | "users" | "shop"): HTMLElement {
+  const items: [string, typeof current, () => void][] = [
+    ["Home", "home", () => showHome(user)],
+    ["Your security", "security", () => showSecurity(user)],
+  ];
+  if (user.role === "admin") {
+    items.push(["Shop", "shop", () => showShop(user)]);
+    items.push(["Users", "users", () => showUsers(user)]);
+  }
+  const signOut = button("Sign out", async () => {
     await api.signOut();
     showSignIn();
   });
-  return signOut;
+  return h(
+    "nav",
+    {},
+    ...items.map(([label, key, go]) => {
+      const b = h("button", { type: "button", class: key === current ? "current" : "" }, label);
+      b.addEventListener("click", go);
+      return b;
+    }),
+    signOut,
+  );
 }
 
-async function showHome(user: User) {
-  const isAdmin = user.role === "admin";
-  const list = h("ul", { class: "apps" });
-  const nav = h("p", { class: "actions" }, signOutButton());
-  if (isAdmin) {
-    const shopButton = h("button", { type: "button" }, "Shop");
-    shopButton.addEventListener("click", () => showShop(user));
-    nav.prepend(shopButton, " ");
+function showHome(user: User) {
+  const notes: Node[] = [];
+  if (user.role === "admin" && !user.secondFactor) {
+    const go = h("button", { type: "button" }, "Turn on two-factor sign-in");
+    go.addEventListener("click", () => showSecurity(user));
+    notes.push(
+      h("p", { class: "notice" }, "Admins must use two-factor sign-in. Turn it on to reach the Admin screens. ", go),
+    );
   }
+  const apps = h("ul", { class: "apps" });
   show(
-    h("p", {}, `Signed in as ${user.username}${isAdmin ? " (Admin)" : ""}.`),
-    nav,
+    nav(user, "home"),
+    h("p", {}, `Signed in as ${user.username}${user.role === "admin" ? " (Admin)" : ""}.`),
+    ...notes,
     h("h2", {}, "Apps"),
-    list,
+    apps,
   );
-  try {
-    const { apps } = await api.apps();
-    if (apps.length === 0) {
-      list.replaceWith(h("p", {}, isAdmin ? "No Apps yet. Install some from the Shop." : "No Apps yet."));
-      return;
-    }
-    list.append(...apps.map((a) => h("li", {}, h("a", { href: a.url }, a.name))));
-  } catch (err) {
-    list.replaceWith(h("p", { class: "error" }, errorText(err)));
-  }
+  api
+    .apps()
+    .then(({ apps: list }) => {
+      if (list.length === 0) {
+        apps.replaceWith(h("p", {}, user.role === "admin" ? "No Apps yet. Install some from the Shop." : "No Apps yet."));
+        return;
+      }
+      apps.append(...list.map((a) => h("li", {}, h("a", { href: a.url }, a.name))));
+    })
+    .catch((err) => apps.replaceWith(h("p", { class: "error" }, errorText(err))));
 }
 
 function shopEntry(app: ShopApp, user: User): HTMLElement {
   const status = h("p", { class: "error", role: "alert" });
-  const button = h("button", { type: "button" }, app.installed ? "Installed" : "Install");
-  button.disabled = app.installed;
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    button.textContent = "Installing…";
+  const install = h("button", { type: "button" }, app.installed ? "Installed" : "Install");
+  install.disabled = app.installed;
+  install.addEventListener("click", async () => {
+    install.disabled = true;
+    install.textContent = "Installing…";
     status.textContent = "";
     try {
       await api.install(app.id);
       showHome(user);
     } catch (err) {
       status.textContent = errorText(err);
-      button.textContent = "Install";
-      button.disabled = false;
+      install.textContent = "Install";
+      install.disabled = false;
     }
   });
   return h(
@@ -208,16 +361,14 @@ function shopEntry(app: ShopApp, user: User): HTMLElement {
     app.source === "community" ? h("span", { class: "unreviewed" }, " unreviewed") : "",
     h("p", {}, app.description),
     h("p", { class: "meta" }, `${app.author} · ${app.license} · ${app.category}`),
-    button,
+    install,
     status,
   );
 }
 
 async function showShop(user: User) {
-  const back = h("button", { type: "button" }, "Back");
-  back.addEventListener("click", () => showHome(user));
   const list = h("ul", { class: "shop" });
-  show(h("h2", {}, "Shop"), h("p", { class: "actions" }, back), list);
+  show(nav(user, "shop"), h("h2", {}, "Shop"), list);
   try {
     const { apps } = await api.shop();
     if (apps.length === 0) list.replaceWith(h("p", {}, "No Source lists any Apps yet."));
@@ -225,6 +376,272 @@ async function showShop(user: User) {
   } catch (err) {
     list.replaceWith(h("p", { class: "error" }, errorText(err)));
   }
+}
+
+// qrSvg draws a QR code as SVG elements (no images, which the Hub's
+// content security policy keeps to its own origin).
+function qrSvg(text: string): SVGSVGElement {
+  const qr = qrcode(0, "M");
+  qr.addData(text);
+  qr.make();
+  const n = qr.getModuleCount();
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `-4 -4 ${n + 8} ${n + 8}`);
+  svg.setAttribute("class", "qr");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "QR code for your authenticator app");
+  const bg = document.createElementNS(ns, "rect");
+  for (const [k, v] of Object.entries({ x: "-4", y: "-4", width: `${n + 8}`, height: `${n + 8}`, fill: "#fff" }))
+    bg.setAttribute(k, v);
+  svg.append(bg);
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      if (!qr.isDark(r, c)) continue;
+      const cell = document.createElementNS(ns, "rect");
+      for (const [k, v] of Object.entries({ x: `${c}`, y: `${r}`, width: "1", height: "1" })) cell.setAttribute(k, v);
+      svg.append(cell);
+    }
+  }
+  return svg;
+}
+
+async function refreshUser(): Promise<User> {
+  return (await api.session()).user;
+}
+
+async function showSecurity(user: User) {
+  user = await refreshUser();
+  const secondFactor = h("section", {});
+  const twoFactorError = h("p", { class: "error", role: "alert" });
+  if (user.secondFactor) {
+    secondFactor.append(h("p", {}, "Two-factor sign-in is on."));
+    if (user.role === "admin") {
+      secondFactor.append(h("p", {}, "Admins must keep it on."));
+    } else {
+      secondFactor.append(
+        form(
+          [field("Code from your authenticator app", "code", "text", "one-time-code")],
+          "Turn off two-factor sign-in",
+          async (d) => {
+            await api.turnOffSecondFactor(String(d.get("code")));
+            showSecurity(user);
+          },
+        ),
+      );
+    }
+  } else {
+    secondFactor.append(
+      h(
+        "p",
+        {},
+        "Two-factor sign-in is off. With it on, signing in also takes a code from an authenticator app on your phone.",
+      ),
+      button(
+        "Turn on two-factor sign-in",
+        async () => {
+          const e = await api.startSecondFactor();
+          secondFactor.replaceChildren(
+            h("p", {}, "Scan this with your authenticator app, or type the key in by hand:"),
+            qrSvg(e.uri),
+            h("pre", { class: "code" }, e.secret.replace(/(.{4})/g, "$1 ").trim()),
+            form([field("Code the app now shows", "code", "text", "one-time-code")], "Turn on", async (d) => {
+              await api.confirmSecondFactor(String(d.get("code")));
+              showSecurity(user);
+            }),
+          );
+        },
+        twoFactorError,
+      ),
+      twoFactorError,
+    );
+  }
+
+  const sessionsError = h("p", { class: "error", role: "alert" });
+  const { sessions } = await api.sessions();
+  const sessionList = h(
+    "ul",
+    { class: "list" },
+    ...sessions.map((s) =>
+      h(
+        "li",
+        {},
+        h(
+          "span",
+          {},
+          `${s.device || "Unknown device"} · signed in ${when(s.createdAt)} · last seen ${when(s.lastSeenAt)}`,
+        ),
+        s.current
+          ? h("em", {}, "this device")
+          : button(
+              "Sign out",
+              async () => {
+                await api.revokeSession(s.id);
+                showSecurity(user);
+              },
+              sessionsError,
+            ),
+      ),
+    ),
+  );
+
+  show(
+    nav(user, "security"),
+    h("h2", {}, "Two-factor sign-in"),
+    secondFactor,
+    h("h2", {}, "Where you are signed in"),
+    sessionList,
+    sessionsError,
+    h("h2", {}, "Change your password"),
+    h("p", {}, "This signs you out everywhere else."),
+    form(
+      [
+        field("Current password", "current", "password", "current-password"),
+        field("New password (at least 12 characters)", "next", "password", "new-password"),
+      ],
+      "Change password",
+      async (d) => {
+        await api.changePassword(String(d.get("current")), String(d.get("next")));
+        showSecurity(user);
+      },
+    ),
+  );
+}
+
+// linkBox shows a one-time link for the Admin to pass on themselves: the
+// Hub sends no email.
+function linkBox(what: string, l: Link): HTMLElement {
+  const input = h("input", { readonly: "", value: l.url });
+  const copy = button("Copy", async () => {
+    await navigator.clipboard.writeText(l.url);
+  });
+  return h(
+    "div",
+    { class: "notice" },
+    h("p", {}, `${what} Send it yourself; it works once, until ${when(l.expiresAt)}.`),
+    input,
+    copy,
+  );
+}
+
+async function showUsers(user: User) {
+  const error = h("p", { class: "error", role: "alert" });
+  const linkArea = h("div", {});
+  let users, invites;
+  try {
+    [{ users }, { invites }] = await Promise.all([api.users(), api.invites()]);
+  } catch (err) {
+    return show(nav(user, "users"), h("p", { class: "error" }, errorText(err)));
+  }
+  const reload = () => showUsers(user);
+
+  const rows = users.map((u) => {
+    const actions: Node[] = [];
+    if (u.role === "user") {
+      actions.push(
+        button(
+          "Make Admin",
+          async () => {
+            await api.setRole(u.username, "admin");
+            await reload();
+          },
+          error,
+        ),
+      );
+    } else {
+      actions.push(
+        button(
+          "Make User",
+          async () => {
+            await api.setRole(u.username, "user");
+            await reload();
+          },
+          error,
+        ),
+      );
+    }
+    if (u.username !== user.username) {
+      actions.push(
+        button(
+          "Reset password",
+          async () => {
+            linkArea.replaceChildren(
+              linkBox(`Password reset link for ${u.username}.`, await api.createPasswordReset(u.username)),
+            );
+          },
+          error,
+        ),
+      );
+      if (u.secondFactor && u.role === "user") {
+        actions.push(
+          button(
+            "Clear two-factor",
+            async () => {
+              await api.resetSecondFactor(u.username);
+              await reload();
+            },
+            error,
+          ),
+        );
+      }
+    }
+    return h(
+      "tr",
+      {},
+      h("td", {}, u.username),
+      h("td", {}, u.role === "admin" ? "Admin" : "User"),
+      h("td", {}, u.secondFactor ? "on" : "off"),
+      h("td", {}, when(u.lastSignInAt)),
+      h("td", {}, ...actions),
+    );
+  });
+
+  show(
+    nav(user, "users"),
+    h("h2", {}, "Users"),
+    h(
+      "table",
+      {},
+      h("thead", {}, h("tr", {}, ...["Username", "Role", "Two-factor", "Last sign-in", ""].map((t) => h("th", {}, t)))),
+      h("tbody", {}, ...rows),
+    ),
+    error,
+    linkArea,
+    h("h2", {}, "Invites"),
+    button(
+      "Create invite link",
+      async () => {
+        const l = await api.createInvite();
+        await showUsers(user);
+        app.querySelector("#invite-link")?.replaceChildren(linkBox("Invite link.", l));
+      },
+      error,
+    ),
+    h("div", { id: "invite-link" }),
+    h(
+      "ul",
+      { class: "list" },
+      ...invites.map((i) =>
+        h(
+          "li",
+          {},
+          h(
+            "span",
+            {},
+            `Created by ${i.createdBy || "a former Admin"} ${when(i.createdAt)}, works until ${when(i.expiresAt)}`,
+          ),
+          button(
+            "Revoke",
+            async () => {
+              await api.revokeInvite(i.id);
+              await reload();
+            },
+            error,
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 start().catch((err) => show(h("p", { class: "error" }, errorText(err))));

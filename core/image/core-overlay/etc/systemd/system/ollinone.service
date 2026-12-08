@@ -1,0 +1,17 @@
+[Unit]
+Description=OllinOne platform (the Hub and its services)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+RequiresMountsFor=/var/lib/ollinone /var/lib/docker
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/ollinone
+ExecStart=/usr/bin/docker-compose --project-name ollinone up --detach --remove-orphans
+ExecStop=/usr/bin/docker-compose --project-name ollinone stop
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target

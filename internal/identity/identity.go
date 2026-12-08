@@ -28,6 +28,9 @@ type User struct {
 	ID       int64
 	Username string
 	Role     Role
+	// SecondFactor is whether the User signs in with an authenticator
+	// app code as well as their password. Admins must.
+	SecondFactor bool
 }
 
 // Session is a signed-in User on one device. Token is the secret the
@@ -59,6 +62,9 @@ var (
 	ErrRecoveryKitNotConfirmed = errors.New("the Recovery Kit was not confirmed")
 	ErrBadCredentials          = errors.New("wrong username or password")
 	ErrNoSession               = errors.New("not signed in")
+	ErrSecondFactorRequired    = errors.New("enter the code from your authenticator app")
+	ErrBadSecondFactor         = errors.New("wrong or expired code")
+	ErrTooManyAttempts         = errors.New("too many wrong codes; wait a few minutes and try again")
 )
 
 // InvalidError is a rejected input, with a stable code for API clients.
@@ -136,7 +142,7 @@ func (s *Service) StartSetup(ctx context.Context, username, password string) (Pe
 // CompleteSetup finishes first-run setup once the Admin proves they saved
 // the Recovery Kit by typing its recovery code back. It creates the first
 // Admin and signs them in.
-func (s *Service) CompleteSetup(ctx context.Context, setupToken, recoveryCode string) (Session, error) {
+func (s *Service) CompleteSetup(ctx context.Context, setupToken, recoveryCode, userAgent string) (Session, error) {
 	var session Session
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		// Serialise completions so two browsers cannot both create an Admin.
@@ -175,47 +181,105 @@ func (s *Service) CompleteSetup(ctx context.Context, setupToken, recoveryCode st
 		if _, err := tx.Exec(ctx, `DELETE FROM setup_pending`); err != nil {
 			return err
 		}
-		session, err = createSession(ctx, tx, User{ID: id, Username: username, Role: RoleAdmin})
+		session, err = createSession(ctx, tx, User{ID: id, Username: username, Role: RoleAdmin}, userAgent)
 		return err
 	})
 	return session, err
 }
 
-// SignIn checks a User's password and starts a session.
-func (s *Service) SignIn(ctx context.Context, username, password string) (Session, error) {
-	var u User
-	var hash string
-	err := s.db.QueryRow(ctx, `SELECT id, username, role, password_hash FROM users WHERE username = $1`,
-		username).Scan(&u.ID, &u.Username, &u.Role, &hash)
-	if errors.Is(err, pgx.ErrNoRows) {
-		_, _ = checkPassword(dummyHash, password)
-		return Session{}, ErrBadCredentials
-	}
-	if err != nil {
-		return Session{}, err
-	}
-	ok, err := checkPassword(hash, password)
-	if err != nil {
-		return Session{}, err
-	}
-	if !ok {
-		return Session{}, ErrBadCredentials
-	}
-	if _, err := s.db.Exec(ctx, `UPDATE users SET last_sign_in_at = now() WHERE id = $1`, u.ID); err != nil {
-		return Session{}, err
-	}
-	return createSession(ctx, s.db, u)
+// Credentials are what a person types to sign in. Code is the current
+// code from their authenticator app, needed once they have turned on a
+// second factor. An Admin who lost their second factor gives the Recovery
+// Kit's emergency code as RecoveryCode instead.
+type Credentials struct {
+	Username     string
+	Password     string
+	Code         string
+	RecoveryCode string
+	UserAgent    string
 }
 
-// SessionUser returns the User a session token belongs to.
+// SignedIn is a successful sign-in. When the Admin got in with the
+// Recovery Kit's emergency code, that code is used up: NewRecoveryCode
+// replaces it, and is shown only this once.
+type SignedIn struct {
+	Session
+	NewRecoveryCode string
+}
+
+// SignIn checks a User's password, and their second factor if they have
+// one, and starts a session.
+func (s *Service) SignIn(ctx context.Context, c Credentials) (SignedIn, error) {
+	var out SignedIn
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var u User
+		var hash string
+		var secret *string
+		var lastStep int64
+		var locked bool
+		err := tx.QueryRow(ctx, `SELECT id, username, role, password_hash, totp_secret, totp_last_step,
+				coalesce(second_factor_locked_until > now(), false)
+			FROM users WHERE username = $1 FOR UPDATE`,
+			c.Username).Scan(&u.ID, &u.Username, &u.Role, &hash, &secret, &lastStep, &locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			_, _ = checkPassword(dummyHash, c.Password)
+			return ErrBadCredentials
+		}
+		if err != nil {
+			return err
+		}
+		ok, err := checkPassword(hash, c.Password)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrBadCredentials
+		}
+		u.SecondFactor = secret != nil
+		if u.SecondFactor {
+			switch {
+			case c.RecoveryCode != "":
+				code, err := useRecoveryCode(ctx, tx, u, c.RecoveryCode)
+				if err != nil {
+					return err
+				}
+				out.NewRecoveryCode = code
+				u.SecondFactor = false
+			case c.Code == "":
+				return ErrSecondFactorRequired
+			case locked:
+				return ErrTooManyAttempts
+			default:
+				if err := checkCode(ctx, tx, u.ID, *secret, c.Code, lastStep); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE users SET last_sign_in_at = now() WHERE id = $1`, u.ID); err != nil {
+			return err
+		}
+		out.Session, err = createSession(ctx, tx, u, c.UserAgent)
+		return err
+	})
+	if errors.Is(err, errWrongCode) {
+		// Counted outside the sign-in transaction, which has rolled back.
+		return SignedIn{}, s.recordWrongCode(ctx, c.Username)
+	}
+	return out, err
+}
+
+// SessionUser returns the User a session token belongs to, and notes that
+// the session is in use.
 func (s *Service) SessionUser(ctx context.Context, token string) (User, error) {
 	if token == "" {
 		return User{}, ErrNoSession
 	}
 	var u User
-	err := s.db.QueryRow(ctx, `SELECT u.id, u.username, u.role FROM sessions s
-		JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.expires_at > now()`, tokenHash(token)).Scan(&u.ID, &u.Username, &u.Role)
+	err := s.db.QueryRow(ctx, `UPDATE sessions s SET last_seen_at = now()
+		FROM users u
+		WHERE u.id = s.user_id AND s.token_hash = $1 AND s.expires_at > now()
+		RETURNING u.id, u.username, u.role, u.totp_secret IS NOT NULL`,
+		tokenHash(token)).Scan(&u.ID, &u.Username, &u.Role, &u.SecondFactor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNoSession
 	}
@@ -230,12 +294,12 @@ func (s *Service) SignOut(ctx context.Context, token string) error {
 
 func createSession(ctx context.Context, db interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}, u User) (Session, error) {
+}, u User, userAgent string) (Session, error) {
 	token := newToken()
 	var expires time.Time
-	err := db.QueryRow(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at)
-		VALUES ($1, $2, now() + make_interval(secs => $3)) RETURNING expires_at`,
-		tokenHash(token), u.ID, SessionLifetime.Seconds()).Scan(&expires)
+	err := db.QueryRow(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at, user_agent)
+		VALUES ($1, $2, now() + make_interval(secs => $3), $4) RETURNING expires_at`,
+		tokenHash(token), u.ID, SessionLifetime.Seconds(), truncate(userAgent, 256)).Scan(&expires)
 	if err != nil {
 		return Session{}, fmt.Errorf("identity: %w", err)
 	}
@@ -247,9 +311,24 @@ func validateCredentials(username, password string) error {
 		return &InvalidError{Code: "invalid_username",
 			Message: "a username is 1 to 63 lowercase letters, digits, dots, dashes or underscores, starting with a letter or digit"}
 	}
+	return validatePassword(password)
+}
+
+func validatePassword(password string) error {
 	if n := utf8.RuneCountInString(password); n < minPasswordLength || len(password) > maxPasswordLength {
 		return &InvalidError{Code: "weak_password",
 			Message: fmt.Sprintf("a password needs at least %d characters", minPasswordLength)}
 	}
 	return nil
+}
+
+// truncate cuts s to at most n bytes without splitting a character.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

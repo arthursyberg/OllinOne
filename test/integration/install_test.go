@@ -27,16 +27,11 @@ type installedApp struct {
 	URL string `json:"url"`
 }
 
-// signedInAdmin sets up a Hub's first Admin and returns a client signed in
-// as them.
+// signedInAdmin sets up a Hub's first Admin, with the second factor every
+// Admin needs, and returns a client signed in as them.
 func signedInAdmin(t *testing.T, hub *harness.Hub) *harness.Client {
 	t.Helper()
-	password := setUpFirstAdmin(t, hub, "ana")
-	c := hub.Client(t)
-	if r := c.Post("/api/v1/session", map[string]string{"username": "ana", "password": password}); r.StatusCode != http.StatusOK {
-		t.Fatalf("sign in: %s %s", r.Status, r.Body)
-	}
-	return c
+	return setUpAdminWithSecondFactor(t, hub, "ana").client
 }
 
 func shop(t *testing.T, c *harness.Client) []shopApp {

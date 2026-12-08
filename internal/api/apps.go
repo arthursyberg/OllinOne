@@ -4,29 +4,16 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 )
 
 func (s *server) routesApps(mux *http.ServeMux) {
-	mux.HandleFunc("GET "+Prefix+"/shop", s.signedIn(s.adminOnly(s.getShop)))
-	mux.HandleFunc("POST "+Prefix+"/shop/refresh", s.signedIn(s.adminOnly(s.refreshShop)))
+	mux.HandleFunc("GET "+Prefix+"/shop", s.adminOnly(s.getShop))
+	mux.HandleFunc("POST "+Prefix+"/shop/refresh", s.adminOnly(s.refreshShop))
 	mux.HandleFunc("GET "+Prefix+"/apps", s.signedIn(s.listApps))
-	mux.HandleFunc("POST "+Prefix+"/apps", s.signedIn(s.adminOnly(s.installApp)))
-}
-
-// adminOnly refuses requests from Users who are not Admins. Wrap it in
-// signedIn.
-func (s *server) adminOnly(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if currentUser(r).Role != identity.RoleAdmin {
-			writeError(w, http.StatusForbidden, "admin_only", "only Admins can do this")
-			return
-		}
-		next(w, r)
-	}
+	mux.HandleFunc("POST "+Prefix+"/apps", s.adminOnly(s.installApp))
 }
 
 type shopAppJSON struct {

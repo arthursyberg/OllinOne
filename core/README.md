@@ -9,15 +9,16 @@ the **Hub**.
   onto the disk, downloads the platform containers and shows the Hub's
   address with a QR code.
 - `image/` builds the image: minimal Debian stable (x86-64, UEFI with Secure
-  Boot) from a pinned snapshot, so the same commit gives the same image.
+  Boot) from a pinned snapshot, so the same commit gives the same image. It
+  includes Debian's non-free firmware and CPU microcode (ADR 0004).
 - `test/e2e/` installs the image unattended in QEMU with a virtual TPM and
   checks the result.
 
 ## Building
 
 ```sh
-core/image/build-in-docker.sh out/            # uses deploy/compose.yaml, the Hub's
-core/image/build-in-docker.sh out/ some/compose.yaml
+core/image/build-in-docker.sh out/                       # the Hub's platform, deploy/
+core/image/build-in-docker.sh out/ core/test/e2e/platform-fixture
 ```
 
 Needs Docker and network access to `snapshot.debian.org`. `SNAPSHOT` picks
@@ -37,11 +38,19 @@ Write it to a thumbstick with any image writer, or
 The data partition has two keys: the TPM, bound to PCR 7 (the Secure Boot
 state), so it unlocks by itself at boot; and a recovery key, written to
 `/var/lib/ollinone/core/disk-recovery-key` (root:10001, 0640) for the Hub to
-put in the Recovery Kit. Without a TPM the installer says so and asks for a
-boot passphrase instead, which must then be typed at every start.
+put in the Recovery Kit, typed at boot whenever the TPM will not unlock (after
+a firmware or Secure Boot change, say). Secure Boot is optional, but with it
+off the installer strongly recommends turning it on, since the TPM binding
+only protects the data while it is on. Without a TPM the installer says so
+and asks for a boot passphrase instead, which must then be typed at every
+start.
+
+SSH is on for repairs, key-only: the installer asks for one public key, which
+may log in as root; passwords never can. Each Core generates its own host
+keys at install.
 
 The Hub's platform is `/opt/ollinone/compose.yaml` (the repo's
-`deploy/compose.yaml`), started at boot by `ollinone.service` with
+`deploy/compose.yaml` and `deploy/caddy/`), started at boot by `ollinone.service` with
 `docker-compose --project-name ollinone up`. The installer writes
 `/opt/ollinone/.env` with `OLLINONE_HUB_HOSTS` (`<hostname>.local` and the
 machine's IP), `OLLINONE_CORE_DIR` and a random `OLLINONE_DB_PASSWORD`.

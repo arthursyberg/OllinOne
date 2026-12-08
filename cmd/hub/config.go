@@ -2,7 +2,9 @@ package main
 
 import (
 	"errors"
+	"net"
 	"strings"
+	"time"
 )
 
 // config is the Hub's configuration, read from OLLINONE_* environment
@@ -14,8 +16,27 @@ type config struct {
 	Listen string
 	// OLLINONE_HUB_HOSTS: comma-separated addresses the Hub is served at.
 	HubHosts []string
-	// OLLINONE_CADDY_ADMIN: base URL of Caddy's admin API.
+	// OLLINONE_CADDY_ADMIN: Unix socket of Caddy's admin API.
 	CaddyAdmin string
+	// OLLINONE_CADDY_HTTPS: where the Hub reaches Caddy's HTTPS port, to
+	// check that a new App answers through its route.
+	CaddyHTTPS string
+	// OLLINONE_INSTANCE: the platform's Docker Compose project name, which
+	// prefixes the Docker objects the Hub creates for Apps.
+	Instance string
+	// OLLINONE_APP_DOMAIN: Apps are served at <app>.<domain>. Defaults to
+	// the first OLLINONE_HUB_HOSTS entry that is a name, not an address.
+	AppDomain string
+	// OLLINONE_APP_START_TIMEOUT: how long a new App may take to pass its
+	// health check (a Go duration such as 3m).
+	AppStartTimeout time.Duration
+	// OLLINONE_OFFICIAL_SOURCE and OLLINONE_COMMUNITY_SOURCE: Git URLs of
+	// the Sources; either may be empty.
+	OfficialSource  string
+	CommunitySource string
+	// OLLINONE_SOURCES_CACHE: where Sources are cloned.
+	SourcesCache string
+
 	// OLLINONE_HUB_UPSTREAM: where Caddy reaches this process.
 	HubUpstream string
 	// OLLINONE_PKI_DIR: volume shared with Caddy for the root CA files.
@@ -45,13 +66,32 @@ func loadConfig(getenv func(string) string) (config, error) {
 		DatabaseURL:         get("OLLINONE_DATABASE_URL", ""),
 		Listen:              get("OLLINONE_LISTEN", ":8080"),
 		HubHosts:            splitList(get("OLLINONE_HUB_HOSTS", "hub.home.arpa")),
-		CaddyAdmin:          strings.TrimRight(get("OLLINONE_CADDY_ADMIN", "http://caddy:2019"), "/"),
+		CaddyAdmin:          get("OLLINONE_CADDY_ADMIN", "/run/caddy-admin/admin.sock"),
+		CaddyHTTPS:          get("OLLINONE_CADDY_HTTPS", "caddy:443"),
+		Instance:            get("OLLINONE_INSTANCE", "ollinone"),
+		AppDomain:           get("OLLINONE_APP_DOMAIN", ""),
+		OfficialSource:      get("OLLINONE_OFFICIAL_SOURCE", ""),
+		CommunitySource:     get("OLLINONE_COMMUNITY_SOURCE", ""),
+		SourcesCache:        get("OLLINONE_SOURCES_CACHE", "/tmp/ollinone-sources"),
 		HubUpstream:         get("OLLINONE_HUB_UPSTREAM", "hub:8080"),
 		PKIDir:              get("OLLINONE_PKI_DIR", "/pki"),
 		HomeNetworks:        get("OLLINONE_HOME_NETWORKS", ""),
 		TrustedProxies:      splitList(get("OLLINONE_TRUSTED_PROXIES", "caddy")),
 		DiskRecoveryKeyFile: get("OLLINONE_DISK_RECOVERY_KEY_FILE", "/run/ollinone/core/disk-recovery-key"),
 		UpdateStatusFile:    get("OLLINONE_UPDATE_STATUS_FILE", "/run/ollinone/core/updates.json"),
+	}
+	timeout, err := time.ParseDuration(get("OLLINONE_APP_START_TIMEOUT", "3m"))
+	if err != nil || timeout <= 0 {
+		return c, errors.New("OLLINONE_APP_START_TIMEOUT is not a duration such as 3m")
+	}
+	c.AppStartTimeout = timeout
+	if c.AppDomain == "" {
+		for _, h := range c.HubHosts {
+			if net.ParseIP(h) == nil {
+				c.AppDomain = h
+				break
+			}
+		}
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("OLLINONE_DATABASE_URL is required")

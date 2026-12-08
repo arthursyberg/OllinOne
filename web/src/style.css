@@ -28,3 +28,7 @@ td button { margin: 0 0.25rem 0.25rem 0; padding: 0.25rem 0.5rem; }
 .notice input { margin-bottom: 0.5rem; }
 .qr { width: 12rem; height: 12rem; display: block; margin: 1rem 0; }
 button.link { background: none; border: none; padding: 0; color: #1a55b0; text-decoration: underline; }
+.apps, .shop { list-style: none; padding: 0; }
+.shop li { background: #fff; padding: 1rem; margin: 0 0 1rem; }
+.meta { color: #5a6070; font-size: 0.9rem; }
+.unreviewed { color: #8a5a00; font-size: 0.9rem; }

@@ -47,6 +47,14 @@ func (h *Hub) Client(t testing.TB) *Client {
 	}}
 }
 
+// WithTimeout returns a client sharing c's cookies whose requests may take
+// up to d, for slow calls such as installing an App.
+func (c *Client) WithTimeout(d time.Duration) *Client {
+	h := *c.http
+	h.Timeout = d
+	return &Client{t: c.t, hub: c.hub, http: &h}
+}
+
 // Do sends a request to the Hub. path is relative to the Hub's URL (for
 // example "/api/v1/session"); a non-nil body is sent as JSON.
 func (c *Client) Do(method, path string, body any) *Response {

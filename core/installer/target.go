@@ -68,6 +68,12 @@ func WriteTargetConfig(root string, a Answers, l Layout, address string) error {
 			a.Hostname, address, filepath.Dir(RecoveryKeyFile), dbPassword), 0o600},
 		{strings.TrimPrefix(RecoveryKeyFile, "/"), l.RecoveryKey + "\n", 0o640},
 	}
+	if a.SSHKey != "" {
+		files = append(files, struct {
+			path, content string
+			mode          os.FileMode
+		}{"root/.ssh/authorized_keys", a.SSHKey + "\n", 0o600})
+	}
 	network, content := networkFile(a.Network)
 	files = append(files, struct {
 		path, content string
@@ -78,6 +84,11 @@ func WriteTargetConfig(root string, a Answers, l Layout, address string) error {
 		p := filepath.Join(root, f.path)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
+		}
+		if strings.HasPrefix(f.path, "root/") {
+			if err := os.Chmod(filepath.Dir(p), 0o700); err != nil {
+				return err
+			}
 		}
 		if err := os.WriteFile(p, []byte(f.content), f.mode); err != nil {
 			return err

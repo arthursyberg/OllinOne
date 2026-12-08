@@ -69,25 +69,36 @@ Rules, because several runs share one Docker host:
   `hub.Compose` is for setting up conditions (restarting, simulating a lost
   volume), not for peeking at state.
 
-## Adding fixture Apps (later tickets)
+## Fixture Apps and Sources
 
-Fixture App Packages live in `test/fixtures/apps/<name>/`, each with its
-manifest and a `Dockerfile` for its images; fixture Source Git repos live in
-`test/fixtures/sources/`. The fixture App should be as small as possible and
-record what it sees (OIDC sign-ins, notices, database access) behind its own
-HTTP routes, so tests observe it through its App route rather than by
-inspecting containers.
+Fixture App Packages live in `test/fixtures/apps/<name>/`: a Go program, a
+`Dockerfile` (`FROM scratch`, the binary copied in) and the package files,
+with `{{IMAGE}}` where the image reference goes. `notes` is the fixture App:
+it keeps notes in its PostgreSQL database and reports what it can see from
+inside its sandbox (see the routes in its `main.go`). Each fixture App is
+built in two variants: `harness.FixtureOK`, and `harness.FixtureCrash`,
+which writes a note and exits at start so its install fails late.
 
-To use one:
+```go
+source := harness.FixtureSource(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK})
+hub := harness.Start(t, harness.WithOfficialSource(source))
+// ... install it through POST /api/v1/apps, then:
+hub.Client(t).DoURL(http.MethodGet, "https://notes."+harness.DefaultHost+"/notes", nil)
+```
 
-1. Build its image in the harness the same way the Hub image is built: once
-   per test binary, tagged with a random suffix, removed in `harness.Cleanup`.
-   Add a `harness.FixtureImage(t, "<name>")` helper next to `hubImage` when
-   the first fixture App arrives.
-2. Images must be pinned by digest in the manifest; write the built image's
-   digest into the package the test serves (fixture Sources are generated per
-   test into `t.TempDir()` and served to the Hub, never edited in place).
-3. Install it through the Hub API like an Admin would, then drive it through
-   its App route with `client.DoURL(method, "https://<app host>/...", body)`.
-   The client's transport sends every host name to the stack's Caddy, so App
-   hosts need no extra setup in tests.
+- The first `FixtureSource` of a test binary builds every fixture image and
+  pushes it to a throwaway local registry (a `registry:3` container on a
+  random port), so manifests can pin images by digest as the checker
+  requires. `harness.Cleanup` removes the registry and images.
+- `FixtureSource` writes a Source Git repository into a temporary folder,
+  with the built image's digest filled in. `FixtureApp.Edit` changes the
+  manifest text first (for example to break a check, or change the App id
+  to install the same App twice). `harness.PublishToSource` commits new
+  packages to it; the Hub sees them after `POST /api/v1/shop/refresh`.
+- `WithOfficialSource` mounts the repository into the Hub with a Compose
+  override file and names it the Official Source.
+- The client's transport sends every host name to the stack's Caddy, so App
+  addresses need no extra setup in tests.
+- To check what is left on the machine, filter Docker objects by the label
+  `ollinone.instance=<hub.Project()>`; that is how an Admin would find them
+  too.

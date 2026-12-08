@@ -14,6 +14,8 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
+	"github.com/arthursyberg/OllinOne/internal/lifecycle"
+	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/updates"
 )
 
@@ -25,6 +27,9 @@ type Deps struct {
 	// Web is the built front end, served for every non-API path.
 	Web      fs.FS
 	Identity *identity.Service
+	// Shop lists the Sources' App Packages; Lifecycle installs Apps.
+	Shop      *sources.Shop
+	Lifecycle *lifecycle.Lifecycle
 	// Home defines the home network; Proxies says whose X-Forwarded-For
 	// to believe when telling where a request comes from.
 	Home    *homenet.Policy
@@ -49,6 +54,7 @@ func New(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+Prefix+"/health", s.health)
 	s.routesIdentity(mux)
+	s.routesApps(mux)
 	s.routesUpdates(mux)
 	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")

@@ -58,8 +58,7 @@ func (c *Compose) SaveHubDatabase(ctx context.Context) error {
 	}
 	defer os.Remove(tmp)
 	// The running Release's images: exec only needs the service running.
-	_, err = c.run(ctx, nil, nil, f, "exec", "-T", "postgres",
-		"pg_dump", "--username", hubDBUser, "--format", "custom", hubDatabase)
+	_, err = c.run(ctx, nil, nil, f, postgres("pg_dump --username "+hubDBUser+" --format custom "+hubDatabase)...)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -86,12 +85,10 @@ func (c *Compose) Rollback(ctx context.Context, images map[string]string) error 
 		// The previous PostgreSQL, without the Hub writing to it.
 		{nil, []string{"up", "--detach", "--wait", "--no-build", "postgres"}},
 		{nil, []string{"stop", "hub"}},
-		{nil, []string{"exec", "-T", "postgres", "psql", "--username", hubDBUser, "--dbname", "postgres",
-			"--set", "ON_ERROR_STOP=1",
-			"--command", "DROP DATABASE IF EXISTS " + hubDatabase + " WITH (FORCE)",
-			"--command", "CREATE DATABASE " + hubDatabase + " OWNER " + hubDBUser}},
-		{dump, []string{"exec", "-T", "postgres", "pg_restore", "--username", hubDBUser,
-			"--dbname", hubDatabase, "--exit-on-error"}},
+		{nil, postgres("psql --username " + hubDBUser + " --dbname postgres --set ON_ERROR_STOP=1" +
+			" --command 'DROP DATABASE IF EXISTS " + hubDatabase + " WITH (FORCE)'" +
+			" --command 'CREATE DATABASE " + hubDatabase + " OWNER " + hubDBUser + "'")},
+		{dump, postgres("pg_restore --username " + hubDBUser + " --dbname " + hubDatabase + " --exit-on-error")},
 		{nil, c.up()},
 	}
 	for _, s := range steps {
@@ -100,6 +97,12 @@ func (c *Compose) Rollback(ctx context.Context, images map[string]string) error 
 		}
 	}
 	return nil
+}
+
+// postgres runs a command in the postgres container as the Hub's role,
+// which signs in with the password the container was started with.
+func postgres(command string) []string {
+	return []string{"exec", "-T", "postgres", "sh", "-c", `PGPASSWORD="$POSTGRES_PASSWORD" exec ` + command}
 }
 
 func (c *Compose) up() []string {

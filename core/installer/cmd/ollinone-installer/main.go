@@ -16,7 +16,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/arthursyberg/ollinone/core/installer"
+	"github.com/arthursyberg/OllinOne/core/installer"
 )
 
 const (
@@ -42,6 +42,10 @@ func main() {
 		}
 		if unattended {
 			// The test harness watches the serial port for this line.
+			if log, err := os.ReadFile(logPath); err == nil {
+				lines := strings.Split(string(log), "\n")
+				fmt.Fprintf(serial(), "--- end of %s\n%s\n---\n", logPath, strings.Join(lines[max(0, len(lines)-60):], "\n"))
+			}
 			fmt.Fprintf(serial(), "OLLINONE-INSTALL-FAILED: %s\n", err)
 			exec.Command("systemctl", "poweroff").Run()
 			return

@@ -58,6 +58,9 @@ type Mount struct {
 
 // Web says where the Hub sends the App's traffic and how it knows the App is up.
 type Web struct {
+	// Address is the name the App asks to be served at: notes is served
+	// at notes.<the Hub's domain>. One DNS label.
+	Address     string `yaml:"address"`
 	Port        int    `yaml:"port"`
 	HealthCheck string `yaml:"healthCheck"`
 }

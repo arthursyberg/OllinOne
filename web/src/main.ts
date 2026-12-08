@@ -1,6 +1,6 @@
 import "./style.css";
 import qrcode from "qrcode-generator";
-import { api, ApiError, type Link, type SetupStarted, type SignInRequest, type User } from "./api";
+import { api, ApiError, type Link, type SetupStarted, type ShopApp, type SignInRequest, type User } from "./api";
 
 const app = document.getElementById("app")!;
 
@@ -282,12 +282,13 @@ function showPasswordReset(token: string) {
   );
 }
 
-function nav(user: User, current: "home" | "security" | "users" | "updates"): HTMLElement {
+function nav(user: User, current: "home" | "security" | "users" | "shop" | "updates"): HTMLElement {
   const items: [string, typeof current, () => void][] = [
     ["Home", "home", () => showHome(user)],
     ["Your security", "security", () => showSecurity(user)],
   ];
   if (user.role === "admin") {
+    items.push(["Shop", "shop", () => showShop(user)]);
     items.push(["Users", "users", () => showUsers(user)]);
     items.push(["Updates", "updates", () => showUpdates(user)]);
   }
@@ -317,13 +318,26 @@ function showHome(user: User) {
     );
   }
   const alertArea = h("div", {});
+  const apps = h("ul", { class: "apps" });
   show(
     nav(user, "home"),
     h("p", {}, `Signed in as ${user.username}${user.role === "admin" ? " (Admin)" : ""}.`),
     ...notes,
     alertArea,
+    h("h2", {}, "Apps"),
+    apps,
   );
   if (user.role === "admin" && user.secondFactor) void showAlerts(alertArea);
+  api
+    .apps()
+    .then(({ apps: list }) => {
+      if (list.length === 0) {
+        apps.replaceWith(h("p", {}, user.role === "admin" ? "No Apps yet. Install some from the Shop." : "No Apps yet."));
+        return;
+      }
+      apps.append(...list.map((a) => h("li", {}, h("a", { href: a.url }, a.name))));
+    })
+    .catch((err) => apps.replaceWith(h("p", { class: "error" }, errorText(err))));
 }
 
 // showAlerts fills area with the Hub's Alerts, each dismissable.
@@ -417,6 +431,48 @@ async function showUpdates(user: User) {
           ),
         ),
   );
+}
+
+function shopEntry(app: ShopApp, user: User): HTMLElement {
+  const status = h("p", { class: "error", role: "alert" });
+  const install = h("button", { type: "button" }, app.installed ? "Installed" : "Install");
+  install.disabled = app.installed;
+  install.addEventListener("click", async () => {
+    install.disabled = true;
+    install.textContent = "Installing…";
+    status.textContent = "";
+    try {
+      await api.install(app.id);
+      showHome(user);
+    } catch (err) {
+      status.textContent = errorText(err);
+      install.textContent = "Install";
+      install.disabled = false;
+    }
+  });
+  return h(
+    "li",
+    {},
+    h("strong", {}, app.name),
+    ` ${app.version}`,
+    app.source === "community" ? h("span", { class: "unreviewed" }, " unreviewed") : "",
+    h("p", {}, app.description),
+    h("p", { class: "meta" }, `${app.author} · ${app.license} · ${app.category}`),
+    install,
+    status,
+  );
+}
+
+async function showShop(user: User) {
+  const list = h("ul", { class: "shop" });
+  show(nav(user, "shop"), h("h2", {}, "Shop"), list);
+  try {
+    const { apps } = await api.shop();
+    if (apps.length === 0) list.replaceWith(h("p", {}, "No Source lists any Apps yet."));
+    list.append(...apps.map((a) => shopEntry(a, user)));
+  } catch (err) {
+    list.replaceWith(h("p", { class: "error" }, errorText(err)));
+  }
 }
 
 // qrSvg draws a QR code as SVG elements (no images, which the Hub's

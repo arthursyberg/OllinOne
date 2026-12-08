@@ -1,0 +1,38 @@
+# The fixture App Package for Seam 1 tests. The harness fills in the image
+# digest of the build it made (see harness.FixtureSource); this file is
+# never served as is.
+id: org.ollinone.fixture.notes
+name: Fixture Notes
+version: 1.0.0
+license: AGPL-3.0-only
+author: OllinOne
+description: A tiny App that keeps notes in PostgreSQL and reports what it can see, for tests.
+icon: icon.png
+screenshots:
+  - screenshots/list.png
+category: testing
+dataVersion: 1
+
+images:
+  - name: web
+    image: {{IMAGE}}
+    web: true
+
+web:
+  address: notes
+  port: 8080
+  healthCheck: /healthz
+
+needs:
+  databases:
+    - name: main
+      engine: postgres
+
+# Single sign-on and notices arrive in later tickets; the fixture App
+# declares them because every App must.
+oidc:
+  redirectPaths:
+    - /auth/callback
+
+notices:
+  endpoint: /ollinone/notices

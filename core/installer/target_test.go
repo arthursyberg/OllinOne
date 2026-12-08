@@ -114,3 +114,29 @@ func TestTargetWithStaticAddressAndPassphrase(t *testing.T) {
 		}
 	}
 }
+
+func TestTargetAllowsOnlyTheAdminsSSHKey(t *testing.T) {
+	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb0kZ3n0yq1ZgS8xkq3c3QW1m0b2sXJp3f0uVt3lYxQ garrett@laptop"
+	root := t.TempDir()
+	a := Answers{Network: Network{Mode: DHCP}, Hostname: "den", SSHKey: key}
+	if err := WriteTargetConfig(root, a, testLayout, "192.168.1.57"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, root, "root/.ssh/authorized_keys"); got != key+"\n" {
+		t.Errorf("authorized_keys = %q", got)
+	}
+	for path, want := range map[string]os.FileMode{"root/.ssh": 0o700, "root/.ssh/authorized_keys": 0o600} {
+		if fi, err := os.Stat(filepath.Join(root, path)); err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%s mode = %v, %v; want %v", path, fi.Mode().Perm(), err, want)
+		}
+	}
+
+	root = t.TempDir()
+	a.SSHKey = ""
+	if err := WriteTargetConfig(root, a, testLayout, "192.168.1.57"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "root/.ssh/authorized_keys")); err == nil {
+		t.Error("without a key nobody may log in over SSH")
+	}
+}

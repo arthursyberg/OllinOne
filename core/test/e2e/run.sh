@@ -49,7 +49,7 @@ boot() {
 		-chardev socket,id=chrtpm,path="$work/swtpm.sock" \
 		-tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
 		-drive if=none,id=disk,format=raw,file="$work/disk.raw" -device virtio-blk-pci,drive=disk,bootindex=1 \
-		-netdev user,id=net0,hostfwd=tcp:127.0.0.1:8080-:80,hostfwd=tcp:127.0.0.1:8443-:443 \
+		-netdev user,id=net0,hostfwd=tcp:127.0.0.1:8080-:80,hostfwd=tcp:127.0.0.1:8443-:443,hostfwd=tcp:127.0.0.1:2222-:22 \
 		-device virtio-net-pci,netdev=net0 \
 		-qmp unix:"$work/qmp.sock",server=on,wait=off \
 		-display none -serial file:"$work/serial-$name.log" -no-reboot \
@@ -86,6 +86,9 @@ check_hub() {
 		sleep 10
 	done
 	echo "PASS $name: the Hub answered: $body"
+	banner=$(timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222; head -c 7 <&3') || true
+	[ "$banner" = "SSH-2.0" ] || fail "$name: SSH is not answering (got '$banner')"
+	echo "PASS $name: SSH answers"
 }
 
 echo "== Install from the image, unattended"

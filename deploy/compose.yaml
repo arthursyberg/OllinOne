@@ -4,7 +4,9 @@
 #   docker compose -f deploy/compose.yaml up -d --build
 #
 # Only Caddy publishes ports. The Hub configures Caddy through Caddy's admin
-# API on the private `hub` network; port 2019 is never published.
+# API on a Unix socket in the `caddy-admin` volume, which only the two of
+# them mount: Caddy joins every App's network, so its admin API must not
+# listen on any network. The Hub starts Apps through the Docker socket.
 #
 # On a Core, ollinone-update sets the OLLINONE_*_IMAGE variables to the
 # running Release's images (from release.env) and relies on the health
@@ -20,16 +22,28 @@ services:
       target: ${OLLINONE_HUB_BUILD_TARGET:-hub}
     restart: unless-stopped
     environment:
-      OLLINONE_DATABASE_URL: postgres://hub:${OLLINONE_DB_PASSWORD:-hub}@postgres:5432/hub?sslmode=disable
+      # Over the socket: the Hub's role may not connect over the network.
+      OLLINONE_DATABASE_URL: postgres://hub:${OLLINONE_DB_PASSWORD:-hub}@/hub?host=/run/postgresql&sslmode=disable
       OLLINONE_HUB_HOSTS: ${OLLINONE_HUB_HOSTS:-hub.home.arpa}
       OLLINONE_HOME_NETWORKS: ${OLLINONE_HOME_NETWORKS:-}
-      OLLINONE_CADDY_ADMIN: http://caddy:2019
+      OLLINONE_CADDY_ADMIN: /run/caddy-admin/admin.sock
+      OLLINONE_CADDY_HTTPS: caddy:443
+      OLLINONE_INSTANCE: ${COMPOSE_PROJECT_NAME}
+      OLLINONE_APP_DOMAIN: ${OLLINONE_APP_DOMAIN:-}
+      OLLINONE_APP_START_TIMEOUT: ${OLLINONE_APP_START_TIMEOUT:-3m}
+      OLLINONE_OFFICIAL_SOURCE: ${OLLINONE_OFFICIAL_SOURCE:-}
+      OLLINONE_COMMUNITY_SOURCE: ${OLLINONE_COMMUNITY_SOURCE:-}
       OLLINONE_HUB_UPSTREAM: hub:8080
       OLLINONE_TRUSTED_PROXIES: caddy
       OLLINONE_PKI_DIR: /pki
       OLLINONE_DISK_RECOVERY_KEY_FILE: /run/ollinone/core/disk-recovery-key
+    # The Hub owns the Docker engine: it alone starts App containers.
+    group_add: ["${OLLINONE_DOCKER_GID:-999}"]
     volumes:
       - pki:/pki
+      - caddy-admin:/run/caddy-admin
+      - postgres-socket:/run/postgresql
+      - ${OLLINONE_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       # Files the Core installer leaves for the Hub, such as the disk
       # recovery key. A Core sets OLLINONE_CORE_DIR to /var/lib/ollinone/core;
       # elsewhere it is an empty volume.
@@ -54,8 +68,13 @@ services:
       POSTGRES_USER: hub
       POSTGRES_PASSWORD: ${OLLINONE_DB_PASSWORD:-hub}
       POSTGRES_DB: hub
+    # pg_hba.conf keeps the Hub's role off the network: PostgreSQL joins
+    # every App's network so Apps can reach their own databases.
+    command: ["postgres", "-c", "hba_file=/etc/ollinone/pg_hba.conf"]
     volumes:
       - postgres:/var/lib/postgresql/data
+      - ./postgres/pg_hba.conf:/etc/ollinone/pg_hba.conf:ro
+      - postgres-socket:/var/run/postgresql
     networks: [hub]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U hub -d hub"]
@@ -66,7 +85,7 @@ services:
   caddy:
     image: ${OLLINONE_CADDY_IMAGE:-caddy:2.11.9-alpine}
     restart: unless-stopped
-    # The boot config only opens the admin API on the private network.
+    # The boot config only opens the admin API on its socket.
     # Everything else (routes, TLS, the Hub's CA) is pushed by the Hub.
     # --resume reloads the last config the Hub pushed after a Caddy restart.
     command: ["caddy", "run", "--config", "/etc/ollinone/caddy-boot.json", "--resume"]
@@ -76,11 +95,13 @@ services:
     volumes:
       - ./caddy/boot.json:/etc/ollinone/caddy-boot.json:ro
       - pki:/pki:ro
+      - caddy-admin:/run/caddy-admin
       - caddy-data:/data
       - caddy-config:/config
     networks: [hub]
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      # Serving HTTPS: the admin API is only on a socket wget cannot reach.
+      test: ["CMD", "nc", "-z", "127.0.0.1", "443"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -93,6 +114,8 @@ networks:
 volumes:
   core: {}
   pki: {}
+  caddy-admin: {}
+  postgres-socket: {}
   postgres: {}
   caddy-data: {}
   caddy-config: {}

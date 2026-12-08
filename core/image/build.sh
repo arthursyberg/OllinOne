@@ -71,11 +71,17 @@ EOF
 mmdebstrap_common=(
 	--mode=root --variant=apt
 	--aptopt='Acquire::Check-Valid-Until "false"'
+	# Keep the overlay's settings where they replace a package's own.
+	--dpkgopt='force-confdef' --dpkgopt='force-confold'
 	--dpkgopt='path-exclude=/usr/share/doc/*'
 	--dpkgopt='path-include=/usr/share/doc/*/copyright'
 	--dpkgopt='path-exclude=/usr/share/man/*'
 	--dpkgopt='path-exclude=/usr/share/locale/*'
 )
+
+# What a build leaves behind that would differ from one build to the next:
+# apt's lists, and the build host's resolv.conf saved by systemd-resolved.
+cleanup='rm -rf "$1"/var/lib/apt/lists/* "$1"/var/cache/apt/*.bin "$1"/etc/.resolv.conf.systemd-resolved.bak'
 
 log "The Core (the system the installer puts on the disk)"
 mmdebstrap "${mmdebstrap_common[@]}" \
@@ -87,7 +93,8 @@ mmdebstrap "${mmdebstrap_common[@]}" \
 	--customize-hook='rm -f "$1"/etc/ssh/ssh_host_*' \
 	--customize-hook='rm -f "$1/etc/apt/sources.list"' \
 	--customize-hook="upload '$work/debian.sources' /etc/apt/sources.list.d/debian.sources" \
-	--customize-hook='rm -rf "$1"/var/lib/apt/lists/* "$1"/var/cache/apt/*.bin' \
+	--customize-hook='echo ollinone >"$1/etc/hostname"' \
+	--customize-hook="$cleanup" \
 	"$SUITE" "$work/core.tar.zst" "${SOURCES[@]}"
 
 log "The live system (runs the installer from the thumbstick)"
@@ -99,7 +106,7 @@ mmdebstrap "${mmdebstrap_common[@]}" \
 	--customize-hook='chroot "$1" systemctl enable systemd-networkd systemd-resolved ollinone-installer.service getty@tty2.service' \
 	--customize-hook='chroot "$1" systemctl mask getty@tty1.service docker.service docker.socket containerd.service' \
 	--customize-hook='echo ollinone-installer >"$1/etc/hostname"' \
-	--customize-hook='rm -rf "$1"/var/lib/apt/lists/* "$1"/var/cache/apt/*.bin' \
+	--customize-hook="$cleanup" \
 	"$SUITE" "$work/live" "${SOURCES[@]}"
 
 # Per-file manifests, to find what differs when two builds do not match.
@@ -117,7 +124,8 @@ mkdir -p "$iso/live/platform" "$iso/boot/grub" "$iso/.disk" "$iso/EFI/boot"
 cp "$work"/live/boot/vmlinuz-* "$iso/live/vmlinuz"
 cp "$work"/live/boot/initrd.img-* "$iso/live/initrd.img"
 rm -rf "$work"/live/boot/initrd.img-*
-# SOURCE_DATE_EPOCH sets the squashfs and file timestamps.
+# mksquashfs keeps file times; clamp them like mmdebstrap's tarball does.
+find "$work/live" -newermt "@$SOURCE_DATE_EPOCH" -exec touch --no-dereference --date="@$SOURCE_DATE_EPOCH" {} +
 mksquashfs "$work/live" "$iso/live/filesystem.squashfs" -comp zstd -noappend -quiet -reproducible
 rm -rf "$work/live"
 mv "$work/core.tar.zst" "$iso/live/core.tar.zst"

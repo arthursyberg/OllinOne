@@ -1,0 +1,124 @@
+package harness
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"testing"
+	"time"
+)
+
+// Client is a browser-like HTTPS client for one Hub: it trusts only the
+// Hub's root CA and keeps its own cookies, so two Clients are two devices.
+type Client struct {
+	t    testing.TB
+	hub  *Hub
+	http *http.Client
+}
+
+// Response is a fully read HTTP response.
+type Response struct {
+	*http.Response
+	Body []byte
+}
+
+// JSON decodes the response body into v, failing the test on error.
+func (r *Response) JSON(t testing.TB, v any) {
+	t.Helper()
+	if err := json.Unmarshal(r.Body, v); err != nil {
+		t.Fatalf("decoding %s %s response %q: %v", r.Request.Method, r.Request.URL.Path, r.Body, err)
+	}
+}
+
+// Client returns a new client with an empty cookie jar. It does not follow
+// redirects, so tests can observe them.
+func (h *Hub) Client(t testing.TB) *Client {
+	jar, _ := cookiejar.New(nil)
+	return &Client{t: t, hub: h, http: &http.Client{
+		Transport: h.Transport(),
+		Jar:       jar,
+		Timeout:   15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}}
+}
+
+// Do sends a request to the Hub. path is relative to the Hub's URL (for
+// example "/api/v1/session"); a non-nil body is sent as JSON.
+func (c *Client) Do(method, path string, body any) *Response {
+	c.t.Helper()
+	return c.DoURL(method, c.hub.URL+path, body)
+}
+
+// DoURL is Do with an absolute URL, for http:// or other hosts.
+func (c *Client) DoURL(method, url string, body any) *Response {
+	c.t.Helper()
+	return c.do(method, url, body, nil)
+}
+
+// DoWithHeaders is Do with extra request headers.
+func (c *Client) DoWithHeaders(method, path string, body any, header http.Header) *Response {
+	c.t.Helper()
+	return c.do(method, c.hub.URL+path, body, header)
+}
+
+func (c *Client) do(method, url string, body any, header http.Header) *Response {
+	c.t.Helper()
+	var reader io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			c.t.Fatalf("encoding body: %v", err)
+		}
+		reader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, url, reader)
+	if err != nil {
+		c.t.Fatalf("new request: %v", err)
+	}
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		c.t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.t.Fatalf("reading %s %s: %v", method, url, err)
+	}
+	return &Response{Response: resp, Body: data}
+}
+
+// Get is Do("GET", path, nil).
+func (c *Client) Get(path string) *Response {
+	c.t.Helper()
+	return c.Do(http.MethodGet, path, nil)
+}
+
+// Post is Do("POST", path, body).
+func (c *Client) Post(path string, body any) *Response {
+	c.t.Helper()
+	return c.Do(http.MethodPost, path, body)
+}
+
+// Cookies returns the cookies the client holds for the Hub.
+func (c *Client) Cookies() []*http.Cookie {
+	u, _ := url.Parse(c.hub.URL)
+	return c.http.Jar.Cookies(u)
+}
+
+// SetCookies stores cookies for the Hub, for example to replay a
+// signed-out session from another device.
+func (c *Client) SetCookies(cookies []*http.Cookie) {
+	u, _ := url.Parse(c.hub.URL)
+	c.http.Jar.SetCookies(u, cookies)
+}

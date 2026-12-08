@@ -193,6 +193,8 @@ func run(log *slog.Logger) error {
 		StagingDir:    cfg.BackupStagingDir,
 		At:            cfg.BackupAt,
 		MaxAge:        cfg.BackupMaxAge,
+		TestEvery:     cfg.BackupTestEvery,
+		HostFolders:   cfg.BackupHostFolders,
 	}, db, data, sec, dataCfg.Valkey, apps, problems, log)
 	if err != nil {
 		return err

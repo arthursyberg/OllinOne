@@ -45,6 +45,22 @@ or `/etc/hosts`). On a fresh Hub, first-run setup creates the first Admin.
   one snapshot. The Hub's own database and secrets key go in it too.
   Retention keeps 7 daily, 4 weekly and 12 monthly snapshots. With the key, the
   repository opens with plain restic (`restic -r <path> snapshots`).
+- **Backup Destinations** off the machine are added in the Hub (Backups):
+  an external drive or network share, and an S3-compatible bucket. Each is
+  its own restic repository with the same key, and each nightly backup runs
+  restic once per destination (see
+  `docs/adr/0010-each-backup-destination-gets-its-own-restic-run.md`). A
+  drive (found by its label in `/dev/disk/by-label`), an NFS or SMB share,
+  or a folder in `OLLINONE_BACKUP_HOST_FOLDERS` is mounted by Docker into a
+  volume made for each restic run and removed after it; restic writes to
+  `ollinone-backups/` there. A bucket is reached over Docker's default
+  bridge network, the only time the backup runner has a network. The SMB
+  password and the bucket's secret key are sealed with the Hub's secrets key
+  in its database. After the nightly backup, each destination not tested for
+  `OLLINONE_BACKUP_TEST_EVERY` gets `restic check` and a test restore of a
+  sampled App from its latest backup: its dumps load into a scratch database,
+  its secrets open, and its files restore into a scratch volume that restic
+  verifies.
 
 ## Settings
 
@@ -73,6 +89,9 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `OLLINONE_BACKUP_MAX_AGE` | `24h` | How long the Hub may go without a successful backup before it raises an Alert. |
 | `OLLINONE_USER_DELETION_GRACE` | `24h` | How long an Admin may undo a User Deletion before the User is erased and every App is told to erase their data. Keep it at 24h on a real Hub; tests shorten it. |
 | `OLLINONE_NOTICE_RETRY_MIN` | `30s` | How long the Hub waits before sending an App a notice it did not acknowledge again; the wait doubles at each failure, up to an hour. |
+| `OLLINONE_BACKUP_MAX_AGE` | `24h` | How long the Hub may go without a successful backup to a destination before it raises an Alert. |
+| `OLLINONE_BACKUP_TEST_EVERY` | `168h` | How often each Backup Destination is checked and test-restored from, after the nightly backup. |
+| `OLLINONE_BACKUP_HOST_FOLDERS` | `/media,/mnt` | Comma-separated folders of the machine in which an Admin may pick a folder (where a drive or share is already mounted) as a Backup Destination. |
 | `TZ` | *(UTC)* | The Hub's time zone, such as `America/Chicago`, for the nightly backup's time. |
 | `OLLINONE_CORE_DIR` | *(empty volume)* | Folder the Core installer leaves files in for the Hub, mounted read-only. If it holds `disk-recovery-key`, first-run setup adds that key to the Recovery Kit. A Core sets it to `/var/lib/ollinone/core`. |
 

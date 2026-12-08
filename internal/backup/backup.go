@@ -1,6 +1,9 @@
 // Package backup is the Hub's Backup module: every night it takes one
 // encrypted restic snapshot of everything the Hub holds, to the Hub's own
-// disk, and it restores a single App to a chosen backup.
+// disk and to each Backup Destination an Admin added (an external drive or
+// network share, and an S3-compatible bucket); every week it checks each
+// destination and test-restores a sampled App from it; and it restores a
+// single App to a chosen backup on the Hub's disk.
 //
 // A snapshot holds, as one point in time:
 //
@@ -15,10 +18,11 @@
 // staging area and file storage is taken after, in one restic run, so a
 // restore gets databases, files and secrets that belong together.
 //
-// restic runs in a short-lived container (see docker.go). Every snapshot
-// is encrypted with the backup key from the Recovery Kit. Retention keeps
-// 7 daily, 4 weekly and 12 monthly snapshots. Failures and a missed night
-// are Alerts.
+// restic runs in a short-lived container (see docker.go). Every snapshot,
+// wherever it goes, is encrypted with the backup key from the Recovery
+// Kit. Retention keeps 7 daily, 4 weekly and 12 monthly snapshots in each
+// destination. Failures, a missed night and failed test restores are
+// Alerts, one per destination.
 package backup
 
 import (
@@ -64,10 +68,17 @@ type Config struct {
 	// MaxAge is how long the Hub may go without a successful backup
 	// before it raises an Alert.
 	MaxAge time.Duration
+	// TestEvery is how often each destination is checked and
+	// test-restored from: after the nightly backup, once this long has
+	// passed since its last test.
+	TestEvery time.Duration
+	// ProbeTimeout is how long testing a destination waits for it to
+	// answer at all.
+	ProbeTimeout time.Duration
+	// HostFolders are the folders of the Core in which a folder
+	// destination (a drive or share already mounted there) may be.
+	HostFolders []string
 }
-
-// Repository names the restic repository on the Hub's own disk.
-const Repository = "hub-disk"
 
 // Kinds of backup, kept as snapshot tags.
 const (
@@ -125,6 +136,15 @@ func New(cfg Config, db *pgxpool.Pool, data *provisioner.Provisioner, sec *secre
 	if cfg.MaxAge <= 0 {
 		cfg.MaxAge = 24 * time.Hour
 	}
+	if cfg.TestEvery <= 0 {
+		cfg.TestEvery = 7 * 24 * time.Hour
+	}
+	if cfg.ProbeTimeout <= 0 {
+		cfg.ProbeTimeout = 90 * time.Second
+	}
+	if cfg.HostFolders == nil {
+		cfg.HostFolders = []string{"/media", "/mnt"}
+	}
 	key, err := LoadOrCreateKey(cfg.KeyFile)
 	if err != nil {
 		return nil, err
@@ -166,84 +186,126 @@ type appContents struct {
 
 // ensureStatus records that the Hub backs up to the repository from now
 // on, unless it already does.
-func (b *Backup) ensureStatus(ctx context.Context) error {
-	_, err := b.db.Exec(ctx, `INSERT INTO backup_status (repository) VALUES ($1) ON CONFLICT DO NOTHING`, Repository)
+func (b *Backup) ensureStatus(ctx context.Context, name string) error {
+	_, err := b.db.Exec(ctx, `INSERT INTO backup_status (repository) VALUES ($1) ON CONFLICT DO NOTHING`, name)
 	return err
 }
 
-// Take takes a backup of everything now, applies retention and returns
-// the new snapshot. Its outcome raises or clears the "backup failed"
-// Alert. It carries on even if ctx is cancelled once it starts.
+// Take takes a backup of everything now, to every destination, applies
+// retention there and returns the new snapshot on the Hub's disk. Each
+// destination's outcome raises or clears its own "backup failed" Alert,
+// and the error names every destination that failed. It carries on even
+// if ctx is cancelled once it starts.
 func (b *Backup) Take(ctx context.Context, kind string) (Snapshot, error) {
 	ctx = context.WithoutCancel(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err := b.ensureStatus(ctx); err != nil {
+	repos, err := b.repositories(ctx)
+	if err != nil {
 		return Snapshot{}, err
 	}
-	snap, err := b.take(ctx, kind)
-	b.record(ctx, snap.ID != "", err)
-	return snap, err
+	for _, r := range repos {
+		if err := b.ensureStatus(ctx, r.name); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	stage := filepath.Join(b.cfg.StagingDir, "snapshot")
+	defer os.RemoveAll(stage)
+	what, mounts, err := b.prepare(ctx, stage)
+	if err != nil {
+		for _, r := range repos {
+			b.record(ctx, r, false, err)
+		}
+		return Snapshot{}, err
+	}
+	var snap Snapshot
+	var failed []error
+	for _, r := range repos {
+		s, err := b.backupTo(ctx, r, kind, what, mounts)
+		err = r.redact(err)
+		b.record(ctx, r, s.ID != "", err)
+		if r.name == HubDisk {
+			snap = s
+		}
+		if err != nil {
+			failed = append(failed, fmt.Errorf("to %s: %w", r.label, err))
+		}
+	}
+	return snap, errors.Join(failed...)
 }
 
-// record keeps the outcome of a backup and raises or clears its Alerts.
-// taken says a snapshot was saved, even if a later step (retention) then
-// failed: that still counts as a backup, but the failure is an Alert.
-func (b *Backup) record(ctx context.Context, taken bool, failure error) {
+// record keeps the outcome of a backup to r and raises or clears its
+// Alerts. taken says a snapshot was saved, even if a later step
+// (retention) then failed: that still counts as a backup, but the failure
+// is an Alert.
+func (b *Backup) record(ctx context.Context, r repository, taken bool, failure error) {
 	var err error
 	if taken {
-		_, err = b.db.Exec(ctx, `UPDATE backup_status SET last_success_at = now() WHERE repository = $1`, Repository)
-		err = errors.Join(err, b.alerts.Clear(ctx, alerts.BackupOverdue, Repository))
+		_, err = b.db.Exec(ctx, `UPDATE backup_status SET last_success_at = now() WHERE repository = $1`, r.name)
+		err = errors.Join(err, b.alerts.Clear(ctx, alerts.BackupOverdue, r.name))
 	}
 	if failure == nil {
-		err = errors.Join(err, b.alerts.Clear(ctx, alerts.BackupFailed, Repository))
+		err = errors.Join(err, b.alerts.Clear(ctx, alerts.BackupFailed, r.name))
 	} else {
-		b.log.Error("backup failed", "repository", Repository, "err", failure)
+		b.log.Error("backup failed", "repository", r.name, "err", failure)
 		_, ferr := b.db.Exec(ctx, `UPDATE backup_status SET last_failure_at = now(), last_error = $2 WHERE repository = $1`,
-			Repository, failure.Error())
-		err = errors.Join(err, ferr, b.alerts.Raise(ctx, alerts.BackupFailed, Repository,
-			"The last backup to the Hub's disk failed: "+failure.Error()))
+			r.name, failure.Error())
+		err = errors.Join(err, ferr, b.alerts.Raise(ctx, alerts.BackupFailed, r.name,
+			"The last backup to "+r.label+" failed: "+failure.Error()))
 	}
 	if err != nil {
 		b.log.Error("recording a backup's outcome", "err", err)
 	}
 }
 
-func (b *Backup) take(ctx context.Context, kind string) (Snapshot, error) {
-	if err := b.openRepository(ctx); err != nil {
-		return Snapshot{}, err
-	}
-	stage := filepath.Join(b.cfg.StagingDir, "snapshot")
-	defer os.RemoveAll(stage)
+// prepare writes the dumps of every database into stage, and returns what
+// the snapshot holds and the mounts restic backs up.
+func (b *Backup) prepare(ctx context.Context, stage string) (contents, []volumeMount, error) {
 	if err := resetDir(stage); err != nil {
-		return Snapshot{}, err
+		return contents{}, nil, err
 	}
 	what, mounts, err := b.stage(ctx, stage)
 	if err != nil {
-		return Snapshot{}, err
+		return what, nil, err
 	}
 	stagingVolume, err := b.docker.hubVolume(ctx, b.cfg.StagingDir)
 	if err != nil {
-		return Snapshot{}, err
+		return what, nil, err
 	}
 	secretsVolume, err := b.docker.hubVolume(ctx, b.cfg.HubSecretsDir)
 	if err != nil {
-		return Snapshot{}, err
+		return what, nil, err
 	}
 	mounts = append([]volumeMount{
 		{Volume: stagingVolume, Subpath: "snapshot", Target: root, ReadOnly: true},
 		{Volume: secretsVolume, Target: root + "/hub/keys", ReadOnly: true},
 	}, mounts...)
+	return what, mounts, nil
+}
 
+// backupTo takes the snapshot of what is prepared to the repository r
+// and applies retention there.
+func (b *Backup) backupTo(ctx context.Context, r repository, kind string, what contents, mounts []volumeMount) (Snapshot, error) {
+	if r.broken != nil {
+		return Snapshot{}, r.broken
+	}
+	release, err := b.attach(ctx, r)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	defer release()
+	if err := b.openRepository(ctx, r); err != nil {
+		return Snapshot{}, err
+	}
 	args := []string{"backup", root, "--host", "ollinone", "--tag", "ollinone", "--tag", kind,
 		"--exclude", root + "/hub/keys/" + filepath.Base(b.cfg.KeyFile), "--json"}
 	for _, a := range what.Apps {
 		args = append(args, "--tag", "app="+a.ID)
 	}
-	if _, err := b.restic(ctx, mounts, "unlock"); err != nil {
+	if _, err := b.resticOn(ctx, r, mounts, "unlock"); err != nil {
 		return Snapshot{}, err
 	}
-	res, err := b.restic(ctx, mounts, args...)
+	res, err := b.resticOn(ctx, r, mounts, args...)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -259,7 +321,7 @@ func (b *Backup) take(ctx context.Context, kind string) (Snapshot, error) {
 		snap.Apps = append(snap.Apps, a.ID)
 	}
 	forget := append([]string{"forget", "--host", "ollinone", "--tag", "ollinone", "--group-by", "host", "--prune"}, retention...)
-	res, err = b.restic(ctx, nil, forget...)
+	res, err = b.resticOn(ctx, r, nil, forget...)
 	if err == nil {
 		err = res.err("forget")
 	}
@@ -269,19 +331,21 @@ func (b *Backup) take(ctx context.Context, kind string) (Snapshot, error) {
 	return snap, nil
 }
 
-// openRepository makes the repository on first use.
-func (b *Backup) openRepository(ctx context.Context) error {
-	if err := b.docker.ensureVolume(ctx, b.repositoryVolume()); err != nil {
-		return fmt.Errorf("backup: creating the repository's volume: %w", err)
-	}
-	res, err := b.restic(ctx, nil, "cat", "config")
+// openRepository makes the repository on the Hub's disk on first use.
+// Any other destination was made when it was added: if it is gone, the
+// drive, share or bucket was changed, which the Admin should know.
+func (b *Backup) openRepository(ctx context.Context, r repository) error {
+	res, err := b.resticOn(ctx, r, nil, "cat", "config")
 	if err != nil {
 		return err
 	}
 	if res.Code != resticNoRepository {
 		return res.err("opening the repository")
 	}
-	res, err = b.restic(ctx, nil, "init")
+	if r.name != HubDisk {
+		return fmt.Errorf("backup: %s holds no backups of this Hub any more (was it replaced or wiped?); add it again to start backing up there", r.label)
+	}
+	res, err = b.resticOn(ctx, r, nil, "init")
 	if err != nil {
 		return err
 	}
@@ -290,22 +354,29 @@ func (b *Backup) openRepository(ctx context.Context) error {
 
 func (b *Backup) repositoryVolume() string { return b.cfg.Instance + "-backups" }
 
-// restic runs a restic command on the repository, with the backup key and
-// the given extra mounts.
+// restic runs a restic command on the repository on the Hub's disk, with
+// the backup key and the given extra mounts.
 func (b *Backup) restic(ctx context.Context, mounts []volumeMount, args ...string) (resticResult, error) {
+	return b.resticOn(ctx, b.hubDisk(), mounts, args...)
+}
+
+// resticOn runs a restic command on the repository r, which must be
+// attached.
+func (b *Backup) resticOn(ctx context.Context, r repository, mounts []volumeMount, args ...string) (resticResult, error) {
 	secretsVolume, err := b.docker.hubVolume(ctx, b.cfg.HubSecretsDir)
 	if err != nil {
 		return resticResult{}, err
 	}
-	all := append([]volumeMount{
-		{Volume: b.repositoryVolume(), Target: repoMount},
-		{Volume: secretsVolume, Target: keysMount, ReadOnly: true},
-	}, mounts...)
-	env := []string{
-		"RESTIC_REPOSITORY=" + repoMount,
-		"RESTIC_PASSWORD_FILE=" + keysMount + "/" + filepath.Base(b.cfg.KeyFile),
+	all := []volumeMount{{Volume: secretsVolume, Target: keysMount, ReadOnly: true}}
+	if r.volume != "" {
+		all = append(all, volumeMount{Volume: r.volume, Target: repoMount})
 	}
-	return b.docker.runRestic(ctx, env, all, append([]string{"--no-cache"}, args...)...)
+	all = append(all, mounts...)
+	env := append([]string{
+		"RESTIC_REPOSITORY=" + r.location,
+		"RESTIC_PASSWORD_FILE=" + keysMount + "/" + filepath.Base(b.cfg.KeyFile),
+	}, r.env...)
+	return b.docker.runRestic(ctx, env, all, r.network, append([]string{"--no-cache"}, args...)...)
 }
 
 // stage writes the dumps of every database and the description of the
@@ -408,10 +479,16 @@ func (b *Backup) List(ctx context.Context) ([]Snapshot, error) {
 }
 
 func (b *Backup) list(ctx context.Context) ([]Snapshot, error) {
-	if err := b.docker.ensureVolume(ctx, b.repositoryVolume()); err != nil {
+	r := b.hubDisk()
+	if _, err := b.attach(ctx, r); err != nil {
 		return nil, err
 	}
-	res, err := b.restic(ctx, nil, "snapshots", "--host", "ollinone", "--tag", "ollinone", "--json")
+	return b.listOn(ctx, r)
+}
+
+// listOn lists the backups in the attached repository r, newest first.
+func (b *Backup) listOn(ctx context.Context, r repository) ([]Snapshot, error) {
+	res, err := b.resticOn(ctx, r, nil, "snapshots", "--host", "ollinone", "--tag", "ollinone", "--json")
 	if err != nil {
 		return nil, err
 	}
@@ -451,25 +528,41 @@ func parseSnapshots(out []byte) ([]Snapshot, error) {
 	return snaps, nil
 }
 
-// Status is how backing up has gone.
+// Status is how backing up to a destination, and test-restoring from it,
+// has gone.
 type Status struct {
 	LastSuccessAt *time.Time
 	LastFailureAt *time.Time
 	// LastError is why the last failure failed.
 	LastError string
+	// LastTestAt is when the destination was last checked and
+	// test-restored from; LastTestApp is the App (or "hub", for the Hub's
+	// own state) it restored, and LastTestError why the test failed, or
+	// empty when it passed.
+	LastTestAt    *time.Time
+	LastTestApp   string
+	LastTestError string
 }
 
 // Status returns how backing up to the Hub's disk has gone.
-func (b *Backup) Status(ctx context.Context) (Status, error) {
+func (b *Backup) Status(ctx context.Context) (Status, error) { return b.statusOf(ctx, HubDisk) }
+
+func (b *Backup) statusOf(ctx context.Context, name string) (Status, error) {
 	var s Status
-	var lastErr *string
-	err := b.db.QueryRow(ctx, `SELECT last_success_at, last_failure_at, last_error FROM backup_status WHERE repository = $1`,
-		Repository).Scan(&s.LastSuccessAt, &s.LastFailureAt, &lastErr)
+	var lastErr, testApp, testErr *string
+	err := b.db.QueryRow(ctx, `SELECT last_success_at, last_failure_at, last_error, last_test_at, last_test_app, last_test_error
+		FROM backup_status WHERE repository = $1`,
+		name).Scan(&s.LastSuccessAt, &s.LastFailureAt, &lastErr, &s.LastTestAt, &testApp, &testErr)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return s, err
 	}
-	if lastErr != nil {
-		s.LastError = *lastErr
+	for _, x := range []struct {
+		from *string
+		to   *string
+	}{{lastErr, &s.LastError}, {testApp, &s.LastTestApp}, {testErr, &s.LastTestError}} {
+		if x.from != nil {
+			*x.to = *x.from
+		}
 	}
 	return s, nil
 }

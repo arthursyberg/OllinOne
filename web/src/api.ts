@@ -99,6 +99,43 @@ export interface Backups {
   lastError: string;
 }
 
+export type DestinationKind = "hub-disk" | "folder" | "drive" | "nfs" | "smb" | "s3";
+
+// A place backups go: the Hub's disk, an external drive or share
+// ("external") or an S3-compatible bucket ("bucket"). Secrets are never
+// sent back; hasSecret says one is kept.
+export interface Destination {
+  name: "hub-disk" | "external" | "bucket";
+  kind: DestinationKind;
+  description: string;
+  path?: string;
+  label?: string;
+  filesystem?: string;
+  server?: string;
+  share?: string;
+  username?: string;
+  endpoint?: string;
+  bucket?: string;
+  prefix?: string;
+  region?: string;
+  accessKeyId?: string;
+  hasSecret: boolean;
+  addedAt: string | null;
+  lastSuccessAt: string | null;
+  lastFailureAt: string | null;
+  lastError: string;
+  lastTestAt: string | null;
+  lastTestApp: string;
+  lastTestError: string;
+}
+
+export interface TestRestoreResult {
+  destination: string;
+  app: string;
+  ok: boolean;
+  error?: string;
+}
+
 export interface Update {
   from: string;
   to: string;
@@ -358,6 +395,11 @@ export const api = {
   takeBackup: () => call<{ backup: Backup }>("POST", "/backups"),
   restoreApp: (backupId: string, appId: string) =>
     call<void>("POST", `/backups/${encodeURIComponent(backupId)}/restore`, { app: appId }),
+  destinations: () => call<{ destinations: Destination[]; filesystems: string[] }>("GET", "/backups/destinations"),
+  setDestination: (name: "external" | "bucket", settings: Record<string, string>) =>
+    call<void>("PUT", `/backups/destinations/${name}`, settings),
+  removeDestination: (name: string) => call<void>("DELETE", `/backups/destinations/${encodeURIComponent(name)}`),
+  testRestore: () => call<{ results: TestRestoreResult[] }>("POST", "/backups/test-restore"),
   recoveryKit: () => call<RecoveryKitStatus>("GET", "/recovery-kit"),
   recoveryKitSaved: (backupKey: string) => call<{ backupKeySaved: boolean }>("POST", "/recovery-kit/saved", { backupKey }),
   keptData: () => call<{ keptData: KeptData[] }>("GET", "/kept-data"),

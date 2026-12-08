@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -118,6 +119,13 @@ type config struct {
 	// App a notice it did not acknowledge again; the wait doubles at each
 	// failure, up to an hour.
 	NoticeRetryMin time.Duration
+	// OLLINONE_BACKUP_TEST_EVERY: how often each Backup Destination is
+	// checked and test-restored from, after the nightly backup.
+	BackupTestEvery time.Duration
+	// OLLINONE_BACKUP_HOST_FOLDERS: the folders of the Core (comma
+	// separated) in which an Admin may pick a folder as a Backup
+	// Destination, such as where a drive or share is already mounted.
+	BackupHostFolders []string
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -202,6 +210,17 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return c, errors.New("OLLINONE_NOTICE_RETRY_MIN is not a duration such as 30s")
 	}
 	c.NoticeRetryMin = retry
+	testEvery, err := time.ParseDuration(get("OLLINONE_BACKUP_TEST_EVERY", "168h"))
+	if err != nil || testEvery <= 0 {
+		return c, errors.New("OLLINONE_BACKUP_TEST_EVERY is not a duration such as 168h")
+	}
+	c.BackupTestEvery = testEvery
+	for _, f := range splitList(get("OLLINONE_BACKUP_HOST_FOLDERS", "/media,/mnt")) {
+		if !path.IsAbs(f) || path.Clean(f) != f || f == "/" {
+			return c, errors.New("OLLINONE_BACKUP_HOST_FOLDERS holds a folder that is not a full path, such as /mnt")
+		}
+		c.BackupHostFolders = append(c.BackupHostFolders, f)
+	}
 	for _, h := range c.HubHosts {
 		if net.ParseIP(h) == nil {
 			c.HubName = h

@@ -11,7 +11,6 @@ import (
 	"github.com/arthursyberg/OllinOne/test/integration/harness"
 )
 
-const notesURL = "https://notes." + harness.DefaultHost
 
 // follow sends GET rawURL and follows redirects, across the Hub and Apps,
 // until an answer is not a redirect. It returns that answer and its URL.

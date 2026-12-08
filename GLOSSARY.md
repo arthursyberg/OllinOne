@@ -12,6 +12,10 @@ _Avoid_: OS, base image, host
 The web app a **Core** serves, where **Users** sign in and an **Admin** manages **Apps**. One **Hub** serves one household or small team.
 _Avoid_: Dashboard, server, instance, tenant
 
+**Alert**:
+A problem with a **Hub** that an **Admin** should know about, such as an **App** that keeps failing its health check, a nearly full disk or a failed backup. Every **Alert** sits in one list in the **Hub**, and stays there until the problem is gone; the **Hub** sends no email.
+_Avoid_: Notification, warning, incident
+
 ## People
 
 **User**:

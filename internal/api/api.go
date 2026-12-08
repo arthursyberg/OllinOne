@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
@@ -31,6 +32,8 @@ type Deps struct {
 	// OIDC is the Hub's OpenID Connect Provider, served under
 	// oidcprovider.Path.
 	OIDC *oidcprovider.Provider
+	// Alerts is the list of Hub problems Admins see.
+	Alerts *alerts.Alerts
 	// Home defines the home network; Proxies says whose X-Forwarded-For
 	// to believe when telling where a request comes from.
 	Home    *homenet.Policy
@@ -50,6 +53,7 @@ func New(d Deps) http.Handler {
 	s.routesIdentity(mux)
 	s.routesApps(mux)
 	s.routesAppSignIn(mux)
+	s.routesRunning(mux)
 	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")
 	}))

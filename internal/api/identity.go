@@ -17,8 +17,9 @@ import (
 const sessionCookie = "ollinone_session"
 
 type userJSON struct {
-	Username string `json:"username"`
-	Role     string `json:"role"`
+	Username     string `json:"username"`
+	Role         string `json:"role"`
+	SecondFactor bool   `json:"secondFactor"`
 }
 
 type sessionJSON struct {
@@ -26,7 +27,7 @@ type sessionJSON struct {
 }
 
 func toSessionJSON(u identity.User) sessionJSON {
-	return sessionJSON{User: userJSON{Username: u.Username, Role: string(u.Role)}}
+	return sessionJSON{User: userJSON{Username: u.Username, Role: string(u.Role), SecondFactor: u.SecondFactor}}
 }
 
 func (s *server) routesIdentity(mux *http.ServeMux) {
@@ -36,6 +37,8 @@ func (s *server) routesIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+Prefix+"/session", s.signIn)
 	mux.HandleFunc("GET "+Prefix+"/session", s.signedIn(s.getSession))
 	mux.HandleFunc("DELETE "+Prefix+"/session", s.signOut)
+	s.routesUsers(mux)
+	s.routesMe(mux)
 }
 
 // homeOnly refuses requests that do not come from the home network.
@@ -71,6 +74,25 @@ func (s *server) signedIn(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
 	}
+}
+
+// adminOnly refuses requests from anyone but a signed-in Admin with
+// two-factor sign-in on. Every Admin-only endpoint is wrapped in it, so
+// the check holds on the server whatever the front end shows.
+func (s *server) adminOnly(next http.HandlerFunc) http.HandlerFunc {
+	return s.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		u := currentUser(r)
+		if u.Role != identity.RoleAdmin {
+			writeError(w, http.StatusForbidden, "admin_only", "only Admins can do this")
+			return
+		}
+		if !u.SecondFactor {
+			writeError(w, http.StatusForbidden, "second_factor_required",
+				"Admins must turn on two-factor sign-in before using Admin screens")
+			return
+		}
+		next(w, r)
+	})
 }
 
 // currentUser is the signed-in User of a request wrapped by signedIn.
@@ -141,7 +163,7 @@ func (s *server) completeSetup(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	session, err := s.Identity.CompleteSetup(r.Context(), in.SetupToken, in.RecoveryCode)
+	session, err := s.Identity.CompleteSetup(r.Context(), in.SetupToken, in.RecoveryCode, r.UserAgent())
 	if err != nil {
 		s.identityError(w, r, err)
 		return
@@ -150,18 +172,43 @@ func (s *server) completeSetup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toSessionJSON(session.User))
 }
 
+// signIn takes a username and password, plus "code" from the
+// authenticator app once the User has a second factor. An Admin who lost
+// their second factor sends the Recovery Kit's code as "recoveryCode"
+// instead; the answer then holds the replacement code in "recoveryKit".
 func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
-	var in credentials
+	var in struct {
+		credentials
+		Code         string `json:"code"`
+		RecoveryCode string `json:"recoveryCode"`
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	session, err := s.Identity.SignIn(r.Context(), in.Username, in.Password)
+	signed, err := s.Identity.SignIn(r.Context(), identity.Credentials{
+		Username:     in.Username,
+		Password:     in.Password,
+		Code:         in.Code,
+		RecoveryCode: in.RecoveryCode,
+		UserAgent:    r.UserAgent(),
+	})
 	if err != nil {
 		s.identityError(w, r, err)
 		return
 	}
-	setSessionCookie(w, session)
-	writeJSON(w, http.StatusOK, toSessionJSON(session.User))
+	setSessionCookie(w, signed.Session)
+	out := struct {
+		sessionJSON
+		RecoveryKit *recoveryKitJSON `json:"recoveryKit,omitempty"`
+	}{sessionJSON: toSessionJSON(signed.User)}
+	if signed.NewRecoveryCode != "" {
+		out.RecoveryKit = &recoveryKitJSON{RecoveryCode: signed.NewRecoveryCode}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type recoveryKitJSON struct {
+	RecoveryCode string `json:"recoveryCode"`
 }
 
 func (s *server) getSession(w http.ResponseWriter, r *http.Request) {
@@ -207,6 +254,26 @@ func (s *server) identityError(w http.ResponseWriter, r *http.Request, err error
 			"type the recovery code from your Recovery Kit to confirm you saved it")
 	case errors.Is(err, identity.ErrBadCredentials):
 		writeError(w, http.StatusUnauthorized, "bad_credentials", err.Error())
+	case errors.Is(err, identity.ErrSecondFactorRequired):
+		writeError(w, http.StatusUnauthorized, "second_factor_required", err.Error())
+	case errors.Is(err, identity.ErrBadSecondFactor):
+		writeError(w, http.StatusUnauthorized, "bad_second_factor", err.Error())
+	case errors.Is(err, identity.ErrTooManyAttempts):
+		writeError(w, http.StatusTooManyRequests, "too_many_attempts", err.Error())
+	case errors.Is(err, identity.ErrNoEnrollment):
+		writeError(w, http.StatusConflict, "no_enrollment", err.Error())
+	case errors.Is(err, identity.ErrSecondFactorRequiredForAdmins):
+		writeError(w, http.StatusConflict, "second_factor_required_for_admins", err.Error())
+	case errors.Is(err, identity.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "no such User, invite or session")
+	case errors.Is(err, identity.ErrInviteInvalid):
+		writeError(w, http.StatusGone, "invite_invalid", err.Error())
+	case errors.Is(err, identity.ErrResetInvalid):
+		writeError(w, http.StatusGone, "reset_invalid", err.Error())
+	case errors.Is(err, identity.ErrUsernameTaken):
+		writeError(w, http.StatusConflict, "username_taken", err.Error())
+	case errors.Is(err, identity.ErrLastAdmin):
+		writeError(w, http.StatusConflict, "last_admin", err.Error())
 	default:
 		s.internalError(w, r, err)
 	}

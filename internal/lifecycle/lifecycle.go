@@ -82,14 +82,14 @@ func (e *RefusedError) Error() string {
 
 // Lifecycle installs and lists Apps.
 type Lifecycle struct {
-	cfg     Config
-	db      *pgxpool.Pool
-	catalog *sources.Catalog
-	data    *provisioner.Provisioner
-	router  *router.Router
-	docker  *engine
-	log     *slog.Logger
-	probe   *http.Client
+	cfg    Config
+	db     *pgxpool.Pool
+	shop   *sources.Shop
+	data   *provisioner.Provisioner
+	router *router.Router
+	docker *engine
+	log    *slog.Logger
+	probe  *http.Client
 
 	// mu serialises installs and recovery, so the routes pushed to Caddy
 	// always match the apps table.
@@ -98,13 +98,10 @@ type Lifecycle struct {
 
 // New returns a Lifecycle. It talks to the Docker engine named by the
 // usual DOCKER_* environment variables.
-func New(cfg Config, db *pgxpool.Pool, catalog *sources.Catalog, data *provisioner.Provisioner, rt *router.Router, log *slog.Logger) (*Lifecycle, error) {
+func New(cfg Config, db *pgxpool.Pool, shop *sources.Shop, data *provisioner.Provisioner, rt *router.Router, log *slog.Logger) (*Lifecycle, error) {
 	docker, err := newEngine(cfg.Instance)
 	if err != nil {
 		return nil, err
-	}
-	if cfg.StartTimeout == 0 {
-		cfg.StartTimeout = 3 * time.Minute
 	}
 	pool := x509.NewCertPool()
 	if cfg.RootCA != nil {
@@ -123,7 +120,7 @@ func New(cfg Config, db *pgxpool.Pool, catalog *sources.Catalog, data *provision
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &Lifecycle{cfg: cfg, db: db, catalog: catalog, data: data, router: rt, docker: docker, log: log, probe: probe}, nil
+	return &Lifecycle{cfg: cfg, db: db, shop: shop, data: data, router: rt, docker: docker, log: log, probe: probe}, nil
 }
 
 // Close releases the Docker client.
@@ -151,11 +148,11 @@ func (l *Lifecycle) List(ctx context.Context) ([]App, error) {
 // ctx is cancelled after it starts, so a closed browser tab never leaves
 // half an App.
 func (l *Lifecycle) Install(ctx context.Context, appID string) (App, error) {
-	listing, err := l.catalog.Find(ctx, appID)
+	listing, problems, err := l.shop.Check(ctx, appID)
 	if err != nil {
 		return App{}, err
 	}
-	m, problems := apppackage.Check(listing.Package)
+	m := listing.Manifest
 	if len(problems) > 0 {
 		return App{}, &RefusedError{Problems: problems}
 	}

@@ -54,7 +54,7 @@ func toAppJSON(a lifecycle.App) appJSON {
 }
 
 func (s *server) getShop(w http.ResponseWriter, r *http.Request) {
-	listings, err := s.Catalog.List(r.Context())
+	listings, err := s.Shop.List(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -81,7 +81,7 @@ func (s *server) getShop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) refreshShop(w http.ResponseWriter, r *http.Request) {
-	if err := s.Catalog.Refresh(r.Context()); err != nil {
+	if err := s.Shop.Refresh(r.Context()); err != nil {
 		if s.Log != nil {
 			s.Log.Warn("refreshing Sources", "err", err)
 		}

@@ -78,14 +78,14 @@ func run(log *slog.Logger) error {
 	if cfg.CommunitySource != "" {
 		srcs = append(srcs, sources.Source{Name: sources.Community, URL: cfg.CommunitySource})
 	}
-	catalog := sources.New(srcs, cfg.SourcesCache, log)
+	shop := sources.New(srcs, cfg.SourcesCache, log)
 	apps, err := lifecycle.New(lifecycle.Config{
 		Instance:     cfg.Instance,
 		AppDomain:    cfg.AppDomain,
 		CaddyHTTPS:   cfg.CaddyHTTPS,
 		RootCA:       rootCA,
 		StartTimeout: cfg.AppStartTimeout,
-	}, db, catalog, provisioner.New(db, "postgres", 5432), rt, log)
+	}, db, shop, provisioner.New(db, "postgres", 5432), rt, log)
 	if err != nil {
 		return err
 	}
@@ -94,7 +94,7 @@ func run(log *slog.Logger) error {
 	handler := api.New(api.Deps{
 		Web:                 web.Dist(),
 		Identity:            identity.New(db),
-		Catalog:             catalog,
+		Shop:                shop,
 		Lifecycle:           apps,
 		Home:                home,
 		Proxies:             homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
@@ -116,7 +116,7 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("caddy configured")
 	go func() {
-		if err := catalog.Refresh(ctx); err != nil {
+		if err := shop.Refresh(ctx); err != nil {
 			log.Warn("fetching Sources", "err", err)
 		}
 	}()

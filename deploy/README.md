@@ -31,7 +31,9 @@ or `/etc/hosts`). On a fresh Hub, first-run setup creates the first Admin.
   Caddy issues the Hub's HTTPS certificate from that root, so devices trust
   the Hub by trusting the root.
 - **PostgreSQL** holds the Hub's own state and, in databases of their own,
-  every App's. Only the Hub's role may connect to the Hub's database.
+  every App's. It joins every App's network so Apps reach their own
+  databases; only the Hub's role may open the Hub's database, and only over
+  the socket the two share.
   Migrations in `internal/store/migrations` run on Hub start.
 
 ## Settings
@@ -43,7 +45,7 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 |---|---|---|
 | `OLLINONE_HUB_HOSTS` | `hub.home.arpa` | Comma-separated names or IP addresses the Hub is served at. Each gets a certificate from the Hub's CA. |
 | `OLLINONE_HOME_NETWORKS` | *(see below)* | Comma-separated CIDRs counted as the home network. |
-| `OLLINONE_DB_PASSWORD` | `hub` | Password of the Hub's PostgreSQL user (only reachable on the private network). |
+| `OLLINONE_DB_PASSWORD` | `hub` | Password of the Hub's PostgreSQL user. The Hub signs in over a Unix socket only it shares with PostgreSQL; `postgres/pg_hba.conf` refuses this user over the network, which every App can reach. |
 | `OLLINONE_HTTPS_PUBLISH` / `OLLINONE_HTTP_PUBLISH` | `443:443` / `80:80` | Docker port publishing for Caddy. |
 | `OLLINONE_HUB_IMAGE` | `ollinone/hub:dev` | Hub image to run. |
 | `OLLINONE_APP_DOMAIN` | first name in `OLLINONE_HUB_HOSTS` | Apps are served at `<app>.<domain>`. The names must resolve to this machine (a wildcard DNS entry for `*.<domain>` is easiest). |

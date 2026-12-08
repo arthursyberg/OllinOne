@@ -106,7 +106,7 @@ func TestAdminInstallsAnAppFromTheShop(t *testing.T) {
 	}
 	var who struct{ Database, User, AppURL string }
 	app.DoURL(http.MethodGet, wantURL+"/whoami", nil).JSON(t, &who)
-	if who.Database == "hub" || who.User == "hub" || !strings.HasPrefix(who.Database, "app_") {
+	if who.Database == "" || who.Database == "hub" || who.User == "hub" {
 		t.Fatalf("the App is connected as %+v, want its own database and role", who)
 	}
 	if who.AppURL != wantURL {
@@ -185,12 +185,20 @@ func TestAppsRunIsolatedAndOnlyBehindCaddy(t *testing.T) {
 	}
 
 	// Its credentials open only its own database.
-	for _, db := range []string{"hub", "postgres", "template1", "app_org_ollinone_fixture_other_main"} {
+	var otherDB struct{ Database string }
+	c.DoURL(http.MethodGet, otherURL+"/whoami", nil).JSON(t, &otherDB)
+	for _, db := range []string{"hub", "postgres", "template1", otherDB.Database} {
 		var res struct{ OK bool }
 		c.DoURL(http.MethodGet, notes+"/connect?database="+db, nil).JSON(t, &res)
 		if res.OK {
 			t.Errorf("the App's credentials open the %s database", db)
 		}
+	}
+	// Nor can it sign in as the Hub, even knowing the Hub's password.
+	var asHub struct{ OK bool }
+	c.DoURL(http.MethodGet, notes+"/connect?database=hub&user=hub&password=hub", nil).JSON(t, &asHub)
+	if asHub.OK {
+		t.Error("the App can sign in to PostgreSQL as the Hub")
 	}
 
 	// No App container publishes a port on the machine: Caddy is the only
@@ -260,6 +268,14 @@ func TestAFailedInstallLeavesNothingBehind(t *testing.T) {
 	out, err = exec.Command("docker", "network", "ls", "--quiet", "--filter", "label=ollinone.instance="+hub.Project()).Output()
 	if err != nil || strings.TrimSpace(string(out)) != "" {
 		t.Fatalf("App networks left on the machine: %q (%v)", out, err)
+	}
+	// Nor is the App's address routed: Caddy no longer serves it.
+	probe := &http.Client{Transport: hub.Transport(), Timeout: 10 * time.Second}
+	if resp, err := probe.Get("https://notes." + harness.DefaultHost + "/healthz"); err == nil {
+		resp.Body.Close()
+		if resp.StatusCode < 300 {
+			t.Fatalf("the failed App's address still answers: %s", resp.Status)
+		}
 	}
 
 	// A fixed version installs cleanly: same name, same address, and a new

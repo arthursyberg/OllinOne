@@ -24,8 +24,8 @@ type Deps struct {
 	// Web is the built front end, served for every non-API path.
 	Web      fs.FS
 	Identity *identity.Service
-	// Catalog is the Shop's view of the Sources; Lifecycle installs Apps.
-	Catalog   *sources.Catalog
+	// Shop lists the Sources' App Packages; Lifecycle installs Apps.
+	Shop      *sources.Shop
 	Lifecycle *lifecycle.Lifecycle
 	// Home defines the home network; Proxies says whose X-Forwarded-For
 	// to believe when telling where a request comes from.

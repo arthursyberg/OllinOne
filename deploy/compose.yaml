@@ -18,7 +18,8 @@ services:
       target: ${OLLINONE_HUB_BUILD_TARGET:-hub}
     restart: unless-stopped
     environment:
-      OLLINONE_DATABASE_URL: postgres://hub:${OLLINONE_DB_PASSWORD:-hub}@postgres:5432/hub?sslmode=disable
+      # Over the socket: the Hub's role may not connect over the network.
+      OLLINONE_DATABASE_URL: postgres://hub:${OLLINONE_DB_PASSWORD:-hub}@/hub?host=/run/postgresql&sslmode=disable
       OLLINONE_HUB_HOSTS: ${OLLINONE_HUB_HOSTS:-hub.home.arpa}
       OLLINONE_HOME_NETWORKS: ${OLLINONE_HOME_NETWORKS:-}
       OLLINONE_CADDY_ADMIN: /run/caddy-admin/admin.sock
@@ -37,6 +38,7 @@ services:
     volumes:
       - pki:/pki
       - caddy-admin:/run/caddy-admin
+      - postgres-socket:/run/postgresql
       - ${OLLINONE_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       # Files the Core installer leaves for the Hub, such as the disk
       # recovery key. A Core sets OLLINONE_CORE_DIR to /var/lib/ollinone/core;
@@ -54,8 +56,13 @@ services:
       POSTGRES_USER: hub
       POSTGRES_PASSWORD: ${OLLINONE_DB_PASSWORD:-hub}
       POSTGRES_DB: hub
+    # pg_hba.conf keeps the Hub's role off the network: PostgreSQL joins
+    # every App's network so Apps can reach their own databases.
+    command: ["postgres", "-c", "hba_file=/etc/ollinone/pg_hba.conf"]
     volumes:
       - postgres:/var/lib/postgresql/data
+      - ./postgres/pg_hba.conf:/etc/ollinone/pg_hba.conf:ro
+      - postgres-socket:/var/run/postgresql
     networks: [hub]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U hub -d hub"]
@@ -88,6 +95,7 @@ volumes:
   core: {}
   pki: {}
   caddy-admin: {}
+  postgres-socket: {}
   postgres: {}
   caddy-data: {}
   caddy-config: {}

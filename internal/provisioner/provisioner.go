@@ -184,14 +184,17 @@ func (p *Provisioner) PendingApps(ctx context.Context) ([]string, error) {
 const maxIdent = 63
 
 // names derives the database and role name of an App's database. Both are
-// the same: app_<app id>_<name>, shortened with a hash when too long.
+// the same: app_<app id>_<name>_<hash>, readable but made unique by a hash
+// of the exact id and name (org.a-b and org.a.b would otherwise meet), and
+// shortened to fit PostgreSQL's limit.
 func names(appID, name string) (database, role string) {
+	sum := sha256.Sum256([]byte(appID + "\x00" + name))
+	suffix := "_" + hex.EncodeToString(sum[:5])
 	n := "app_" + strings.NewReplacer(".", "_", "-", "_").Replace(appID+"_"+name)
-	if len(n) > maxIdent {
-		sum := sha256.Sum256([]byte(appID + "\x00" + name))
-		n = n[:maxIdent-9] + "_" + hex.EncodeToString(sum[:4])
+	if len(n) > maxIdent-len(suffix) {
+		n = n[:maxIdent-len(suffix)]
 	}
-	return n, n
+	return n + suffix, n + suffix
 }
 
 func envName(name string) string {

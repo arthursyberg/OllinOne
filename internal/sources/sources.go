@@ -57,15 +57,15 @@ type Source struct {
 type Listing struct {
 	Source   Name
 	Manifest *apppackage.Manifest
-	// Package is the App Package's files, for the checker.
-	Package apppackage.Package
+	// pkg is the App Package's files, for the checker.
+	pkg apppackage.Package
 }
 
 // ErrNotListed means no Source lists the App.
 var ErrNotListed = errors.New("sources: no Source lists this App")
 
-// Catalog is the Shop's view of the Sources.
-type Catalog struct {
+// Shop is the Shop's view of the Sources: the App Packages they list.
+type Shop struct {
 	sources  []Source
 	cacheDir string
 	log      *slog.Logger
@@ -77,22 +77,26 @@ type Catalog struct {
 	dirs map[Name]string
 }
 
-// New returns a Catalog of sources, cached under cacheDir. Official
-// Sources should come first.
-func New(srcs []Source, cacheDir string, log *slog.Logger) *Catalog {
-	return &Catalog{sources: srcs, cacheDir: cacheDir, log: log, dirs: map[Name]string{}}
+// New returns a Shop of sources, cached under cacheDir. Official Sources
+// should come first.
+func New(srcs []Source, cacheDir string, log *slog.Logger) *Shop {
+	return &Shop{sources: srcs, cacheDir: cacheDir, log: log, dirs: map[Name]string{}}
 }
 
 // Refresh fetches every Source again and replaces the listings. A Source
 // that cannot be fetched keeps its previous listings and makes Refresh
 // return an error.
-func (c *Catalog) Refresh(ctx context.Context) error {
+func (c *Shop) Refresh(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.refreshLocked(ctx)
 }
 
-func (c *Catalog) refreshLocked(ctx context.Context) error {
+func (c *Shop) refreshLocked(ctx context.Context) error {
+	if !c.loaded {
+		// Clones left by an earlier run of the Hub.
+		_ = os.RemoveAll(c.cacheDir)
+	}
 	if err := os.MkdirAll(c.cacheDir, 0o700); err != nil {
 		return fmt.Errorf("sources: %w", err)
 	}
@@ -128,7 +132,7 @@ func (c *Catalog) refreshLocked(ctx context.Context) error {
 
 // List returns every App the Sources list, fetching them first if they
 // have never been fetched.
-func (c *Catalog) List(ctx context.Context) ([]Listing, error) {
+func (c *Shop) List(ctx context.Context) ([]Listing, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.loaded {
@@ -139,18 +143,27 @@ func (c *Catalog) List(ctx context.Context) ([]Listing, error) {
 	return append([]Listing(nil), c.entries...), nil
 }
 
-// Find returns the listing of the App with the given id.
-func (c *Catalog) Find(ctx context.Context, appID string) (Listing, error) {
-	all, err := c.List(ctx)
-	if err != nil {
-		return Listing{}, err
-	}
-	for _, l := range all {
-		if l.Manifest.ID == appID {
-			return l, nil
+// Check returns the listing of the App with the given id and what the
+// checker finds wrong with its package. It holds the Shop while it reads
+// the package, so a refresh cannot remove the files from under it.
+func (c *Shop) Check(ctx context.Context, appID string) (Listing, []apppackage.Problem, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.loaded {
+		if err := c.refreshLocked(ctx); err != nil && len(c.entries) == 0 {
+			return Listing{}, nil, err
 		}
 	}
-	return Listing{}, ErrNotListed
+	for _, l := range c.entries {
+		if l.Manifest.ID == appID {
+			m, problems := apppackage.Check(l.pkg)
+			if m != nil {
+				l.Manifest = m
+			}
+			return l, problems, nil
+		}
+	}
+	return Listing{}, nil, ErrNotListed
 }
 
 // clone fetches the latest commit of url's default branch into dir.
@@ -225,7 +238,7 @@ func read(name Name, repo string, log *slog.Logger) []Listing {
 			}
 			continue
 		}
-		out = append(out, Listing{Source: name, Manifest: m, Package: pkg})
+		out = append(out, Listing{Source: name, Manifest: m, pkg: pkg})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Manifest.Name < out[j].Manifest.Name })
 	return out

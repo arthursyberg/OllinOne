@@ -10,7 +10,7 @@
 //	GET  /whoami               the database and role it is connected as
 //	GET  /sandbox              its addresses, uid, capabilities, no_new_privs, and whether / is writable
 //	GET  /reach?addr=host:port whether it can open a TCP connection there
-//	GET  /connect?database=x   whether its credentials open another database
+//	GET  /connect?database=x   whether its credentials (or &user=&password=) open a database
 //
 // With FIXTURE_MODE=crash it writes a note and exits at start, never
 // passing its health check.
@@ -128,7 +128,11 @@ func main() {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		cfg.Database = r.URL.Query().Get("database")
+		q := r.URL.Query()
+		cfg.Database = q.Get("database")
+		if q.Has("user") {
+			cfg.User, cfg.Password = q.Get("user"), q.Get("password")
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		conn, err := pgx.ConnectConfig(ctx, cfg)

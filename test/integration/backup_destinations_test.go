@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -85,18 +86,28 @@ func s3Server(t *testing.T, project string) string {
 	// The bucket "hub" is made first, as an Admin makes theirs with the
 	// provider: a top-level folder is a bucket.
 	out, err := exec.Command("docker", "run", "-d", "--label", "ollinone.instance="+project, "--entrypoint", "sh", rcloneImage,
-		"-c", "mkdir -p /data/hub && exec rclone serve s3 --auth-key testkey,testsecret123 --addr :9000 /data").CombinedOutput()
+		"-c", "mkdir -p /data/hub && exec rclone serve s3 --auth-key testkey,testsecret123 --addr :9000 /data").Output()
 	if err != nil {
-		t.Fatalf("starting the S3 server: %v %s", err, out)
+		// Only standard output is the container's id: a pull's progress
+		// goes to standard error.
+		t.Fatalf("starting the S3 server: %v %s", err, stderrOf(err))
 	}
 	id := strings.TrimSpace(string(out))
 	t.Cleanup(func() { exec.Command("docker", "rm", "-f", id).Run() })
-	out, err = exec.Command("docker", "inspect", "-f", "{{.NetworkSettings.Networks.bridge.IPAddress}}", id).CombinedOutput()
+	out, err = exec.Command("docker", "inspect", "-f", "{{.NetworkSettings.Networks.bridge.IPAddress}}", id).Output()
 	ip := strings.TrimSpace(string(out))
 	if err != nil || ip == "" {
-		t.Fatalf("the S3 server's address: %v %s", err, out)
+		t.Fatalf("the S3 server's address: %v %s %s", err, out, stderrOf(err))
 	}
 	return "http://" + ip + ":9000"
+}
+
+func stderrOf(err error) string {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return string(exit.Stderr)
+	}
+	return ""
 }
 
 func TestBackupsGoOffTheMachineAndAreTestRestored(t *testing.T) {

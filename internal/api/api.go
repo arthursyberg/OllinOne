@@ -12,6 +12,7 @@ import (
 	"net/url"
 
 	"github.com/arthursyberg/OllinOne/internal/alerts"
+	"github.com/arthursyberg/OllinOne/internal/backup"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
@@ -47,6 +48,9 @@ type Deps struct {
 	Pairing *pairing.Pairing
 	// Alerts is the list of Hub problems Admins see.
 	Alerts *alerts.Alerts
+	// Backup takes and restores backups and holds the backup key for the
+	// Recovery Kit. Nil leaves backups out of the API.
+	Backup *backup.Backup
 	// Home defines the home network; Proxies says whose X-Forwarded-For
 	// to believe when telling where a request comes from.
 	Home    *homenet.Policy
@@ -83,6 +87,7 @@ func New(d Deps) http.Handler {
 	s.routesUpdates(mux)
 	s.routesUninstall(mux)
 	s.routesRemoteAccess(mux)
+	s.routesBackups(mux)
 	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")
 	}))

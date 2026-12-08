@@ -20,6 +20,7 @@ type setupStarted struct {
 	SetupToken  string `json:"setupToken"`
 	RecoveryKit struct {
 		RecoveryCode string `json:"recoveryCode"`
+		BackupKey    string `json:"backupKey"`
 	} `json:"recoveryKit"`
 }
 

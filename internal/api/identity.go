@@ -132,6 +132,9 @@ func (s *server) startSetup(w http.ResponseWriter, r *http.Request) {
 	if key := s.diskRecoveryKey(r); key != "" {
 		kit["diskRecoveryKey"] = key
 	}
+	if s.Backup != nil {
+		kit["backupKey"] = s.Backup.Key()
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"setupToken":  p.Token,
 		"recoveryKit": kit,
@@ -167,6 +170,12 @@ func (s *server) completeSetup(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.identityError(w, r, err)
 		return
+	}
+	// The Admin confirmed saving the whole Kit, backup key included.
+	if s.Backup != nil {
+		if err := s.Backup.MarkKeySaved(r.Context()); err != nil && s.Log != nil {
+			s.Log.Error("recording the saved backup key", "err", err)
+		}
 	}
 	setSessionCookie(w, session)
 	writeJSON(w, http.StatusOK, toSessionJSON(session.User))

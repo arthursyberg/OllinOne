@@ -20,6 +20,9 @@ type AppData struct {
 	Postgres []PostgresDB
 	Redis    []RedisDB
 	Storage  []StorageArea
+	// DataVersion is the shape of the data, or 0 when the Hub has none
+	// recorded.
+	DataVersion apppackage.DataVersion
 }
 
 // PostgresDB is one of an App's PostgreSQL databases.
@@ -103,6 +106,9 @@ func (p *Provisioner) Inventory(ctx context.Context) ([]AppData, error) {
 
 	out := make([]AppData, 0, len(byID))
 	for _, a := range byID {
+		if a.DataVersion, err = p.DataVersion(ctx, a.AppID); err != nil {
+			return nil, err
+		}
 		out = append(out, *a)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AppID < out[j].AppID })

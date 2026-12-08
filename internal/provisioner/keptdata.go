@@ -35,6 +35,9 @@ func (p *Provisioner) Purge(ctx context.Context, appID string) error {
 		// Purge, or a reinstall, still finds them.
 		return errors.Join(errs...)
 	}
+	if err := p.forgetDataVersion(ctx, appID); err != nil {
+		return err
+	}
 	return p.cfg.Secrets.Purge(ctx, appID)
 }
 

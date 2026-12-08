@@ -12,6 +12,8 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/arthursyberg/OllinOne/internal/notices"
+	"github.com/arthursyberg/OllinOne/internal/provisioner"
+	"github.com/arthursyberg/OllinOne/pkg/apppackage"
 )
 
 // ErrInstalling means the App is being installed, so its App Data cannot
@@ -24,8 +26,11 @@ var ErrInstalling = errors.New("lifecycle: the App is being installed")
 // left (database passwords included), its containers are given those
 // secrets, and it is started again unless an Admin had stopped it. The
 // App Data of an Uninstalled App stays closed until it is installed.
+// dataVersion is the data version of what restore puts back, or 0 if
+// unknown: data newer than the installed version can read is refused
+// with a *provisioner.DataTooNewError before anything changes.
 // Every restore ends by replaying the deleted-User list to the App.
-func (l *Lifecycle) RestoreData(ctx context.Context, appID string, restore func(context.Context) error) error {
+func (l *Lifecycle) RestoreData(ctx context.Context, appID string, dataVersion apppackage.DataVersion, restore func(context.Context) error) error {
 	ctx = context.WithoutCancel(ctx)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -47,6 +52,11 @@ func (l *Lifecycle) RestoreData(ctx context.Context, appID string, restore func(
 	a, err := l.installed(ctx, appID)
 	if err != nil {
 		return err
+	}
+	if m, err := l.Manifest(ctx, appID); err != nil {
+		return err
+	} else if m != nil && dataVersion > m.DataVersion {
+		return &provisioner.DataTooNewError{Kept: dataVersion, Wanted: m.DataVersion}
 	}
 	// Recorded as stopped first, so Watch does not take the pause for a
 	// problem.

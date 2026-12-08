@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -122,10 +123,12 @@ func (b *Backup) testRepositoryRestore(ctx context.Context, r repository) (strin
 	if err != nil {
 		return "", err
 	}
-	if len(snaps) == 0 {
+	// The latest backup of everything: a PreUpdate backup holds one App.
+	i := slices.IndexFunc(snaps, func(s Snapshot) bool { return s.Kind != PreUpdate })
+	if i < 0 {
 		return "", nil
 	}
-	latest := snaps[0]
+	latest := snaps[i]
 	app := HubState
 	if len(latest.Apps) > 0 {
 		app = latest.Apps[rand.IntN(len(latest.Apps))]

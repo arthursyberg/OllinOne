@@ -88,7 +88,7 @@ export interface RecoveryKitStatus {
 export interface Backup {
   id: string;
   takenAt: string;
-  kind: "nightly" | "on-demand";
+  kind: "nightly" | "on-demand" | "pre-update";
   apps: string[];
 }
 
@@ -263,6 +263,26 @@ export interface AppStatus extends InstalledApp {
   healthDetail?: string;
   restarts: number;
   dataBytes: number;
+  update: AppUpdate | null;
+  rollback: AppRollback | null;
+}
+
+// AppUpdate is a newer version of an installed App, waiting for an
+// Admin's approval.
+export interface AppUpdate {
+  appId: string;
+  name: string;
+  from: string;
+  version: string;
+  changes: string;
+  source: string;
+}
+
+// AppRollback is what rolling an App's last update back returns it to.
+export interface AppRollback {
+  version: string;
+  backup: string;
+  updatedAt: string;
 }
 
 export interface LogLine {
@@ -384,6 +404,10 @@ export const api = {
   appSignIn: (request: string) => call<{ redirect: string }>("POST", "/app-sign-in", { request }),
   install: (appId: string, settings: SettingValues = {}) =>
     call<{ app: InstalledApp }>("POST", "/apps", { appId, settings }),
+  appUpdates: () => call<{ updates: AppUpdate[] }>("GET", "/apps/updates"),
+  updateApp: (id: string, version: string) =>
+    call<{ app: InstalledApp; backup: string }>("POST", `/apps/${encodeURIComponent(id)}/update`, { version }),
+  rollBackApp: (id: string) => call<{ app: InstalledApp }>("POST", `/apps/${encodeURIComponent(id)}/rollback`),
   appStatus: (id: string) => call<{ app: AppStatus }>("GET", `/apps/${encodeURIComponent(id)}`),
   appAction: (id: string, action: "stop" | "start" | "restart") =>
     call<{ app: AppStatus }>("POST", `/apps/${encodeURIComponent(id)}/${action}`),

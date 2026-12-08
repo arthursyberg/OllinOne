@@ -91,6 +91,8 @@ jobs:
       - name: Install, boot and reboot
         run: sudo WORK="$RUNNER_TEMP/e2e" core/test/e2e/run.sh out/ollinone-installer.iso
       - if: always()
+        run: sudo chmod -R a+rX "$RUNNER_TEMP/e2e" || true
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-logs

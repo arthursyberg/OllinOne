@@ -132,17 +132,13 @@ func (l *Lifecycle) swap(ctx context.Context, a installedApp, m *apppackage.Mani
 	if err := l.data.Keep(ctx, m.ID); err != nil {
 		return err
 	}
-	env := append(data.Env, "OLLINONE_APP_URL=https://"+host)
+	env := append(data.Env, "OLLINONE_APP_URL="+l.appURL(host))
 	for _, s := range settings {
 		env = append(env, s.Key+"="+s.Value)
 	}
-	redirects := make([]string, 0, len(m.OIDC.RedirectPaths))
-	for _, p := range m.OIDC.RedirectPaths {
-		redirects = append(redirects, "https://"+host+p)
-	}
 	// Registering again keeps the client's tokens, so Users and phones
 	// stay signed in; only its secret is new.
-	creds, err := l.clients.Register(ctx, m.ID, redirects)
+	creds, err := l.clients.Register(ctx, m.ID, l.redirectURIs(host, m.OIDC.RedirectPaths))
 	if err != nil {
 		return err
 	}
@@ -162,7 +158,7 @@ func (l *Lifecycle) swap(ctx context.Context, a installedApp, m *apppackage.Mani
 		m.ID, m.Version, m.Name, host, upstream, m.Web.HealthCheck, m.SisterApp, manifest); err != nil {
 		return err
 	}
-	createErr := l.docker.createApp(ctx, m, env, data.Volumes)
+	createErr := l.docker.createApp(ctx, m, env, data.Volumes, l.caddyAliases())
 	// Once it has started, the version may have moved the data on.
 	if err := l.data.RaiseDataVersion(ctx, m.ID, m.DataVersion); err != nil {
 		return errors.Join(createErr, err)

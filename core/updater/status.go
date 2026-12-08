@@ -21,6 +21,20 @@ type Status struct {
 	History []Update `json:"history"`
 	// RolledBack lists versions this Core rolled back and will not try again.
 	RolledBack []string `json:"rolledBack,omitempty"`
+	// Pending is an update under way, or one a power cut or shutdown
+	// interrupted, which the next Run finishes.
+	Pending *Pending `json:"pending,omitempty"`
+}
+
+// Pending is an update not yet settled.
+type Pending struct {
+	From      Release   `json:"from"`
+	To        Release   `json:"to"`
+	StartedAt time.Time `json:"startedAt"`
+	// RollingBack: To failed to start, for Reason, and From is being
+	// started again.
+	RollingBack bool   `json:"rollingBack,omitempty"`
+	Reason      string `json:"reason,omitempty"`
 }
 
 // Update is one attempt to move to a Release.

@@ -96,10 +96,13 @@ func (s *Service) Dismiss(ctx context.Context, id, by string) error {
 
 func (s *Service) raised(ctx context.Context) ([]Alert, error) {
 	var all []Alert
-	for _, src := range s.sources {
+	for i, src := range s.sources {
 		as, err := src.Alerts(ctx)
 		if err != nil {
-			return nil, err
+			// One broken Source must not hide the others' Alerts.
+			all = append(all, Alert{ID: fmt.Sprintf("source-%d-failed", i), Kind: "alerts_unavailable",
+				Title: "Some problems could not be checked", Detail: err.Error(), RaisedAt: time.Now()})
+			continue
 		}
 		all = append(all, as...)
 	}

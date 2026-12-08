@@ -53,7 +53,8 @@ which restarts the machine at 04:00 when an update needs it.
 
 Everything else is a **Release**: the Hub's, PostgreSQL's and Caddy's
 images, pinned by digest, published by OllinOne as a small signed JSON
-document. Every night between 02:00 and 02:45, `ollinone-update.timer` runs
+document. Every night between 02:00 and 02:45, and five minutes after
+every start, `ollinone-update.timer` runs
 `ollinone-update` (`updater/`, ADR 0008), which:
 
 1. fetches the newest Release and its signature from `OLLINONE_RELEASE_URL`
@@ -69,6 +70,11 @@ document. Every night between 02:00 and 02:45, `ollinone-update.timer` runs
 4. if the containers are not healthy within five minutes, puts the previous
    `release.env` back, restores the saved database, starts the previous
    Release again and remembers not to try that version again.
+
+Before swapping it marks the update as pending in the status file, so if
+the Core loses power or shuts down mid-update, the run after the next start
+finishes it: it checks the new Release's health again and rolls back if
+needed, without saving the database again over the good copy.
 
 It records the outcome in `/var/lib/ollinone/core/updates.json`, which the
 Hub reads to show Admins the running Release and the update history, and to

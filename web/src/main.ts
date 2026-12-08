@@ -381,7 +381,7 @@ async function showUpdates(user: User) {
   const name = (v: string) => (v ? `OllinOne ${v}` : "as installed");
   const check = u.checkedAt
     ? `Last checked for updates ${when(u.checkedAt)}${u.checkError ? `: ${u.checkError}` : "."}`
-    : "The server has not checked for updates yet.";
+    : "The Core has not checked for updates yet.";
   show(
     nav(user, "updates"),
     h("h2", {}, "Updates"),
@@ -389,8 +389,8 @@ async function showUpdates(user: User) {
     h(
       "p",
       {},
-      "The server installs OllinOne updates by itself every night, and rolls an update back if the Hub does not start properly with it. " +
-        "Security updates of the operating system install by themselves too. Checking for updates is the only time the server contacts OllinOne, and it sends nothing about you.",
+      "The Core installs OllinOne updates by itself every night, and rolls an update back if the Hub does not start properly with it. " +
+        "Debian security updates install by themselves too. Checking for updates is the only time the Core contacts OllinOne, and it sends nothing about you.",
     ),
     h("p", { class: u.checkError ? "error" : "" }, check),
     h("h2", {}, "History"),

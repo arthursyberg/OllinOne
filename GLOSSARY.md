@@ -16,6 +16,10 @@ _Avoid_: Dashboard, server, instance, tenant
 A numbered version of everything a **Core** runs besides Debian: the **Hub** and the services it needs, published and signed by OllinOne. A **Core** moves to a newer **Release** by itself and goes back to the previous one if the new one fails to start.
 _Avoid_: Version bundle, platform version, Core version
 
+**Alert**:
+A problem on a **Hub** that an **Admin** should know about, such as a failed backup or a **Release** that was rolled back. **Admins** see every Alert in one list in the **Hub** until they dismiss it; the **Hub** sends no email.
+_Avoid_: Notification, warning, incident
+
 ## People
 
 **User**:

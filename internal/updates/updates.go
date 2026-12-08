@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/arthursyberg/OllinOne/internal/alerts"
@@ -80,12 +81,12 @@ func (r Reader) Alerts(context.Context) ([]alerts.Alert, error) {
 			a.Detail = "The Hub is running " + releaseName(u.From) + " again, with its data as it was before the update. The Core will not try " + u.To + " again and will update when a newer release is out. What went wrong: " + u.Reason
 		case "rollback-failed":
 			a.Title = fmt.Sprintf("Update to OllinOne %s failed and could not be rolled back", u.To)
-			a.Detail = "Some of the Hub's services may not be running. Restarting the server starts the release it last ran. What went wrong: " + u.Reason
+			a.Detail = "Some of the Hub's services may not be running. Restarting the Core starts the release it last ran. What went wrong: " + u.Reason
 		default:
 			continue
 		}
 		a.ID = fmt.Sprintf("update-%s-%d", u.To, u.StartedAt.Unix())
-		a.Kind = "update_" + u.Outcome
+		a.Kind = strings.ReplaceAll("update_"+u.Outcome, "-", "_")
 		a.RaisedAt = u.FinishedAt
 		out = append(out, a)
 	}

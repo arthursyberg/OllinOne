@@ -76,6 +76,9 @@ type fakePlatform struct {
 	saved          int
 	restored       int
 	rollbackBroken bool
+	// cut, if set, is called as Start or Rollback begins: the Core
+	// shutting down mid-update.
+	cutStart, cutRollback func()
 }
 
 func newFakePlatform() *fakePlatform {
@@ -94,15 +97,23 @@ func (f *fakePlatform) Pull(_ context.Context, images map[string]string) error {
 
 func (f *fakePlatform) SaveHubDatabase(context.Context) error { f.saved++; return nil }
 
-func (f *fakePlatform) Start(_ context.Context, images map[string]string) error {
+func (f *fakePlatform) Start(ctx context.Context, images map[string]string) error {
 	f.running = images
+	if f.cutStart != nil {
+		f.cutStart()
+		return ctx.Err()
+	}
 	if f.broken[images["hub"]] {
 		return errors.New("container ollinone-hub-1 exited (1)")
 	}
 	return nil
 }
 
-func (f *fakePlatform) Rollback(_ context.Context, images map[string]string) error {
+func (f *fakePlatform) Rollback(ctx context.Context, images map[string]string) error {
+	if f.cutRollback != nil {
+		f.cutRollback()
+		return ctx.Err()
+	}
 	if f.rollbackBroken {
 		return errors.New("postgres did not start")
 	}
@@ -337,10 +348,76 @@ func TestUpdatesAreOffUntilAReleaseAddressAndKeyAreSet(t *testing.T) {
 	f := newFixture(t)
 	u := f.updater()
 	u.ReleaseURL, u.ReleaseKey = "", nil
-	if err := u.Run(context.Background()); err == nil {
-		t.Fatal("Run succeeded without a release address")
+	if err := u.Run(context.Background()); err != nil {
+		t.Fatalf("Run failed without a release address, which is how Cores are built for now: %v", err)
+	}
+	if len(f.platform.pulled) != 0 {
+		t.Error("pulled images without a release address")
 	}
 	if s := f.status(t); !strings.Contains(s.CheckError, "not set up") {
 		t.Errorf("check error = %q, want it to say updates are not set up", s.CheckError)
+	}
+}
+
+func TestAnUpdateCutShortWhileStartingIsFinishedByTheNextRun(t *testing.T) {
+	f := newFixture(t)
+	f.pub.publish(t, "1.0.0", map[string]string{"hub": hubV1})
+	f.run(t)
+	f.pub.publish(t, "1.1.0", map[string]string{"hub": hubV2})
+	f.platform.broken[hubV2] = true
+	ctx, cancel := context.WithCancel(context.Background())
+	f.platform.cutStart = cancel
+	if err := f.updater().Run(ctx); err == nil {
+		t.Fatal("an interrupted update reported success")
+	}
+	if s := f.status(t); len(s.History) != 1 || s.Pending == nil {
+		t.Fatalf("status = %+v, want 1.1.0 pending", s)
+	}
+
+	f.platform.cutStart = nil
+	f.run(t)
+
+	if got := f.platform.running["hub"]; got != hubV1 {
+		t.Errorf("running hub = %q, want 1.0.0's back: 1.1.0 never got healthy", got)
+	}
+	s := f.status(t)
+	if s.Pending != nil || s.Release != "1.0.0" || s.History[0].Outcome != OutcomeRolledBack || s.History[0].To != "1.1.0" {
+		t.Errorf("status = %+v, want 1.1.0 rolled back", s)
+	}
+	if f.platform.saved != 2 || f.platform.restored != 1 {
+		t.Errorf("database saved %d, restored %d times; want 2 and 1 (no new save over the good one)", f.platform.saved, f.platform.restored)
+	}
+}
+
+func TestARollbackCutShortIsFinishedByTheNextRun(t *testing.T) {
+	f := newFixture(t)
+	f.pub.publish(t, "1.0.0", map[string]string{"hub": hubV1})
+	f.run(t)
+	f.pub.publish(t, "1.1.0", map[string]string{"hub": hubV2})
+	f.platform.broken[hubV2] = true
+	ctx, cancel := context.WithCancel(context.Background())
+	f.platform.cutRollback = cancel
+	if err := f.updater().Run(ctx); err == nil {
+		t.Fatal("an interrupted rollback reported success")
+	}
+	env, _ := os.ReadFile(filepath.Join(f.dir, "release.env"))
+	if !strings.Contains(string(env), hubV1) {
+		t.Errorf("release.env = %q mid-rollback, want 1.0.0's images so a reboot starts them", env)
+	}
+
+	f.platform.cutRollback = nil
+	f.run(t)
+
+	s := f.status(t)
+	if s.Pending != nil || s.History[0].Outcome != OutcomeRolledBack || !strings.Contains(s.History[0].Reason, "exited (1)") {
+		t.Errorf("status = %+v, want 1.1.0 rolled back with its reason", s)
+	}
+	if f.platform.saved != 2 || f.platform.restored != 1 {
+		t.Errorf("database saved %d, restored %d times; want 2 and 1", f.platform.saved, f.platform.restored)
+	}
+	pulls := len(f.platform.pulled)
+	f.run(t)
+	if len(f.platform.pulled) != pulls {
+		t.Error("1.1.0 was tried again")
 	}
 }

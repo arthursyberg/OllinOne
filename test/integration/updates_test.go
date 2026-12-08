@@ -120,6 +120,7 @@ func newCore(t *testing.T, hub *harness.Hub, dir string, releases *releaseServer
 	t.Helper()
 	updaterOnce.Do(func() {
 		updaterBin = filepath.Join(os.TempDir(), "ollinone-update-it-"+randomSuffix(t))
+		cleanups = append(cleanups, func() { os.Remove(updaterBin) })
 		_, updaterErr = runErr("go", "build", "-C", filepath.Join(harness.RepoRoot(), "core", "updater"),
 			"-o", updaterBin, "./cmd/ollinone-update")
 	})
@@ -172,7 +173,9 @@ func TestTheCoreUpdatesItselfAndRollsBackAReleaseThatFailsToStart(t *testing.T) 
 	if err := os.MkdirAll(coreDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	os.Chmod(dir, 0o755)
+	if err := os.Chmod(dir, 0o755); err != nil { // the Hub runs as another user
+		t.Fatal(err)
+	}
 	hub := harness.Start(t, harness.WithEnv("OLLINONE_CORE_DIR", coreDir))
 	admin := setUpAdminWithSecondFactor(t, hub, "ana").client
 
@@ -216,7 +219,7 @@ func TestTheCoreUpdatesItselfAndRollsBackAReleaseThatFailsToStart(t *testing.T) 
 	r = admin.Get("/api/v1/updates")
 	wantStatus(t, "updates after 1.1.0", r, http.StatusOK)
 	r.JSON(t, &u)
-	if *u.Release != "1.0.0" || len(u.History) != 2 || u.History[0].Outcome != "rolled-back" ||
+	if u.Release == nil || *u.Release != "1.0.0" || len(u.History) != 2 || u.History[0].Outcome != "rolled-back" ||
 		u.History[0].From != "1.0.0" || u.History[0].To != "1.1.0" || u.History[0].Reason == "" {
 		t.Fatalf("after 1.1.0 failed: %s", r.Body)
 	}
@@ -231,7 +234,7 @@ func TestTheCoreUpdatesItselfAndRollsBackAReleaseThatFailsToStart(t *testing.T) 
 	r = admin.Get("/api/v1/alerts")
 	wantStatus(t, "alerts", r, http.StatusOK)
 	r.JSON(t, &a)
-	if len(a.Alerts) != 1 || a.Alerts[0].Kind != "update_rolled-back" || !strings.Contains(a.Alerts[0].Title, "1.1.0") {
+	if len(a.Alerts) != 1 || a.Alerts[0].Kind != "update_rolled_back" || !strings.Contains(a.Alerts[0].Title, "1.1.0") {
 		t.Fatalf("alerts after the rollback: %s", r.Body)
 	}
 	wantStatus(t, "dismiss", admin.Do(http.MethodDelete, "/api/v1/alerts/"+a.Alerts[0].ID, nil), http.StatusNoContent)

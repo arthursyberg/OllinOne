@@ -67,13 +67,13 @@ type Updater struct {
 // historyLimit is how many updates the status file keeps.
 const historyLimit = 100
 
-// Run checks once for a newer Release and applies it. It returns an error
-// when the check failed or the update did not end on a working platform;
-// the status file says what happened either way.
+// Run checks once for a newer Release and applies it, or first finishes an
+// update an earlier Run could not (the Core lost power or was shut down
+// mid-swap). It returns an error when the check failed or the update did
+// not end on a working platform; the status file says what happened.
 func (u *Updater) Run(ctx context.Context) error {
-	now := time.Now
-	if u.Now != nil {
-		now = u.Now
+	if u.Now == nil {
+		u.Now = time.Now
 	}
 	status, err := ReadStatus(u.StatusFile)
 	if err != nil {
@@ -83,23 +83,32 @@ func (u *Updater) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	status.Release = current.Version
-	status.CheckedAt = now().UTC()
+	status.CheckedAt = u.Now().UTC()
 	status.CheckError = ""
 
-	runErr := u.check(ctx, &status, current, now)
+	var runErr error
+	if status.Pending != nil {
+		runErr = u.resume(ctx, &status)
+	} else {
+		status.Release = current.Version
+		runErr = u.check(ctx, &status, current)
+	}
 	if runErr != nil && status.CheckError == "" {
 		status.CheckError = runErr.Error()
 	}
-	if err := writeStatus(u.StatusFile, status, u.StatusGID); err != nil {
+	if err := u.save(status); err != nil {
 		return errors.Join(runErr, err)
 	}
 	return runErr
 }
 
-func (u *Updater) check(ctx context.Context, status *Status, current Release, now func() time.Time) error {
+func (u *Updater) save(s Status) error { return writeStatus(u.StatusFile, s, u.StatusGID) }
+
+func (u *Updater) check(ctx context.Context, status *Status, current Release) error {
 	if u.ReleaseURL == "" || len(u.ReleaseKey) != ed25519.PublicKeySize {
-		return errors.New("updates are not set up on this Core: no release address or key")
+		// Not a failure of this Core: it was built without a release address.
+		status.CheckError = "updates are not set up on this Core: no release address or key"
+		return nil
 	}
 	next, err := fetchRelease(ctx, u.ReleaseURL, u.ReleaseKey)
 	if err != nil {
@@ -119,38 +128,83 @@ func (u *Updater) check(ctx context.Context, status *Status, current Release, no
 		return fmt.Errorf("saving the Hub's database before release %s: %w", next.Version, err)
 	}
 
-	entry := Update{From: current.Version, To: next.Version, Notes: next.Notes, StartedAt: now().UTC()}
-	record := func(outcome Outcome, reason string) {
-		entry.Outcome, entry.Reason, entry.FinishedAt = outcome, truncate(reason, 2000), now().UTC()
-		status.History = append([]Update{entry}, status.History...)
-		if len(status.History) > historyLimit {
-			status.History = status.History[:historyLimit]
-		}
+	// Record the update as pending before touching the platform, so a Run
+	// after a power cut finishes it instead of taking the half-started
+	// Release for the running one.
+	status.Pending = &Pending{From: current, To: next, StartedAt: u.Now().UTC()}
+	if err := u.save(*status); err != nil {
+		return err
 	}
-
-	// Write the new Release first: if the Core loses power mid-swap it
-	// boots into the new Release, and the next Run judges it again.
 	if err := writeReleaseEnv(u.ReleaseEnv, next); err != nil {
 		return err
 	}
-	startErr := u.Platform.Start(ctx, next.Images)
+	return u.settle(ctx, status, u.Platform.Start(ctx, next.Images))
+}
+
+// resume finishes the pending update an earlier Run left.
+func (u *Updater) resume(ctx context.Context, status *Status) error {
+	p := status.Pending
+	if p.RollingBack {
+		return u.rollback(ctx, status)
+	}
+	if err := writeReleaseEnv(u.ReleaseEnv, p.To); err != nil {
+		return err
+	}
+	return u.settle(ctx, status, u.Platform.Start(ctx, p.To.Images))
+}
+
+// settle ends the pending update after its Release was started: done if it
+// is healthy, rolled back if not. If ctx ended first, the update stays
+// pending for the next Run.
+func (u *Updater) settle(ctx context.Context, status *Status, startErr error) error {
+	p := status.Pending
 	if startErr == nil {
-		record(OutcomeUpdated, "")
-		status.Release = next.Version
+		u.record(status, OutcomeUpdated, "")
+		status.Release = p.To.Version
 		return nil
 	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("interrupted while starting release %s; the next run finishes it: %w", p.To.Version, ctx.Err())
+	}
+	p.RollingBack, p.Reason = true, startErr.Error()
+	if !slices.Contains(status.RolledBack, p.To.Version) {
+		status.RolledBack = append(status.RolledBack, p.To.Version)
+	}
+	if err := u.save(*status); err != nil {
+		return err
+	}
+	return u.rollback(ctx, status)
+}
 
-	if err := writeReleaseEnv(u.ReleaseEnv, current); err != nil {
-		record(OutcomeRollbackFailed, startErr.Error()+"; then: "+err.Error())
-		return fmt.Errorf("release %s failed and could not be rolled back: %w", next.Version, err)
+func (u *Updater) rollback(ctx context.Context, status *Status) error {
+	p := status.Pending
+	status.Release = p.From.Version
+	err := writeReleaseEnv(u.ReleaseEnv, p.From)
+	if err == nil {
+		err = u.Platform.Rollback(ctx, p.From.Images)
 	}
-	status.RolledBack = append(status.RolledBack, next.Version)
-	if err := u.Platform.Rollback(ctx, current.Images); err != nil {
-		record(OutcomeRollbackFailed, startErr.Error()+"; then rolling back: "+err.Error())
-		return fmt.Errorf("release %s failed and could not be rolled back: %w", next.Version, err)
+	if err != nil && ctx.Err() != nil {
+		return fmt.Errorf("interrupted while rolling back release %s; the next run finishes it: %w", p.To.Version, ctx.Err())
 	}
-	record(OutcomeRolledBack, startErr.Error())
+	if err != nil {
+		to := p.To.Version
+		u.record(status, OutcomeRollbackFailed, p.Reason+"; then rolling back: "+err.Error())
+		return fmt.Errorf("release %s failed and could not be rolled back: %w", to, err)
+	}
+	u.record(status, OutcomeRolledBack, p.Reason)
 	return nil
+}
+
+// record ends the pending update with outcome and adds it to the history.
+func (u *Updater) record(status *Status, outcome Outcome, reason string) {
+	p := status.Pending
+	entry := Update{From: p.From.Version, To: p.To.Version, Notes: p.To.Notes, StartedAt: p.StartedAt,
+		FinishedAt: u.Now().UTC(), Outcome: outcome, Reason: truncate(reason, 2000)}
+	status.History = append([]Update{entry}, status.History...)
+	if len(status.History) > historyLimit {
+		status.History = status.History[:historyLimit]
+	}
+	status.Pending = nil
 }
 
 func truncate(s string, n int) string {

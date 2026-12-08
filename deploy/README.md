@@ -1,0 +1,61 @@
+# Running the platform
+
+One command starts the Hub, its PostgreSQL and Caddy (from the repo root):
+
+```sh
+docker compose -f deploy/compose.yaml up -d --build
+```
+
+Then open `https://hub.home.arpa` (or whatever `OLLINONE_HUB_HOSTS` names;
+the name must resolve to this machine, for example through your router's DNS
+or `/etc/hosts`). On a fresh Hub, first-run setup creates the first Admin.
+
+## How the pieces fit
+
+- **Caddy** is the only container with published ports (443, and 80, which
+  redirects to HTTPS). It starts from `caddy/boot.json`, which only opens its
+  admin API on the private `hub` network. Everything else (routes, TLS, the
+  Hub's certificate authority) is pushed by the Hub through Caddy's admin API
+  (`POST /load` with the full config, built from Hub state) on every Hub start.
+- **The Hub** creates its certificate authority on first start and keeps it
+  in its PostgreSQL. On every start it writes the root certificate and key to
+  the `pki` volume, which Caddy reads; losing that volume loses nothing.
+  Caddy issues the Hub's HTTPS certificate from that root, so devices trust
+  the Hub by trusting the root.
+- **PostgreSQL** holds the Hub's own state, separate from any App's data.
+  Migrations in `internal/store/migrations` run on Hub start.
+
+## Settings
+
+Set these in the environment of `docker compose` (or a `.env` file next to
+`compose.yaml`).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OLLINONE_HUB_HOSTS` | `hub.home.arpa` | Comma-separated names or IP addresses the Hub is served at. Each gets a certificate from the Hub's CA. |
+| `OLLINONE_HOME_NETWORKS` | *(see below)* | Comma-separated CIDRs counted as the home network. |
+| `OLLINONE_DB_PASSWORD` | `hub` | Password of the Hub's PostgreSQL user (only reachable on the private network). |
+| `OLLINONE_HTTPS_PUBLISH` / `OLLINONE_HTTP_PUBLISH` | `443:443` / `80:80` | Docker port publishing for Caddy. |
+| `OLLINONE_HUB_IMAGE` | `ollinone/hub:dev` | Hub image to run. |
+
+The Hub process itself also reads `OLLINONE_DATABASE_URL`, `OLLINONE_LISTEN`,
+`OLLINONE_CADDY_ADMIN`, `OLLINONE_HUB_UPSTREAM`, `OLLINONE_PKI_DIR` and
+`OLLINONE_TRUSTED_PROXIES`, which `compose.yaml` sets (see `cmd/hub/config.go`).
+
+## The home network
+
+First-run setup is only reachable from the home network, and only until the
+first Admin exists. A request is from the home network when its client
+address is in one of these ranges (unless `OLLINONE_HOME_NETWORKS` replaces
+them):
+
+- loopback: `127.0.0.0/8`, `::1/128`
+- private: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, IPv6 unique local `fc00::/7`
+- link-local: `169.254.0.0/16`, `fe80::/10`
+
+Carrier-grade NAT (`100.64.0.0/10`, also used by VPN overlays) is not home by
+default; add it if your home network uses it. The client address is the one
+Caddy reports in `X-Forwarded-For`, believed only from the hosts in
+`OLLINONE_TRUSTED_PROXIES` (Caddy); a client cannot claim an address. Requests
+that came through Cloudflare Tunnel (they carry `Cf-Connecting-Ip`) are never
+from the home network, even though the tunnel connects from a private address.

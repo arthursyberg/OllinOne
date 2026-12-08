@@ -3,6 +3,7 @@ module github.com/arthursyberg/OllinOne
 go 1.24.7
 
 require (
+	aead.dev/minisign v0.4.0
 	github.com/containerd/errdefs v1.0.0
 	github.com/go-git/go-git/v5 v5.16.2
 	github.com/go-jose/go-jose/v4 v4.0.5

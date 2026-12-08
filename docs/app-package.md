@@ -124,7 +124,24 @@ Containers run in a sandbox, so build images for it:
 
 ## Data version
 
-`dataVersion` is a whole number, 1 or more, that numbers the shape of the App's App Data. Raise it whenever a version changes how data is stored; never lower it. The Hub refuses to run a version on App Data written by a version with a higher data version. `apppackage.CheckUpgrade`, or `ollinone-package-check -previous OLD NEW`, refuses an update that lowers it.
+`dataVersion` is a whole number, 1 or more, that numbers the shape of the App's App Data. Raise it whenever a version changes how data is stored; never lower it. The Hub refuses to run a version on App Data written by a version with a higher data version: installing an older version over kept App Data, updating to it, or restoring a backup of newer data under it. `apppackage.CheckUpgrade`, or `ollinone-package-check -previous OLD NEW`, refuses an update that lowers it.
+
+## Updates
+
+Publish a new version by replacing the package in the Source with one that has the same `id` and a higher `version` (a semantic version, compared by its precedence rules). Say what changed in `changes`, a few lines of plain text the Admin reads before deciding to update:
+
+```yaml
+version: 1.3.0
+changes: Notes can be pinned to the top. Fixes slow search with many notes.
+```
+
+A Hub offers the new version to its Admins and updates only when one approves it. An App installed from the Official Source is only offered versions the Official Source lists, so a new version waits for review there. To update, the Hub:
+
+1. backs the App's App Data up;
+2. stops the App's containers and starts the new version's on the same App Data, with the same secrets and the settings the Admin filled in at install (a new setting takes its default; a new `required` setting without one cannot be added in an update);
+3. waits until it passes its health check. If it does not, the Hub restores the backup and starts the earlier version again.
+
+The Admin can later roll the update back the same way, which also rolls App Data back to the moment before the update. So run schema migrations at start, as for a reinstall, and raise `dataVersion` when they change the data's shape.
 
 ## Running the checker
 

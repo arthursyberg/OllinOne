@@ -618,7 +618,9 @@ function manageEntry(installed: InstalledApp, user: User, usernames: string[]): 
   const state = h("p", {}, "Checking…");
   const logs = h("pre", { class: "logs", hidden: "" });
   const actions = h("div", {});
+  const versions = h("div", {});
   const render = (st: AppStatus) => {
+    versions.replaceChildren(...versionControls(st, user, error));
     const health = st.state === "running" ? healthText[st.health] : "";
     state.textContent = `${stateText[st.state]}${health}. App Data: ${size(st.dataBytes)}.`;
     if (st.restarts > 0) state.textContent += ` Crashed ${st.restarts} time${st.restarts === 1 ? "" : "s"} since it started.`;
@@ -654,11 +656,51 @@ function manageEntry(installed: InstalledApp, user: User, usernames: string[]): 
     ` ${installed.version} · `,
     h("a", { href: installed.url }, installed.url),
     state,
+    versions,
     actions,
     error,
     logs,
     restrictionEditor(installed.id, usernames),
   );
+}
+
+// versionControls offers a new version of the App for the Admin to
+// approve, with what changed, and rolling back its last update. Nothing
+// updates without the Admin pressing the button.
+function versionControls(st: AppStatus, user: User, error: HTMLElement): Node[] {
+  const out: Node[] = [];
+  if (st.update) {
+    const u = st.update;
+    out.push(
+      h("p", {}, h("strong", {}, `Version ${u.version} is available`), ` (this is ${u.from}).`),
+      h("p", { class: "changes" }, u.changes ? `What changed: ${u.changes}` : "The App Author did not say what changed."),
+      button(
+        `Update to ${u.version}`,
+        async () => {
+          await api.updateApp(st.id, u.version);
+          await showManageApps(user);
+        },
+        error,
+      ),
+      h("p", { class: "hint" }, "The Hub backs the App up just before updating it, so you can roll the update back."),
+    );
+  }
+  if (st.rollback) {
+    const rb = st.rollback;
+    out.push(
+      h("p", {}, `Updated from ${rb.version} on ${when(rb.updatedAt)}.`),
+      button(
+        `Roll back to ${rb.version}`,
+        async () => {
+          await api.rollBackApp(st.id);
+          await showManageApps(user);
+        },
+        error,
+      ),
+      h("p", { class: "hint" }, "Rolling back restores the backup taken just before the update: changes made since are lost."),
+    );
+  }
+  return out;
 }
 
 // showManageApps shows the installed Apps and kept App Data, with notice

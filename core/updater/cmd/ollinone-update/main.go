@@ -16,7 +16,6 @@
 //	                          (/var/lib/ollinone/core/updates.json)
 //	OLLINONE_UPDATE_DIR       where the Hub database is saved before an
 //	                          update (/var/lib/ollinone/update)
-//	OLLINONE_HUB_GID          group that may read the status file (10001)
 //	OLLINONE_UPDATE_WAIT      how long a new Release has to become healthy (5m)
 package main
 
@@ -28,7 +27,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -58,10 +56,6 @@ func run() error {
 		}
 		key = b
 	}
-	gid, err := strconv.Atoi(get("OLLINONE_HUB_GID", "10001"))
-	if err != nil {
-		return fmt.Errorf("OLLINONE_HUB_GID: %w", err)
-	}
 	wait, err := time.ParseDuration(get("OLLINONE_UPDATE_WAIT", "5m"))
 	if err != nil {
 		return fmt.Errorf("OLLINONE_UPDATE_WAIT: %w", err)
@@ -85,7 +79,6 @@ func run() error {
 		},
 		ReleaseEnv: get("OLLINONE_RELEASE_ENV", filepath.Join(dir, "release.env")),
 		StatusFile: get("OLLINONE_UPDATE_STATUS", "/var/lib/ollinone/core/updates.json"),
-		StatusGID:  gid,
 	}
 	return u.Run(ctx)
 }

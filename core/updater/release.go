@@ -185,5 +185,5 @@ func writeReleaseEnv(path string, r Release) error {
 	for _, s := range services {
 		fmt.Fprintf(&b, "%s=%s\n", Services[s], r.Images[s])
 	}
-	return writeAtomic(path, []byte(b.String()), 0o644, 0)
+	return writeAtomic(path, []byte(b.String()), 0o644)
 }

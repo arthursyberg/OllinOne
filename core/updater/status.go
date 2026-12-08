@@ -75,7 +75,9 @@ func ReadStatus(path string) (Status, error) {
 	return s, json.Unmarshal(b, &s)
 }
 
-func writeStatus(path string, s Status, gid int) error {
+// writeStatus writes the status file world-readable: it holds versions and
+// failure reasons, no secrets, and the Hub runs as another user.
+func writeStatus(path string, s Status) error {
 	if s.History == nil {
 		s.History = []Update{}
 	}
@@ -83,11 +85,11 @@ func writeStatus(path string, s Status, gid int) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(path, append(b, '\n'), 0o640, gid)
+	return writeAtomic(path, append(b, '\n'), 0o644)
 }
 
 // writeAtomic replaces path with data, so a reader never sees half a file.
-func writeAtomic(path string, data []byte, mode os.FileMode, gid int) error {
+func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
@@ -106,11 +108,6 @@ func writeAtomic(path string, data []byte, mode os.FileMode, gid int) error {
 	}
 	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return err
-	}
-	if gid != 0 {
-		if err := os.Chown(tmp.Name(), -1, gid); err != nil {
-			return err
-		}
 	}
 	return os.Rename(tmp.Name(), path)
 }

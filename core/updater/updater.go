@@ -58,8 +58,6 @@ type Updater struct {
 	ReleaseEnv string
 	// StatusFile is the status file the Hub reads.
 	StatusFile string
-	// StatusGID, if not zero, owns the status file so the Hub can read it.
-	StatusGID int
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -102,7 +100,7 @@ func (u *Updater) Run(ctx context.Context) error {
 	return runErr
 }
 
-func (u *Updater) save(s Status) error { return writeStatus(u.StatusFile, s, u.StatusGID) }
+func (u *Updater) save(s Status) error { return writeStatus(u.StatusFile, s) }
 
 func (u *Updater) check(ctx context.Context, status *Status, current Release) error {
 	if u.ReleaseURL == "" || len(u.ReleaseKey) != ed25519.PublicKeySize {

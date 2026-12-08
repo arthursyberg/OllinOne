@@ -1,0 +1,140 @@
+// Package api is the Hub's one versioned HTTP JSON API, under /api/v1/.
+// The front end and the integration tests both use it, and every check
+// (home network, signed in, Admin) is enforced here, on the server.
+package api
+
+import (
+	"encoding/json"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+
+	"github.com/arthursyberg/OllinOne/internal/homenet"
+	"github.com/arthursyberg/OllinOne/internal/identity"
+)
+
+// Prefix is the path every API endpoint lives under.
+const Prefix = "/api/v1"
+
+// Deps are the Hub modules the API is a front for.
+type Deps struct {
+	// Web is the built front end, served for every non-API path.
+	Web      fs.FS
+	Identity *identity.Service
+	// Home defines the home network; Proxies says whose X-Forwarded-For
+	// to believe when telling where a request comes from.
+	Home    *homenet.Policy
+	Proxies homenet.Proxies
+	// DiskRecoveryKeyFile is where the Core installer leaves the data
+	// disk's recovery key. When the file exists, first-run setup adds the
+	// key to the Recovery Kit.
+	DiskRecoveryKeyFile string
+	Log                 *slog.Logger
+}
+
+// New returns the Hub's HTTP handler: the API plus the front end.
+func New(d Deps) http.Handler {
+	s := &server{Deps: d}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+Prefix+"/health", s.health)
+	s.routesIdentity(mux)
+	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")
+	}))
+	mux.Handle("/", frontEnd(d.Web))
+	return securityHeaders(sameOrigin(mux))
+}
+
+type server struct {
+	Deps
+}
+
+func (s *server) health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// writeJSON writes v as a JSON response.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// apiError is the body of every error response:
+// {"error": {"code": "...", "message": "..."}}. Clients branch on code.
+type apiError struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	var e apiError
+	e.Error.Code = code
+	e.Error.Message = message
+	writeJSON(w, status, e)
+}
+
+func (s *server) internalError(w http.ResponseWriter, r *http.Request, err error) {
+	if s.Log != nil {
+		s.Log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	}
+	writeError(w, http.StatusInternalServerError, "internal", "something went wrong on the Hub")
+}
+
+// sameOrigin refuses state-changing requests sent by another site's page:
+// browsers send Origin on those, and it must name the Hub itself. With the
+// SameSite=Strict session cookie and JSON-only bodies this stops CSRF.
+func sameOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			if origin := r.Header.Get("Origin"); origin != "" {
+				u, err := url.Parse(origin)
+				if err != nil || u.Host != r.Host {
+					writeError(w, http.StatusForbidden, "cross_origin", "cross-site request refused")
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// frontEnd serves the built front end; unknown paths get index.html so the
+// front end can route on the client.
+func frontEnd(web fs.FS) http.Handler {
+	files := http.FileServerFS(web)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			if _, err := fs.Stat(web, r.URL.Path[1:]); err == nil {
+				files.ServeHTTP(w, r)
+				return
+			}
+		}
+		index, err := fs.ReadFile(web, "index.html")
+		if err != nil {
+			http.Error(w, "the Hub front end was not built into this binary", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(index)
+	})
+}

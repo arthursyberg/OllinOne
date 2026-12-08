@@ -1,0 +1,223 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/arthursyberg/OllinOne/internal/identity"
+)
+
+// sessionCookie holds the session token. It is Secure (the Hub is only
+// served over HTTPS), HttpOnly, and SameSite=Strict.
+const sessionCookie = "ollinone_session"
+
+type userJSON struct {
+	Username string `json:"username"`
+	Role     string `json:"role"`
+}
+
+type sessionJSON struct {
+	User userJSON `json:"user"`
+}
+
+func toSessionJSON(u identity.User) sessionJSON {
+	return sessionJSON{User: userJSON{Username: u.Username, Role: string(u.Role)}}
+}
+
+func (s *server) routesIdentity(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+Prefix+"/setup", s.getSetup)
+	mux.HandleFunc("POST "+Prefix+"/setup", s.homeOnly(s.startSetup))
+	mux.HandleFunc("POST "+Prefix+"/setup/complete", s.homeOnly(s.completeSetup))
+	mux.HandleFunc("POST "+Prefix+"/session", s.signIn)
+	mux.HandleFunc("GET "+Prefix+"/session", s.signedIn(s.getSession))
+	mux.HandleFunc("DELETE "+Prefix+"/session", s.signOut)
+}
+
+// homeOnly refuses requests that do not come from the home network.
+func (s *server) homeOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.Home.FromHome(r, s.Proxies) {
+			writeError(w, http.StatusForbidden, "not_home_network", "first-run setup is only reachable from the home network")
+			return
+		}
+		next(w, r)
+	}
+}
+
+type userKey struct{}
+
+// signedIn refuses requests without a valid session and passes the User on
+// in the request context (see currentUser).
+func (s *server) signedIn(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(sessionCookie)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "not_signed_in", "sign in first")
+			return
+		}
+		u, err := s.Identity.SessionUser(r.Context(), c.Value)
+		if errors.Is(err, identity.ErrNoSession) {
+			writeError(w, http.StatusUnauthorized, "not_signed_in", "sign in first")
+			return
+		}
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
+	}
+}
+
+// currentUser is the signed-in User of a request wrapped by signedIn.
+func currentUser(r *http.Request) identity.User {
+	u, _ := r.Context().Value(userKey{}).(identity.User)
+	return u
+}
+
+func (s *server) getSetup(w http.ResponseWriter, r *http.Request) {
+	open, err := s.Identity.SetupOpen(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{
+		"open":        open,
+		"homeNetwork": s.Home.FromHome(r, s.Proxies),
+	})
+}
+
+type credentials struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (s *server) startSetup(w http.ResponseWriter, r *http.Request) {
+	var in credentials
+	if !readJSON(w, r, &in) {
+		return
+	}
+	p, err := s.Identity.StartSetup(r.Context(), in.Username, in.Password)
+	if err != nil {
+		s.identityError(w, r, err)
+		return
+	}
+	kit := map[string]string{"recoveryCode": p.RecoveryKit.RecoveryCode}
+	if key := s.diskRecoveryKey(r); key != "" {
+		kit["diskRecoveryKey"] = key
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"setupToken":  p.Token,
+		"recoveryKit": kit,
+	})
+}
+
+// diskRecoveryKey is the data disk's recovery key the Core installer left
+// for the Recovery Kit, or "" when there is none (no encrypted disk, or the
+// Hub is not running on a Core).
+func (s *server) diskRecoveryKey(r *http.Request) string {
+	if s.DiskRecoveryKeyFile == "" {
+		return ""
+	}
+	b, err := os.ReadFile(s.DiskRecoveryKeyFile)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) && s.Log != nil {
+			s.Log.Error("reading the disk recovery key", "path", s.DiskRecoveryKeyFile, "err", err)
+		}
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func (s *server) completeSetup(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		SetupToken   string `json:"setupToken"`
+		RecoveryCode string `json:"recoveryCode"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	session, err := s.Identity.CompleteSetup(r.Context(), in.SetupToken, in.RecoveryCode)
+	if err != nil {
+		s.identityError(w, r, err)
+		return
+	}
+	setSessionCookie(w, session)
+	writeJSON(w, http.StatusOK, toSessionJSON(session.User))
+}
+
+func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
+	var in credentials
+	if !readJSON(w, r, &in) {
+		return
+	}
+	session, err := s.Identity.SignIn(r.Context(), in.Username, in.Password)
+	if err != nil {
+		s.identityError(w, r, err)
+		return
+	}
+	setSessionCookie(w, session)
+	writeJSON(w, http.StatusOK, toSessionJSON(session.User))
+}
+
+func (s *server) getSession(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, toSessionJSON(currentUser(r)))
+}
+
+func (s *server) signOut(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		if err := s.Identity.SignOut(r.Context(), c.Value); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func setSessionCookie(w http.ResponseWriter, session identity.Session) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    session.Token,
+		Path:     "/",
+		Expires:  session.Expires,
+		MaxAge:   int(time.Until(session.Expires).Seconds()),
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func (s *server) identityError(w http.ResponseWriter, r *http.Request, err error) {
+	var invalid *identity.InvalidError
+	switch {
+	case errors.As(err, &invalid):
+		writeError(w, http.StatusUnprocessableEntity, invalid.Code, invalid.Message)
+	case errors.Is(err, identity.ErrSetupCompleted):
+		writeError(w, http.StatusConflict, "setup_completed", err.Error())
+	case errors.Is(err, identity.ErrSetupNotStarted):
+		writeError(w, http.StatusConflict, "setup_not_started", err.Error())
+	case errors.Is(err, identity.ErrRecoveryKitNotConfirmed):
+		writeError(w, http.StatusUnprocessableEntity, "recovery_kit_not_confirmed",
+			"type the recovery code from your Recovery Kit to confirm you saved it")
+	case errors.Is(err, identity.ErrBadCredentials):
+		writeError(w, http.StatusUnauthorized, "bad_credentials", err.Error())
+	default:
+		s.internalError(w, r, err)
+	}
+}
+
+// readJSON decodes a JSON request body into v, answering 400 on failure.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "the request body is not valid JSON")
+		return false
+	}
+	return true
+}

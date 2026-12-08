@@ -1,0 +1,91 @@
+# OllinOne
+
+OllinOne is a self-hosted hub for an all-in-one app suite. It holds no apps of its own: it installs, secures and stores data for the apps a household chooses.
+
+## Platform
+
+**Core**:
+The OllinOne operating system, installed from a thumbstick onto a machine that then runs only OllinOne. Hosts the **Hub** and decides what an **App** may use.
+_Avoid_: OS, base image, host
+
+**Hub**:
+The web app a **Core** serves, where **Users** sign in and an **Admin** manages **Apps**. One **Hub** serves one household or small team.
+_Avoid_: Dashboard, server, instance, tenant
+
+## People
+
+**User**:
+A person with an account on a **Hub**. Signs in once at the **Hub** to reach every **App** they may use.
+_Avoid_: Account, member
+
+**Admin**:
+A **User** who may install and remove **Apps** and reach the **Hub**'s other restricted screens. Every **Hub** has at least one.
+_Avoid_: Owner, superuser
+
+**User Deletion**:
+An **Admin** removing a **User** from a **Hub**. After 24 hours every **App** erases everything of theirs, except items shared with others, which stay credited to "deleted user". A restored backup never brings a deleted **User** back.
+_Avoid_: Account removal, offboarding
+
+**App Author**:
+Someone who builds or forks an **App** so it is fully compatible with OllinOne and publishes it to a **Source**. Not necessarily a **User** of any **Hub**.
+_Avoid_: Developer, publisher, maintainer
+
+## Apps and the Shop
+
+**App**:
+A piece of software a **Hub** runs on behalf of its **Users**, reachable only through the **Hub**, using only the sign-in and databases the **Core** provides. Never part of the OllinOne repo itself.
+_Avoid_: Plugin, service, module
+
+**Sister App**:
+An optional phone app an **App Author** ships alongside an **App**, which a **User** connects to their **Hub** by **Pairing**.
+_Avoid_: Mobile app, companion app, client
+
+**Pairing**:
+Connecting a **User**'s phone to one **App** by scanning a short-lived QR code the **Hub** shows, which signs the **Sister App** in as that **User**. Every **Sister App** connects this way and no other.
+_Avoid_: Linking, connecting, device login
+
+**First-party App**:
+An **App** the OllinOne team builds and maintains itself, when forking an existing app would mean changing too much. Lives in its own repo and is published to the **Official Source** like any other **App**.
+_Avoid_: Native app, built-in app, core app
+
+**Help Wiki**:
+The **First-party App** that serves OllinOne's own help inside every **Hub**, written by OllinOne, and kept as small as possible so it doubles as the example for **App Authors**.
+_Avoid_: Docs app, manual, example app
+
+**App Package**:
+What an **App Author** publishes so a **Hub** can install an **App**: a manifest declaring what the **App** needs from the **Core**, plus its container images.
+_Avoid_: Bundle, manifest, recipe
+
+**Shop**:
+The **Hub** screen where an **Admin** browses and installs **Apps** from the **Official Source** and the **Community Source**.
+_Avoid_: Store, marketplace, catalog
+
+**Source**:
+A list of **App Packages** the **Shop** draws from. There are exactly two: the **Official Source** and the **Community Source**.
+_Avoid_: Repo, registry, store
+
+**Official Source**:
+The list of **Apps** that the OllinOne team has reviewed by hand, each promoted from the **Community Source** and reviewed again at every new version.
+_Avoid_: Approved shop, verified store
+
+**Community Source**:
+The list of **Apps** that any **App Author** may publish to, gated by automated checks but not reviewed by OllinOne, shown in the **Shop** marked as unreviewed.
+_Avoid_: Public shop, third-party store
+
+## Data
+
+**App Data**:
+Everything an **App** has stored: its databases and its files. Owned by the **Hub**, not the **App**, so it outlives the **App**'s installation.
+_Avoid_: Volumes, app storage
+
+**Uninstall**:
+Removing an **App** from a **Hub**. By default its **App Data** is kept, and installing the same **App** again picks it back up; the **Admin** may instead choose to **Purge** at the same time.
+_Avoid_: Remove, delete
+
+**Recovery Kit**:
+The printed set of emergency keys an **Admin** keeps outside the **Hub**: a recovery code for regaining **Admin** access, the backup encryption key, and the disk's recovery key. Without it, backups of **App Data** cannot be restored.
+_Avoid_: Backup key, recovery code, recovery sheet
+
+**Purge**:
+Permanently destroying an **App**'s **App Data**, either while it is **Uninstalled** or later, for an **App** that was **Uninstalled** with its data kept.
+_Avoid_: Wipe, delete data

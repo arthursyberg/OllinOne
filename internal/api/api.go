@@ -16,6 +16,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/sources"
+	"github.com/arthursyberg/OllinOne/internal/trust"
 )
 
 // Prefix is the path every API endpoint lives under.
@@ -24,7 +25,10 @@ const Prefix = "/api/v1"
 // Deps are the Hub modules the API is a front for.
 type Deps struct {
 	// Web is the built front end, served for every non-API path.
-	Web      fs.FS
+	Web fs.FS
+	// Trust serves the guide to trusting the Hub's root certificate under
+	// /trust (see internal/trust). Caddy also routes it over plain HTTP.
+	Trust    http.Handler
 	Identity *identity.Service
 	// Shop lists the Sources' App Packages; Lifecycle installs Apps.
 	Shop      *sources.Shop
@@ -53,6 +57,8 @@ func New(d Deps) http.Handler {
 	s.routesIdentity(mux)
 	s.routesApps(mux)
 	s.routesAppSignIn(mux)
+	mux.Handle("GET "+trust.GuidePath, d.Trust)
+	mux.Handle("GET "+trust.GuidePath+"/", d.Trust)
 	s.routesRunning(mux)
 	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")

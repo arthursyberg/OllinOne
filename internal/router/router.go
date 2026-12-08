@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/arthursyberg/OllinOne/internal/trust"
 )
 
 // Config is what the Router needs to know to build Caddy's config.
@@ -119,10 +121,10 @@ type obj = map[string]any
 const caCaddyID = "ollinone"
 
 func (r *Router) caddyConfig(apps []AppRoute) obj {
-	routes := []obj{proxyRoute("hub", r.cfg.HubHosts, r.cfg.HubUpstream)}
+	routes := []obj{proxyRoute("hub", obj{"host": r.cfg.HubHosts}, r.cfg.HubUpstream)}
 	subjects := append([]string(nil), r.cfg.HubHosts...)
 	for _, a := range apps {
-		routes = append(routes, proxyRoute("app-"+strings.ReplaceAll(a.AppID, ".", "-"), []string{a.Host}, a.Upstream))
+		routes = append(routes, proxyRoute("app-"+strings.ReplaceAll(a.AppID, ".", "-"), obj{"host": []string{a.Host}}, a.Upstream))
 		subjects = append(subjects, a.Host)
 	}
 	return obj{
@@ -144,18 +146,42 @@ func (r *Router) caddyConfig(apps []AppRoute) obj {
 				"subjects": subjects,
 				"issuers":  []obj{{"module": "internal", "ca": caCaddyID, "lifetime": "72h"}},
 			}}}},
-			"http": obj{"servers": obj{"hub": obj{
-				"listen": []string{":443"},
-				"routes": routes,
-			}}},
+			"http": obj{"servers": obj{
+				"hub": obj{
+					"listen": []string{":443"},
+					"routes": routes,
+					// The plain-HTTP server below makes its own redirects.
+					"automatic_https": obj{"disable_redirects": true},
+				},
+				"plain": obj{
+					"listen": []string{":80"},
+					"routes": r.plainRoutes(),
+				},
+			}},
 		},
 	}
 }
 
-func proxyRoute(id string, hosts []string, upstream string) obj {
+// plainRoutes serve plain HTTP. A device that does not trust the Hub yet
+// gets the guide to trusting it, and the root certificate, without a
+// certificate warning; every other request is sent to HTTPS.
+func (r *Router) plainRoutes() []obj {
+	guide := obj{"host": r.cfg.HubHosts, "path": []string{trust.GuidePath, trust.GuidePath + "/*"}}
+	return []obj{proxyRoute("trust-guide", guide, r.cfg.HubUpstream), {
+		"@id": "to-https",
+		"handle": []obj{{
+			"handler":     "static_response",
+			"status_code": http.StatusPermanentRedirect,
+			"headers":     obj{"Location": []string{"https://{http.request.host}{http.request.uri}"}},
+		}},
+	}}
+}
+
+// proxyRoute sends requests that match to upstream.
+func proxyRoute(id string, match obj, upstream string) obj {
 	return obj{
 		"@id":      id,
-		"match":    []obj{{"host": hosts}},
+		"match":    []obj{match},
 		"terminal": true,
 		"handle": []obj{{
 			"handler":   "reverse_proxy",

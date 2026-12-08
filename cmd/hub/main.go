@@ -30,6 +30,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/secrets"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/store"
+	"github.com/arthursyberg/OllinOne/internal/trust"
 	"github.com/arthursyberg/OllinOne/web"
 )
 
@@ -131,9 +132,14 @@ func run(log *slog.Logger) error {
 	}
 	defer apps.Close()
 
+	trustGuide, err := trust.Handler(ca.CertPEM)
+	if err != nil {
+		return err
+	}
 	problems := alerts.New(db)
 	handler := api.New(api.Deps{
 		Web:                 web.Dist(),
+		Trust:               trustGuide,
 		Identity:            users,
 		OIDC:                oidc,
 		Shop:                shop,

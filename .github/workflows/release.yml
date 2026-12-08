@@ -2,7 +2,8 @@ name: Release
 
 # Pushing a tag vMAJOR.MINOR.PATCH builds the Hub image, pushes it to the
 # GitHub Container Registry, and creates a draft GitHub Release holding
-# release.json, unsigned. Cores only take a Release once it is signed and
+# release.json, unsigned, and the installer image (ollinone-installer.iso)
+# that installs a Core already running this Release. Cores only take a Release once it is signed and
 # published: the signing key never leaves its owner's computer, so this
 # workflow cannot sign. See docs/RELEASING.md.
 on:
@@ -19,6 +20,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: The Core has OllinOne's release key
+        run: |
+          grep -Eq '^OLLINONE_RELEASE_KEY=.+' core/image/core-overlay/etc/ollinone/update.env || {
+            echo "::error::OLLINONE_RELEASE_KEY in core/image/core-overlay/etc/ollinone/update.env is empty: Cores installed from this Release would never update. Add the public key first (docs/RELEASING.md)."
+            exit 1
+          }
       - name: Version
         id: version
         run: |
@@ -51,11 +58,24 @@ jobs:
           notes=$(git for-each-ref --format='%(contents)' "refs/tags/$GITHUB_REF_NAME" | sed '/-----BEGIN/,$d')
           deploy/release/release-json.sh "$VERSION" "$HUB" "${notes:-OllinOne $VERSION}" >release.json
           cat release.json
+      - name: Build the installer image for this Release
+        run: |
+          mkdir platform
+          cp deploy/compose.yaml platform/
+          cp -r deploy/caddy platform/
+          jq -r '"# The running OllinOne Release, written by the Release workflow.",
+            "OLLINONE_RELEASE=\(.release)",
+            (.images | to_entries | sort_by(.key)[] | "OLLINONE_\(.key | ascii_upcase)_IMAGE=\(.value)")' \
+            release.json >platform/release.env
+          cat platform/release.env
+          core/image/build-in-docker.sh "$PWD/out" "$PWD/platform"
       - name: Create the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release.json --draft --verify-tag \
+          gh release create "$GITHUB_REF_NAME" release.json \
+            out/ollinone-installer.iso out/ollinone-installer.iso.sha256 \
+            --draft --verify-tag \
             --title "OllinOne $VERSION" \
             --notes "Unsigned: sign release.json and upload release.json.minisig before publishing (docs/RELEASING.md)."

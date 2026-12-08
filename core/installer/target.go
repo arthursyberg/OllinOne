@@ -12,6 +12,7 @@ import (
 // Paths on the installed Core that the Hub relies on.
 const (
 	PlatformDir     = "/opt/ollinone"     // holds compose.yaml and .env
+	ReleaseEnvFile  = "release.env"       // in PlatformDir: the running Release's images
 	DataDir         = "/var/lib/ollinone" // the Hub's state and App Data
 	RecoveryKeyFile = DataDir + "/core/disk-recovery-key"
 	MapperName      = "ollinone-data"

@@ -170,9 +170,9 @@ func TestBackupsGoOffTheMachineAndAreTestRestored(t *testing.T) {
 			t.Fatalf("after a backup, %s = %+v", d.Name, d)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(drive, "ollinone-backups", "config")); err != nil {
-		t.Fatalf("no restic repository on the drive: %v", err)
-	}
+	// restic, as root, keeps the repository to itself: look from a
+	// container, as the test may not run as root.
+	onHost(t, hub.Project(), drive, "test -f /dest/ollinone-backups/config")
 	results := testRestoreNow(t, admin)
 	for _, name := range []string{"hub-disk", "external", "bucket"} {
 		if x := results[name]; !x.OK || x.App != notesID {

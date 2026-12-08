@@ -40,6 +40,10 @@ _Avoid_: Mobile app, companion app, client
 Connecting a **User**'s phone to one **App** by scanning a short-lived QR code the **Hub** shows, which signs the **Sister App** in as that **User**. Every **Sister App** connects this way and no other.
 _Avoid_: Linking, connecting, device login
 
+**First-party App**:
+An **App** the OllinOne team builds and maintains itself, when forking an existing app would mean changing too much. Lives in its own repo and is published to the **Official Source** like any other **App**.
+_Avoid_: Native app, built-in app, core app
+
 **App Package**:
 What an **App Author** publishes so a **Hub** can install an **App**: a manifest declaring what the **App** needs from the **Core**, plus its container images.
 _Avoid_: Bundle, manifest, recipe

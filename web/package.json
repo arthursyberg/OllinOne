@@ -1,0 +1,13 @@
+{
+  "name": "ollinone-hub-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build && touch dist/.gitkeep",
+    "dev": "vite"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

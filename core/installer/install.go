@@ -18,8 +18,8 @@ import (
 
 // Files the image build puts on the thumbstick, next to the live system.
 const (
-	CoreArchive     = LiveMedium + "/live/core.tar.zst"          // the installed system
-	PlatformCompose = LiveMedium + "/live/platform/compose.yaml" // the Hub's containers
+	CoreArchive    = LiveMedium + "/live/core.tar.zst" // the installed system
+	PlatformSource = LiveMedium + "/live/platform"     // compose.yaml and the files it uses
 )
 
 // Installer turns the machine into a Core according to the Admin's answers.
@@ -91,10 +91,13 @@ func (in *Installer) run(env []string, name string, args ...string) (string, err
 	fmt.Fprintf(in.Log, "$ %s %s\n", name, strings.Join(args, " "))
 	cmd := exec.Command(name, args...)
 	cmd.Env = append(os.Environ(), env...)
+	// One writer for both streams, so exec copies them through a single
+	// pipe instead of writing to out from two goroutines at once.
 	var out bytes.Buffer
-	cmd.Stdout = io.MultiWriter(&out, in.Log)
-	cmd.Stderr = io.MultiWriter(&out, in.Log)
+	w := io.MultiWriter(&out, in.Log)
+	cmd.Stdout, cmd.Stderr = w, w
 	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(in.Log, "(%s: %v)\n", name, err)
 		return out.String(), fmt.Errorf("%s failed: %w: %s", name, err, lastLines(out.String(), 5))
 	}
 	return out.String(), nil
@@ -185,25 +188,34 @@ func (in *Installer) partition() error {
 	); err != nil {
 		return err
 	}
-	out, err := in.output("lsblk", "--json", "--output", "PATH,TYPE", disk)
-	if err != nil {
-		return err
+	// The kernel lists each partition under the disk in sysfs; wait for
+	// udev to create their device nodes.
+	name := filepath.Base(disk)
+	for wait := 0; ; wait++ {
+		found := 0
+		for n := 1; n <= 3; n++ {
+			matches, _ := filepath.Glob(filepath.Join("/sys/block", name, name+"*", "partition"))
+			for _, m := range matches {
+				if b, err := os.ReadFile(m); err == nil && strings.TrimSpace(string(b)) == fmt.Sprint(n) {
+					dev := "/dev/" + filepath.Base(filepath.Dir(m))
+					if _, err := os.Stat(dev); err == nil {
+						in.parts[n-1] = dev
+						found++
+					}
+				}
+			}
+		}
+		if found == 3 {
+			fmt.Fprintf(in.Log, "partitions: %v\n", in.parts)
+			return nil
+		}
+		if wait == 20 {
+			out, _ := exec.Command("lsblk", disk).CombinedOutput()
+			return fmt.Errorf("the new partitions did not appear on %s: %s", disk, strings.TrimSpace(string(out)))
+		}
+		in.run(nil, "udevadm", "settle")
+		time.Sleep(500 * time.Millisecond)
 	}
-	var parsed struct {
-		Blockdevices []struct {
-			Children []struct {
-				Path string `json:"path"`
-				Type string `json:"type"`
-			} `json:"children"`
-		} `json:"blockdevices"`
-	}
-	if err := json.Unmarshal([]byte(out), &parsed); err != nil || len(parsed.Blockdevices) != 1 || len(parsed.Blockdevices[0].Children) != 3 {
-		return fmt.Errorf("the new partitions did not appear on %s", disk)
-	}
-	for i, c := range parsed.Blockdevices[0].Children {
-		in.parts[i] = c.Path
-	}
-	return nil
 }
 
 var recoveryKeyRe = regexp.MustCompile(`[cbdefghijklnrtuv]{8}(-[cbdefghijklnrtuv]{8}){7}`)
@@ -309,11 +321,12 @@ func (in *Installer) configure(address string) error {
 	if err := os.WriteFile(filepath.Join(in.target, "etc/machine-id"), []byte("uninitialized\n"), 0o444); err != nil {
 		return err
 	}
-	compose, err := os.ReadFile(PlatformCompose)
-	if err != nil {
+	// Every Core gets its own SSH host keys; the image has none.
+	if _, err := in.run(nil, "ssh-keygen", "-A", "-f", in.target); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(in.target, PlatformDir, "compose.yaml"), compose, 0o644)
+	_, err := in.run(nil, "cp", "--recursive", "--no-preserve=ownership", PlatformSource+"/.", filepath.Join(in.target, PlatformDir))
+	return err
 }
 
 func (in *Installer) bootloader() error {

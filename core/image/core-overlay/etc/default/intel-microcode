@@ -1,0 +1,4 @@
+# Put microcode for every Intel CPU in the initramfs, not only for the CPU
+# of the machine that built the image.
+IUCODE_TOOL_INITRAMFS=yes
+IUCODE_TOOL_SCANCPUS=no

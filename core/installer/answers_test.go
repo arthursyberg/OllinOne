@@ -15,8 +15,9 @@ func testMachine(tpm bool) Machine {
 			}},
 			{Path: "/dev/nvme0n1", Model: "PM991 NVMe", Size: 256060514304},
 		},
-		Wired: []NIC{{Name: "eno1", Carrier: true}},
-		TPM:   tpm,
+		Wired:      []NIC{{Name: "eno1", Carrier: true}},
+		TPM:        tpm,
+		SecureBoot: true,
 	}
 }
 
@@ -71,6 +72,7 @@ func TestAnswerFileRefusals(t *testing.T) {
 		"static needs an address":     "disk = /dev/sda\nerase = /dev/sda\nnetwork = static\ninterface = eno1\ngateway = 192.168.1.1\n",
 		"static needs a known NIC":    "disk = /dev/sda\nerase = /dev/sda\nnetwork = static\ninterface = eth9\naddress = 192.168.1.20/24\ngateway = 192.168.1.1\n",
 		"gateway outside the network": "disk = /dev/sda\nerase = /dev/sda\nnetwork = static\ninterface = eno1\naddress = 192.168.1.20/24\ngateway = 10.0.0.1\n",
+		"bad SSH key":                 "disk = /dev/sda\nerase = /dev/sda\nssh_key = hunter2\n",
 		"unknown key":                 "disk = /dev/sda\nerase = /dev/sda\ncolour = blue\n",
 		"no TPM needs a passphrase":   "disk = /dev/sda\nerase = /dev/sda\n",
 		"passphrase too short":        "disk = /dev/sda\nerase = /dev/sda\npassphrase = short\n",
@@ -92,5 +94,16 @@ func TestAnswerFileWithoutTPMUsesThePassphrase(t *testing.T) {
 	}
 	if a.Passphrase != "correct horse battery" {
 		t.Fatalf("passphrase = %q", a.Passphrase)
+	}
+}
+
+func TestAnswerFileWithAnSSHKey(t *testing.T) {
+	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb0kZ3n0yq1ZgS8xkq3c3QW1m0b2sXJp3f0uVt3lYxQ ci"
+	a, err := ParseAnswerFile(strings.NewReader("disk = /dev/sda\nerase = /dev/sda\nssh_key = "+key+"\n"), testMachine(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.SSHKey != key {
+		t.Fatalf("SSH key = %q", a.SSHKey)
 	}
 }

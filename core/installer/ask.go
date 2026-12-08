@@ -134,6 +134,9 @@ func Ask(c *Console, m Machine) (Answers, error) {
 		if a.Hostname, err = askHostname(c); err != nil {
 			return Answers{}, err
 		}
+		if a.SSHKey, err = askSSHKey(c); err != nil {
+			return Answers{}, err
+		}
 		if a.Passphrase, err = askUnlock(c, m); err != nil {
 			return Answers{}, err
 		}
@@ -231,11 +234,29 @@ func askHostname(c *Console) (string, error) {
 	return c.askValid("Hostname", DefaultHostname, CheckHostname)
 }
 
+func askSSHKey(c *Console) (string, error) {
+	c.Printf("\nFor repairs, OllinOne can let one SSH key log in as root (passwords never can).\n")
+	return c.askValid("Paste an SSH public key, or press Enter to skip", "", func(k string) error {
+		if k == "" {
+			return nil
+		}
+		return CheckSSHKey(k)
+	})
+}
+
 // askUnlock tells the Admin how the disk will be unlocked at boot and, when
 // there is no TPM, asks for the boot passphrase.
 func askUnlock(c *Console, m Machine) (string, error) {
 	if m.TPM {
 		c.Printf("\nThis machine has a TPM, so the encrypted data will unlock by itself when the\nmachine starts. If the disk is taken out of this machine, the data cannot be read.\n")
+		if !m.SecureBoot {
+			c.Printf("\nSecure Boot is off. The data will still unlock by itself, but someone who can\n")
+			c.Printf("start this machine could then boot other software and read it. We strongly\n")
+			c.Printf("recommend you turn Secure Boot on in the firmware settings and start the\n")
+			c.Printf("installer again.\n")
+		}
+		c.Printf("If the machine's firmware or Secure Boot settings change, the data will not\n")
+		c.Printf("unlock by itself; type the disk recovery key from your Recovery Kit instead.\n")
 		return "", nil
 	}
 	c.Printf("\nThis machine has no TPM (or it is turned off in the firmware settings).\n")
@@ -282,8 +303,16 @@ func summarize(c *Console, m Machine, a Answers) {
 		c.Printf("  Network:        wired, automatic address\n")
 	}
 	c.Printf("  Hostname:       %s\n", a.Hostname)
+	if a.SSHKey != "" {
+		c.Printf("  SSH for repairs: key %s\n", strings.Fields(a.SSHKey)[0])
+	} else {
+		c.Printf("  SSH for repairs: no key\n")
+	}
 	if m.TPM {
 		c.Printf("  Disk unlock:    automatic, by the TPM\n")
+		if !m.SecureBoot {
+			c.Printf("                  (Secure Boot is off: we recommend you turn it on)\n")
+		}
 	} else {
 		c.Printf("  Disk unlock:    boot passphrase\n")
 	}

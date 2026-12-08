@@ -1,0 +1,3 @@
+# Put microcode for every AMD CPU in the initramfs, not only for the CPU of
+# the machine that built the image.
+AMD64UCODE_INITRAMFS=early

@@ -14,6 +14,9 @@ type Machine struct {
 	Disks []Disk // disks OllinOne may be installed on (never the thumbstick)
 	Wired []NIC
 	TPM   bool // a TPM 2.0 the disk can be bound to
+	// SecureBoot is on. The TPM unlocks the data partition only while the
+	// Secure Boot state is unchanged, which protects it only when it is on.
+	SecureBoot bool
 }
 
 type Disk struct {
@@ -58,6 +61,7 @@ func Probe() (Machine, error) {
 	m.Disks = disks
 	m.Wired = probeWired()
 	m.TPM = probeTPM()
+	m.SecureBoot = probeSecureBoot()
 	return m, nil
 }
 
@@ -150,4 +154,11 @@ func isWired(name, dir string) bool {
 func probeTPM() bool {
 	v, err := os.ReadFile("/sys/class/tpm/tpm0/tpm_version_major")
 	return err == nil && strings.TrimSpace(string(v)) == "2"
+}
+
+// probeSecureBoot reads the SecureBoot EFI variable: 4 attribute bytes, then
+// 1 when Secure Boot is on.
+func probeSecureBoot() bool {
+	v, err := os.ReadFile("/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c")
+	return err == nil && len(v) == 5 && v[4] == 1
 }

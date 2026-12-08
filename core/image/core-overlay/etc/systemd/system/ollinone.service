@@ -9,6 +9,8 @@ RequiresMountsFor=/var/lib/ollinone /var/lib/docker
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/ollinone
+# The running OllinOne Release's images, written by ollinone-update.
+EnvironmentFile=-/opt/ollinone/release.env
 ExecStart=/usr/bin/docker-compose --project-name ollinone up --detach --remove-orphans
 ExecStop=/usr/bin/docker-compose --project-name ollinone stop
 TimeoutStartSec=15min

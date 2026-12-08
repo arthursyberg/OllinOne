@@ -37,11 +37,17 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `OLLINONE_DB_PASSWORD` | `hub` | Password of the Hub's PostgreSQL user (only reachable on the private network). |
 | `OLLINONE_HTTPS_PUBLISH` / `OLLINONE_HTTP_PUBLISH` | `443:443` / `80:80` | Docker port publishing for Caddy. |
 | `OLLINONE_HUB_IMAGE` | `ollinone/hub:dev` | Hub image to run. |
+| `OLLINONE_POSTGRES_IMAGE` / `OLLINONE_CADDY_IMAGE` | `postgres:17-alpine` / `caddy:2.11.9-alpine` | PostgreSQL and Caddy images to run. On a Core, these and `OLLINONE_HUB_IMAGE` come from the running Release (see `core/README.md`). |
 | `OLLINONE_CORE_DIR` | *(empty volume)* | Folder the Core installer leaves files in for the Hub, mounted read-only. If it holds `disk-recovery-key`, first-run setup adds that key to the Recovery Kit. A Core sets it to `/var/lib/ollinone/core`. |
 
 The Hub process itself also reads `OLLINONE_DATABASE_URL`, `OLLINONE_LISTEN`,
 `OLLINONE_CADDY_ADMIN`, `OLLINONE_HUB_UPSTREAM`, `OLLINONE_PKI_DIR` and
-`OLLINONE_TRUSTED_PROXIES` and `OLLINONE_DISK_RECOVERY_KEY_FILE`, which `compose.yaml` sets (see `cmd/hub/config.go`).
+`OLLINONE_TRUSTED_PROXIES` and `OLLINONE_DISK_RECOVERY_KEY_FILE`, which `compose.yaml` sets, and `OLLINONE_UPDATE_STATUS_FILE`
+(default `/run/ollinone/core/updates.json`, the Core's update status) (see `cmd/hub/config.go`).
+
+The Hub and Caddy have health checks. The Hub is healthy once it has
+configured Caddy and reaches its database (`GET /api/v1/health` answers 200);
+a Core rolls back an update whose containers do not get healthy.
 
 ## The home network
 

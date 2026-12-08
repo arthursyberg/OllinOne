@@ -46,6 +46,13 @@ log "The installer"
 		-o "$work/ollinone-installer" ./cmd/ollinone-installer
 )
 
+log "The updater"
+(
+	cd "$repo/core/updater"
+	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' \
+		-o "$work/ollinone-update" ./cmd/ollinone-update
+)
+
 packages() { grep -v -e '^#' -e '^$' "$1" | paste -sd, -; }
 
 # Overlay files are copied owned by root, whoever checked out the repo.
@@ -84,6 +91,8 @@ mmdebstrap "${mmdebstrap_common[@]}" \
 	--customize-hook='rm -f "$1/etc/apt/sources.list"' \
 	--customize-hook="upload '$work/debian.sources' /etc/apt/sources.list.d/debian.sources" \
 	--customize-hook='rm -rf "$1"/var/lib/apt/lists/* "$1"/var/cache/apt/*.bin' \
+	--customize-hook="upload '$work/ollinone-update' /usr/local/sbin/ollinone-update" \
+	--customize-hook='chmod 0755 "$1/usr/local/sbin/ollinone-update"' \
 	"$SUITE" "$work/core.tar.zst" "${SOURCES[@]}"
 
 log "The live system (runs the installer from the thumbstick)"

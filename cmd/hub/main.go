@@ -12,14 +12,17 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/api"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/router"
 	"github.com/arthursyberg/OllinOne/internal/store"
+	"github.com/arthursyberg/OllinOne/internal/updates"
 	"github.com/arthursyberg/OllinOne/web"
 )
 
@@ -57,13 +60,25 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	var caddyConfigured atomic.Bool
+	updateStatus := updates.Reader{Path: cfg.UpdateStatusFile}
 	handler := api.New(api.Deps{
 		Web:                 web.Dist(),
 		Identity:            identity.New(db),
 		Home:                home,
 		Proxies:             homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
 		DiskRecoveryKeyFile: cfg.DiskRecoveryKeyFile,
-		Log:                 log,
+		Updates:             updateStatus,
+		Alerts:              alerts.New(db, updateStatus),
+		Ready: func(ctx context.Context) error {
+			if !caddyConfigured.Load() {
+				return errors.New("caddy is not configured yet")
+			}
+			ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			return db.Ping(ctx)
+		},
+		Log: log,
 	})
 	srv := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
@@ -82,6 +97,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	caddyConfigured.Store(true)
 	log.Info("caddy configured")
 
 	select {

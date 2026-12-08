@@ -5,6 +5,10 @@
 #
 # Only Caddy publishes ports. The Hub configures Caddy through Caddy's admin
 # API on the private `hub` network; port 2019 is never published.
+#
+# On a Core, ollinone-update sets the OLLINONE_*_IMAGE variables to the
+# running Release's images (from release.env) and relies on the health
+# checks below: an update whose containers are not healthy is rolled back.
 name: ollinone
 
 services:
@@ -31,12 +35,20 @@ services:
       # elsewhere it is an empty volume.
       - ${OLLINONE_CORE_DIR:-core}:/run/ollinone/core:ro
     networks: [hub]
+    # Healthy once the Hub has configured Caddy and reaches its database.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 2m
+      start_interval: 1s
     depends_on:
       postgres:
         condition: service_healthy
 
   postgres:
-    image: postgres:17-alpine
+    image: ${OLLINONE_POSTGRES_IMAGE:-postgres:17-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_USER: hub
@@ -52,7 +64,7 @@ services:
       retries: 60
 
   caddy:
-    image: caddy:2.11.9-alpine
+    image: ${OLLINONE_CADDY_IMAGE:-caddy:2.11.9-alpine}
     restart: unless-stopped
     # The boot config only opens the admin API on the private network.
     # Everything else (routes, TLS, the Hub's CA) is pushed by the Hub.
@@ -67,6 +79,13 @@ services:
       - caddy-data:/data
       - caddy-config:/config
     networks: [hub]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 1m
+      start_interval: 1s
 
 networks:
   hub: {}

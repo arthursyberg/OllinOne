@@ -282,12 +282,15 @@ function showPasswordReset(token: string) {
   );
 }
 
-function nav(user: User, current: "home" | "security" | "users"): HTMLElement {
+function nav(user: User, current: "home" | "security" | "users" | "updates"): HTMLElement {
   const items: [string, typeof current, () => void][] = [
     ["Home", "home", () => showHome(user)],
     ["Your security", "security", () => showSecurity(user)],
   ];
-  if (user.role === "admin") items.push(["Users", "users", () => showUsers(user)]);
+  if (user.role === "admin") {
+    items.push(["Users", "users", () => showUsers(user)]);
+    items.push(["Updates", "updates", () => showUpdates(user)]);
+  }
   const signOut = button("Sign out", async () => {
     await api.signOut();
     showSignIn();
@@ -313,10 +316,106 @@ function showHome(user: User) {
       h("p", { class: "notice" }, "Admins must use two-factor sign-in. Turn it on to reach the Admin screens. ", go),
     );
   }
+  const alertArea = h("div", {});
   show(
     nav(user, "home"),
     h("p", {}, `Signed in as ${user.username}${user.role === "admin" ? " (Admin)" : ""}.`),
     ...notes,
+    alertArea,
+  );
+  if (user.role === "admin" && user.secondFactor) void showAlerts(alertArea);
+}
+
+// showAlerts fills area with the Hub's Alerts, each dismissable.
+async function showAlerts(area: HTMLElement) {
+  const error = h("p", { class: "error", role: "alert" });
+  let alerts;
+  try {
+    ({ alerts } = await api.alerts());
+  } catch (err) {
+    area.replaceChildren(h("p", { class: "error" }, errorText(err)));
+    return;
+  }
+  if (alerts.length === 0) {
+    area.replaceChildren();
+    return;
+  }
+  area.replaceChildren(
+    h("h2", {}, "Alerts"),
+    error,
+    h(
+      "ul",
+      { class: "list" },
+      ...alerts.map((a) =>
+        h(
+          "li",
+          { class: "notice" },
+          h("span", {}, h("strong", {}, a.title), h("br"), a.detail, h("br"), when(a.raisedAt)),
+          button(
+            "Dismiss",
+            async () => {
+              await api.dismissAlert(a.id);
+              await showAlerts(area);
+            },
+            error,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+const outcomes: Record<string, string> = {
+  updated: "Updated",
+  "rolled-back": "Failed, rolled back",
+  "rollback-failed": "Failed, rollback failed",
+};
+
+async function showUpdates(user: User) {
+  let u;
+  try {
+    u = await api.updates();
+  } catch (err) {
+    return show(nav(user, "updates"), h("p", { class: "error" }, errorText(err)));
+  }
+  const name = (v: string) => (v ? `OllinOne ${v}` : "as installed");
+  const check = u.checkedAt
+    ? `Last checked for updates ${when(u.checkedAt)}${u.checkError ? `: ${u.checkError}` : "."}`
+    : "The server has not checked for updates yet.";
+  show(
+    nav(user, "updates"),
+    h("h2", {}, "Updates"),
+    h("p", {}, `This Hub runs ${u.release ? `OllinOne ${u.release}` : "the release it was installed with"}.`),
+    h(
+      "p",
+      {},
+      "The server installs OllinOne updates by itself every night, and rolls an update back if the Hub does not start properly with it. " +
+        "Security updates of the operating system install by themselves too. Checking for updates is the only time the server contacts OllinOne, and it sends nothing about you.",
+    ),
+    h("p", { class: u.checkError ? "error" : "" }, check),
+    h("h2", {}, "History"),
+    u.history.length === 0
+      ? h("p", {}, "No updates yet.")
+      : h(
+          "table",
+          {},
+          h("thead", {}, h("tr", {}, ...["When", "From", "To", "Result", "Details"].map((t) => h("th", {}, t)))),
+          h(
+            "tbody",
+            {},
+            ...u.history.map((e) =>
+              h(
+                "tr",
+                {},
+                h("td", {}, when(e.finishedAt)),
+                h("td", {}, name(e.from)),
+                h("td", {}, name(e.to)),
+                h("td", {}, outcomes[e.outcome] ?? e.outcome),
+                h("td", {}, e.reason ?? e.notes ?? ""),
+              ),
+            ),
+          ),
+        ),
   );
 }
 

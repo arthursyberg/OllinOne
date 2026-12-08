@@ -1,0 +1,12 @@
+# Every night, well before unattended-upgrades may restart the machine at
+# 04:00, and on the next start if the machine was off.
+[Unit]
+Description=Check for OllinOne updates every night
+
+[Timer]
+OnCalendar=*-*-* 02:00
+RandomizedDelaySec=45min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

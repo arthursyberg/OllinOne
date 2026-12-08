@@ -57,6 +57,32 @@ export interface SetupStarted {
   recoveryKit: { recoveryCode: string; diskRecoveryKey?: string };
 }
 
+export interface Update {
+  from: string;
+  to: string;
+  notes?: string;
+  startedAt: string;
+  finishedAt: string;
+  outcome: "updated" | "rolled-back" | "rollback-failed";
+  reason?: string;
+}
+
+export interface Updates {
+  // null until the Core first updates: it runs what it was installed with.
+  release: string | null;
+  checkedAt: string | null;
+  checkError?: string;
+  history: Update[];
+}
+
+export interface Alert {
+  id: string;
+  kind: string;
+  title: string;
+  detail: string;
+  raisedAt: string;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -114,4 +140,8 @@ export const api = {
   invites: () => call<{ invites: Invite[] }>("GET", "/invites"),
   createInvite: () => call<Link>("POST", "/invites"),
   revokeInvite: (id: number) => call<void>("DELETE", `/invites/${id}`),
+
+  updates: () => call<Updates>("GET", "/updates"),
+  alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
+  dismissAlert: (id: string) => call<void>("DELETE", `/alerts/${encodeURIComponent(id)}`),
 };

@@ -46,7 +46,57 @@ The Hub's platform is `/opt/ollinone/compose.yaml` (the repo's
 `/opt/ollinone/.env` with `OLLINONE_HUB_HOSTS` (`<hostname>.local` and the
 machine's IP), `OLLINONE_CORE_DIR` and a random `OLLINONE_DB_PASSWORD`.
 
-Security updates install automatically through unattended-upgrades.
+## Updates
+
+Debian security updates install automatically through unattended-upgrades,
+which restarts the machine at 04:00 when an update needs it.
+
+Everything else is a **Release**: the Hub's, PostgreSQL's and Caddy's
+images, pinned by digest, published by OllinOne as a small signed JSON
+document. Every night between 02:00 and 02:45, `ollinone-update.timer` runs
+`ollinone-update` (`updater/`, ADR 0008), which:
+
+1. fetches the newest Release and its signature from `OLLINONE_RELEASE_URL`
+   with a bare GET: no identifiers, no telemetry. It is the only time a Core
+   contacts OllinOne;
+2. ignores it unless the signature verifies with `OLLINONE_RELEASE_KEY`, the
+   version is newer than the running one and has never been rolled back
+   here, and every image is pinned by digest;
+3. pulls the images, saves the Hub's database to
+   `/var/lib/ollinone/update/hub-database.dump`, writes the Release's images
+   to `/opt/ollinone/release.env` (which `ollinone.service` reads at boot)
+   and swaps the containers with `docker-compose up --wait`;
+4. if the containers are not healthy within five minutes, puts the previous
+   `release.env` back, restores the saved database, starts the previous
+   Release again and remembers not to try that version again.
+
+It records the outcome in `/var/lib/ollinone/core/updates.json`, which the
+Hub reads to show Admins the running Release and the update history, and to
+raise an Alert for each rollback. `/etc/ollinone/update.env` holds the
+release address and key; while either is empty the Core does not update
+itself and the Hub says so.
+
+To run a check by hand: `systemctl start ollinone-update.service`, then
+`journalctl -u ollinone-update`.
+
+A Release is published as `release.json`:
+
+```json
+{
+  "release": "1.2.0",
+  "notes": "What changed, for Admins.",
+  "images": {
+    "hub": "ghcr.io/…/hub@sha256:…",
+    "postgres": "postgres:17-alpine@sha256:…",
+    "caddy": "caddy:2.11.9-alpine@sha256:…"
+  }
+}
+```
+
+with `release.json.sig` next to it: the base64 Ed25519 signature of the
+file's exact bytes. A service left out keeps its image from the compose
+file. A Release must not move PostgreSQL to a new major version: that needs
+a data migration the updater does not do.
 
 ## Unattended installs
 

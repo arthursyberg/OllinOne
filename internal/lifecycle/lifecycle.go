@@ -95,15 +95,15 @@ func (e *RefusedError) Error() string {
 
 // Lifecycle installs and lists Apps.
 type Lifecycle struct {
-	cfg    Config
-	db     *pgxpool.Pool
-	shop   *sources.Shop
-	data   *provisioner.Provisioner
+	cfg     Config
+	db      *pgxpool.Pool
+	shop    *sources.Shop
+	data    *provisioner.Provisioner
 	router  *router.Router
 	clients Clients
 	docker  *engine
-	log    *slog.Logger
-	probe  *http.Client
+	log     *slog.Logger
+	probe   *http.Client
 
 	// mu serialises installs and recovery, so the routes pushed to Caddy
 	// always match the apps table.

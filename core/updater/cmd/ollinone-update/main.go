@@ -6,7 +6,7 @@
 // /etc/ollinone/update.env sets on a Core:
 //
 //	OLLINONE_RELEASE_URL      where OllinOne publishes the newest Release
-//	OLLINONE_RELEASE_KEY      OllinOne's Ed25519 release key, base64
+//	OLLINONE_RELEASE_KEY      OllinOne's minisign public key (the base64 line)
 //	OLLINONE_PLATFORM_DIR     the platform's Compose directory (/opt/ollinone)
 //	OLLINONE_COMPOSE          the Compose command (docker-compose)
 //	OLLINONE_COMPOSE_PROJECT  the Compose project (ollinone)
@@ -21,8 +21,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"fmt"
 	"os"
 	"os/signal"
@@ -30,6 +28,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"aead.dev/minisign"
 
 	"github.com/arthursyberg/ollinone/core/updater"
 )
@@ -48,13 +48,12 @@ func run() error {
 		}
 		return def
 	}
-	var key ed25519.PublicKey
+	var key *minisign.PublicKey
 	if s := get("OLLINONE_RELEASE_KEY", ""); s != "" {
-		b, err := base64.StdEncoding.DecodeString(s)
-		if err != nil || len(b) != ed25519.PublicKeySize {
-			return fmt.Errorf("OLLINONE_RELEASE_KEY is not a base64 Ed25519 public key")
+		key = new(minisign.PublicKey)
+		if err := key.UnmarshalText([]byte(s)); err != nil {
+			return fmt.Errorf("OLLINONE_RELEASE_KEY is not a minisign public key: %w", err)
 		}
-		key = b
 	}
 	wait, err := time.ParseDuration(get("OLLINONE_UPDATE_WAIT", "5m"))
 	if err != nil {

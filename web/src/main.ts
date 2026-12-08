@@ -13,6 +13,7 @@ import {
   type SettingValues,
   type SetupStarted,
   type ShopApp,
+  type ShopQuery,
   type SignInRequest,
   type User,
 } from "./api";
@@ -892,22 +893,25 @@ async function showUpdates(user: User) {
   );
 }
 
-function shopEntry(app: ShopApp, user: User): HTMLElement {
+// sourceBadge says which Source an App comes from, marking the
+// Community Source's Apps as unreviewed.
+function sourceBadge(app: ShopApp): HTMLElement {
+  return app.unreviewed
+    ? h("span", { class: "badge unreviewed", title: "From the Community Source: not reviewed by OllinOne" }, "Unreviewed")
+    : h("span", { class: "badge official", title: "From the Official Source: reviewed by OllinOne" }, "Official");
+}
+
+function appIcon(app: ShopApp): Node {
+  return app.icon ? h("img", { class: "icon", src: app.icon, alt: "" }) : new Text();
+}
+
+// installControl is an App's Install button, which asks for the App's
+// settings first if it has any.
+function installControl(app: ShopApp, user: User): HTMLElement {
   const status = h("p", { class: "error", role: "alert" });
   const install = h("button", { type: "button" }, app.installed ? "Installed" : "Install");
   install.disabled = app.installed;
-  const entry = h(
-    "li",
-    {},
-    h("strong", {}, app.name),
-    ` ${app.version}`,
-    app.source === "community" ? h("span", { class: "unreviewed" }, " unreviewed") : "",
-    h("p", {}, app.description),
-    h("p", { class: "meta" }, `${app.author} · ${app.license} · ${app.category}`),
-    app.keptData && !app.installed ? h("p", {}, "Its App Data was kept when it was Uninstalled: installing it picks it back up.") : "",
-    install,
-    status,
-  );
+  const box = h("div", {}, install, status);
   const run = async (settings: SettingValues) => {
     await api.install(app.id, settings);
     showHome(user);
@@ -932,19 +936,161 @@ function shopEntry(app: ShopApp, user: User): HTMLElement {
       install.disabled = false;
     }
   });
-  return entry;
+  return box;
 }
 
-async function showShop(user: User) {
+function keptDataNote(app: ShopApp): Node {
+  return app.keptData && !app.installed
+    ? h("p", {}, "Its App Data was kept when it was Uninstalled: installing it picks it back up.")
+    : new Text();
+}
+
+function shopEntry(app: ShopApp, user: User, query: ShopQuery): HTMLElement {
+  const open = h("button", { type: "button", class: "link" }, app.name);
+  open.addEventListener("click", () => showShopApp(user, app.id, query));
+  return h(
+    "li",
+    {},
+    h("div", { class: "title" }, appIcon(app), h("strong", {}, open), ` ${app.version} `, sourceBadge(app)),
+    h("p", {}, app.description),
+    h("p", { class: "meta" }, `${app.author} · ${app.license} · ${app.category}`),
+    keptDataNote(app),
+    installControl(app, user),
+  );
+}
+
+async function showShop(user: User, query: ShopQuery = {}) {
+  const search = h("input", { type: "search", name: "q", placeholder: "Search by name", "aria-label": "Search by name" });
+  search.value = query.q ?? "";
+  const category = h("select", { name: "category", "aria-label": "Category" }, h("option", { value: "" }, "All categories"));
+  const source = h(
+    "select",
+    { name: "source", "aria-label": "Source" },
+    h("option", { value: "" }, "Both Sources"),
+    h("option", { value: "official" }, "Official"),
+    h("option", { value: "community" }, "Community (unreviewed)"),
+  );
+  source.value = query.source ?? "";
+  const status = h("p", { class: "error", role: "alert" });
+  const refresh = button(
+    "Refresh",
+    async () => {
+      // A Source that could not be fetched keeps what it listed before.
+      try {
+        await api.refreshShop();
+      } finally {
+        await load();
+      }
+    },
+    status,
+  );
   const list = h("ul", { class: "shop" });
-  show(nav(user, "shop"), h("h2", {}, "Shop"), list);
+  show(
+    nav(user, "shop"),
+    h("h2", {}, "Shop"),
+    h(
+      "p",
+      { class: "meta" },
+      "Apps from the Official Source are reviewed by OllinOne. Apps from the Community Source pass automated checks but are not reviewed. The Shop refreshes both Sources on its own.",
+    ),
+    h("div", { class: "filters" }, search, category, source, refresh),
+    status,
+    list,
+  );
+
+  let loaded = 0;
+  const load = async () => {
+    const mine = ++loaded;
+    query = { q: search.value.trim(), category: category.value, source: source.value as ShopQuery["source"] };
+    try {
+      const { apps, categories } = await api.shop(query);
+      if (mine !== loaded) return; // a newer search overtook this one
+      const chosen = category.value || query.category || "";
+      category.replaceChildren(
+        h("option", { value: "" }, "All categories"),
+        ...categories.map((c) => h("option", { value: c }, c)),
+      );
+      category.value = chosen;
+      list.replaceChildren(...apps.map((a) => shopEntry(a, user, query)));
+      if (apps.length === 0) {
+        const filtered = query.q || query.category || query.source;
+        list.append(h("li", {}, filtered ? "No App matches." : "No Source lists any Apps yet."));
+      }
+    } catch (err) {
+      if (mine === loaded) status.textContent = errorText(err);
+    }
+  };
+  let typing: number | undefined;
+  search.addEventListener("input", () => {
+    clearTimeout(typing);
+    typing = window.setTimeout(load, 250);
+  });
+  category.addEventListener("change", load);
+  source.addEventListener("change", load);
+  // The category list arrives with the first load.
+  if (query.category) category.append(h("option", { value: query.category }, query.category));
+  category.value = query.category ?? "";
+  await load();
+}
+
+// showShopApp is an App's page: everything an Admin decides by.
+async function showShopApp(user: User, id: string, query: ShopQuery = {}) {
+  const back = h("button", { type: "button", class: "link" }, "← Back to the Shop");
+  back.addEventListener("click", () => showShop(user, query));
+  let app: ShopApp;
   try {
-    const { apps } = await api.shop();
-    if (apps.length === 0) list.replaceWith(h("p", {}, "No Source lists any Apps yet."));
-    list.append(...apps.map((a) => shopEntry(a, user)));
+    ({ app } = await api.shopApp(id));
   } catch (err) {
-    list.replaceWith(h("p", { class: "error" }, errorText(err)));
+    show(nav(user, "shop"), back, h("p", { class: "error" }, errorText(err)));
+    return;
   }
+  const n = app.needs;
+  const needs: string[] = [
+    ...n.databases.map((d) => `${d.engine === "redis" ? "Redis" : "PostgreSQL"} database “${d.name}”`),
+    ...n.storage.map((s) => `File storage “${s}”`),
+    ...n.secrets.map((s) => `Generated secret “${s}”`),
+  ];
+  const stores: Node[] = [];
+  if (app.sisterApp?.appStore) stores.push(storeLink("App Store", app.sisterApp.appStore));
+  if (app.sisterApp?.playStore) stores.push(storeLink("Google Play", app.sisterApp.playStore));
+  const row = (label: string, ...value: (Node | string)[]) => h("tr", {}, h("th", {}, label), h("td", {}, ...value));
+  show(
+    nav(user, "shop"),
+    back,
+    h("h2", { class: "title" }, appIcon(app), app.name, " ", sourceBadge(app)),
+    app.unreviewed
+      ? h(
+          "p",
+          { class: "notice" },
+          "This App comes from the Community Source. It passed OllinOne's automated checks, but the OllinOne team has not reviewed it.",
+        )
+      : new Text(),
+    h("p", {}, app.description),
+    app.screenshots.length > 0
+      ? h("div", { class: "screenshots" }, ...app.screenshots.map((src, i) => h("img", { src, alt: `Screenshot ${i + 1} of ${app.name}` })))
+      : new Text(),
+    h(
+      "table",
+      { class: "details" },
+      row("Version", app.version),
+      row("App Author", app.author),
+      row("License", app.license),
+      row("Category", app.category),
+      row("Source", app.unreviewed ? "Community (unreviewed)" : "Official (reviewed by OllinOne)"),
+      row("Needs from the Hub", needs.length > 0 ? h("ul", {}, ...needs.map((x) => h("li", {}, x))) : "Nothing"),
+      row(
+        "Sister App",
+        app.sisterApp ? h("span", {}, "Yes: connect a phone to it once it is installed. ", ...stores) : "No",
+      ),
+    ),
+    keptDataNote(app),
+    installControl(app, user),
+  );
+}
+
+function storeLink(label: string, href: string): HTMLElement {
+  const a = h("a", { href, target: "_blank", rel: "noopener noreferrer" }, label);
+  return h("span", { class: "store" }, a, " ");
 }
 
 // qrSvg draws a QR code as SVG elements (no images, which the Hub's

@@ -31,7 +31,18 @@ button.link { background: none; border: none; padding: 0; color: #1a55b0; text-d
 .apps, .shop { list-style: none; padding: 0; }
 .shop li { background: #fff; padding: 1rem; margin: 0 0 1rem; }
 .meta { color: #5a6070; font-size: 0.9rem; }
-.unreviewed { color: #8a5a00; font-size: 0.9rem; }
+.badge { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 0.1rem 0.45rem; border-radius: 0.6rem; vertical-align: middle; }
+.badge.unreviewed { background: #fff3cd; color: #7a4d00; border: 1px solid #e0c46c; }
+.badge.official { background: #e3f1e6; color: #1f5f2e; border: 1px solid #9fcca8; }
+.title { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.icon { width: 2rem; height: 2rem; object-fit: contain; }
+h2 .icon { width: 3rem; height: 3rem; }
+.filters { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1rem 0; }
+.filters input { flex: 1 1 12rem; width: auto; margin: 0; }
+.filters select { font: inherit; padding: 0.4rem; }
+.screenshots { display: flex; gap: 0.5rem; overflow-x: auto; margin: 1rem 0; }
+.screenshots img { max-height: 16rem; border: 1px solid #d5d8de; }
+.details ul { margin: 0; padding-left: 1.1rem; }
 .alerts { list-style: none; padding: 0; }
 .alerts li { background: #fdecea; border: 1px solid #e0a39c; padding: 0.5rem 0.75rem; margin: 0 0 0.5rem; }
 .alerts p { margin: 0.25rem 0; }

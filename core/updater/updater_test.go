@@ -2,9 +2,7 @@ package updater
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"aead.dev/minisign"
 )
 
 const (
@@ -24,8 +24,8 @@ const (
 
 // publisher plays OllinOne: it serves a signed Release over HTTP.
 type publisher struct {
-	key      ed25519.PrivateKey
-	pub      ed25519.PublicKey
+	key      minisign.PrivateKey
+	pub      minisign.PublicKey
 	manifest []byte
 	sig      []byte
 	srv      *httptest.Server
@@ -34,7 +34,7 @@ type publisher struct {
 
 func newPublisher(t *testing.T) *publisher {
 	t.Helper()
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := minisign.GenerateEdDSAKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +44,8 @@ func newPublisher(t *testing.T) *publisher {
 		switch r.URL.Path {
 		case "/stable/release.json":
 			w.Write(p.manifest)
-		case "/stable/release.json.sig":
-			w.Write([]byte(base64.StdEncoding.EncodeToString(p.sig)))
+		case "/stable/release.json.minisig":
+			w.Write(p.sig)
 		default:
 			http.NotFound(w, r)
 		}
@@ -61,7 +61,7 @@ func (p *publisher) publish(t *testing.T, version string, images map[string]stri
 		t.Fatal(err)
 	}
 	p.manifest = b
-	p.sig = ed25519.Sign(p.key, b)
+	p.sig = minisign.Sign(p.key, b)
 }
 
 func (p *publisher) url() string { return p.srv.URL + "/stable/release.json" }
@@ -137,7 +137,7 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) updater() *Updater {
 	return &Updater{
 		ReleaseURL: f.pub.url(),
-		ReleaseKey: f.pub.pub,
+		ReleaseKey: &f.pub.pub,
 		Platform:   f.platform,
 		ReleaseEnv: filepath.Join(f.dir, "release.env"),
 		StatusFile: filepath.Join(f.dir, "updates.json"),
@@ -419,5 +419,19 @@ func TestARollbackCutShortIsFinishedByTheNextRun(t *testing.T) {
 	f.run(t)
 	if len(f.platform.pulled) != pulls {
 		t.Error("1.1.0 was tried again")
+	}
+}
+
+func TestAReleaseSignedWithAnotherKeyIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.pub.publish(t, "1.0.0", map[string]string{"hub": hubV1})
+	_, other, err := minisign.GenerateEdDSAKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pub.sig = minisign.Sign(other, f.pub.manifest)
+
+	if err := f.updater().Run(context.Background()); err == nil || len(f.platform.pulled) != 0 {
+		t.Fatalf("a release signed with someone else's key was applied (err %v)", err)
 	}
 }

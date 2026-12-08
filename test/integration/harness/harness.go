@@ -50,15 +50,22 @@ type Hub struct {
 type Option func(*config)
 
 type config struct {
-	host     string
-	env      map[string]string
-	official string
+	host      string
+	env       map[string]string
+	official  string
+	community string
 }
 
 // WithOfficialSource serves the Source Git repository in dir (see
 // FixtureSource) to the Hub as its Official Source.
 func WithOfficialSource(dir string) Option {
 	return func(c *config) { c.official = dir }
+}
+
+// WithCommunitySource serves the Source Git repository in dir (see
+// FixtureSource) to the Hub as its Community Source.
+func WithCommunitySource(dir string) Option {
+	return func(c *config) { c.community = dir }
 }
 
 // WithEnv sets an environment variable for the Hub container (any
@@ -89,8 +96,8 @@ func Start(t testing.TB, opts ...Option) *Hub {
 		project: "ollinone-it-" + randomHex(6),
 	}
 	h.files = []string{filepath.Join(RepoRoot(), "deploy", "compose.yaml")}
-	if cfg.official != "" {
-		h.files = append(h.files, sourceOverride(t, cfg.official))
+	if cfg.official != "" || cfg.community != "" {
+		h.files = append(h.files, sourceOverride(t, cfg.official, cfg.community))
 	}
 	h.env = append(os.Environ(),
 		"OLLINONE_HUB_IMAGE="+image,
@@ -98,6 +105,10 @@ func Start(t testing.TB, opts ...Option) *Hub {
 		"OLLINONE_HUB_HOSTS="+cfg.host,
 		"OLLINONE_HTTPS_PUBLISH=127.0.0.1::443",
 		"OLLINONE_HTTP_PUBLISH=127.0.0.1::80",
+		// A test Hub never reaches OllinOne's real Sources; a test
+		// names its own with WithOfficialSource and WithCommunitySource.
+		"OLLINONE_OFFICIAL_SOURCE=off",
+		"OLLINONE_COMMUNITY_SOURCE=off",
 	)
 	for k, v := range cfg.env {
 		h.env = append(h.env, k+"="+v)
@@ -341,13 +352,24 @@ func run(dir string, env []string, name string, args ...string) error {
 }
 
 // sourceOverride writes a Compose override that mounts the Source
-// repository in dir into the Hub and names it the Official Source.
-func sourceOverride(t testing.TB, dir string) string {
+// repositories in official and community (either may be empty) into the
+// Hub and names them its Sources.
+func sourceOverride(t testing.TB, official, community string) string {
 	t.Helper()
-	const mounted = "/run/ollinone/test-sources/official"
+	var env, vols strings.Builder
+	for _, src := range []struct{ name, variable, dir string }{
+		{"official", "OLLINONE_OFFICIAL_SOURCE", official},
+		{"community", "OLLINONE_COMMUNITY_SOURCE", community},
+	} {
+		if src.dir == "" {
+			continue
+		}
+		mounted := "/run/ollinone/test-sources/" + src.name
+		fmt.Fprintf(&env, "      %s: %s\n", src.variable, mounted)
+		fmt.Fprintf(&vols, "      - %q\n", src.dir+":"+mounted+":ro")
+	}
 	f := filepath.Join(t.TempDir(), "sources.yaml")
-	yaml := fmt.Sprintf("services:\n  hub:\n    environment:\n      OLLINONE_OFFICIAL_SOURCE: %s\n    volumes:\n      - %q\n",
-		mounted, dir+":"+mounted+":ro")
+	yaml := "services:\n  hub:\n    environment:\n" + env.String() + "    volumes:\n" + vols.String()
 	if err := os.WriteFile(f, []byte(yaml), 0o644); err != nil {
 		t.Fatal(err)
 	}

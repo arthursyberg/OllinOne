@@ -143,7 +143,7 @@ func cleanupFixtures() {
 }
 
 // FixtureSource builds a Source Git repository holding the given fixture
-// App Packages, each with the digest of its freshly built image, in a
+// App Packages (perhaps none), each with the digest of its freshly built image, in a
 // temporary folder, and returns the repository's path. Serve it to a Hub
 // with WithOfficialSource.
 func FixtureSource(t testing.TB, apps ...FixtureApp) string {
@@ -248,7 +248,9 @@ func commitAll(dir string) error {
 		return err
 	}
 	_, err = wt.Commit("Fixture Source", &git.CommitOptions{
-		Author: &object.Signature{Name: "OllinOne tests", Email: "tests@ollinone.invalid", When: time.Now()},
+		// A Source may list no Apps yet.
+		AllowEmptyCommits: true,
+		Author:            &object.Signature{Name: "OllinOne tests", Email: "tests@ollinone.invalid", When: time.Now()},
 	})
 	return err
 }

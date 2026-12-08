@@ -91,9 +91,11 @@ func (in *Installer) run(env []string, name string, args ...string) (string, err
 	fmt.Fprintf(in.Log, "$ %s %s\n", name, strings.Join(args, " "))
 	cmd := exec.Command(name, args...)
 	cmd.Env = append(os.Environ(), env...)
+	// One writer for both streams, so exec copies them through a single
+	// pipe instead of writing to out from two goroutines at once.
 	var out bytes.Buffer
-	cmd.Stdout = io.MultiWriter(&out, in.Log)
-	cmd.Stderr = io.MultiWriter(&out, in.Log)
+	w := io.MultiWriter(&out, in.Log)
+	cmd.Stdout, cmd.Stderr = w, w
 	if err := cmd.Run(); err != nil {
 		fmt.Fprintf(in.Log, "(%s: %v)\n", name, err)
 		return out.String(), fmt.Errorf("%s failed: %w: %s", name, err, lastLines(out.String(), 5))

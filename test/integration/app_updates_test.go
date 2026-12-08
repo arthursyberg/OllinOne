@@ -188,23 +188,44 @@ func TestAnUpdateThatFailsToStartIsRolledBack(t *testing.T) {
 	installNotes(t, admin, notesID)
 	c := hub.Client(t)
 	writeNotesData(t, c, notesURL)
+	original := readNotesData(t, c, notesURL)
+
+	harness.PublishToSource(t, source, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK,
+		Edit: notesVersion("1.1.0", "2", "Works.")})
+	refreshShop(t, admin)
+	if r := updateApp(admin, notesID, "1.1.0"); r.StatusCode != http.StatusOK {
+		t.Fatalf("update: %s %s", r.Status, r.Body)
+	}
+	changeNotesData(t, c, notesURL)
 	before := readNotesData(t, c, notesURL)
 
 	// This version writes a note, then crashes at every start.
 	harness.PublishToSource(t, source, harness.FixtureApp{Name: "notes", Variant: harness.FixtureCrash,
-		Edit: notesVersion("1.1.0", "2", "Crashes.")})
+		Edit: notesVersion("1.2.0", "3", "Crashes.")})
 	refreshShop(t, admin)
-	r := updateApp(admin, notesID, "1.1.0")
+	r := updateApp(admin, notesID, "1.2.0")
 	if r.StatusCode != http.StatusBadGateway || !strings.Contains(string(r.Body), "update_failed") {
 		t.Fatalf("a failing update answered %s %s", r.Status, r.Body)
 	}
 	wantAppState(t, admin, notesID, "running", "healthy")
-	if a := appWithUpdatesOf(t, admin, notesID); a.Version != "1.0.0" || a.Rollback != nil {
-		t.Fatalf("App after a failed update = %+v", a)
+	if mark, _ := appEnv(t, c, notesURL, "MARK"); mark != "v1.1.0" {
+		t.Fatalf("after the failed update the App has MARK=%q, want 1.1.0's", mark)
 	}
 	if after := readNotesData(t, c, notesURL); !sameData(after, before) {
 		t.Fatalf("after the failed update the App finds %+v, want %+v", after, before)
 	}
+
+	// The earlier update can still be rolled back.
+	if a := appWithUpdatesOf(t, admin, notesID); a.Version != "1.1.0" || a.Rollback == nil || a.Rollback.Version != "1.0.0" {
+		t.Fatalf("App after a failed update = %+v", a)
+	}
+	if r := rollBack(admin, notesID); r.StatusCode != http.StatusOK {
+		t.Fatalf("rolling back the earlier update: %s %s", r.Status, r.Body)
+	}
+	if after := readNotesData(t, c, notesURL); !sameData(after, original) {
+		t.Fatalf("after the rollback the App finds %+v, want %+v", after, original)
+	}
+	wantAppState(t, admin, notesID, "running", "healthy")
 }
 
 func TestOfficialAppsGetOnlyOfficialVersionsAndOldVersionsNeverRunOnNewerData(t *testing.T) {

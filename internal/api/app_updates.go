@@ -8,7 +8,6 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/appupdates"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
-	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/pkg/apppackage"
 )
 
@@ -86,6 +85,11 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, map[string]any{"app": toAppJSON(app), "backup": snap.ID})
+	case errors.As(err, &failed):
+		// First: it wraps what failed, which may look like the refusals
+		// below, but the update was applied and rolled back.
+		s.logError("App update failed", appID, err)
+		writeError(w, http.StatusBadGateway, "update_failed", err.Error())
 	case errors.Is(err, lifecycle.ErrNotInstalled):
 		writeError(w, http.StatusNotFound, "not_installed", "no installed App has this id")
 	case errors.Is(err, appupdates.ErrNoUpdate):
@@ -104,11 +108,6 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "address_taken", "another installed App already has the new version's address")
 	case errors.Is(err, provisioner.ErrUnsupported), errors.Is(err, provisioner.ErrFull):
 		writeError(w, http.StatusUnprocessableEntity, "unsupported_need", err.Error())
-	case errors.As(err, &failed):
-		s.logError("App update failed", appID, err)
-		writeError(w, http.StatusBadGateway, "update_failed", err.Error())
-	case errors.Is(err, sources.ErrNotListed):
-		writeError(w, http.StatusConflict, "no_update", "the App's Source lists no newer version of it")
 	default:
 		s.logError("App update failed before changing anything", appID, err)
 		writeError(w, http.StatusBadGateway, "update_not_applied", "nothing was changed: "+err.Error())

@@ -32,6 +32,23 @@ func (l *Lifecycle) Manifest(ctx context.Context, appID string) (*apppackage.Man
 	return ParseManifest(*raw)
 }
 
+// FormatManifest writes a manifest as the Hub keeps it.
+func FormatManifest(m *apppackage.Manifest) (string, error) {
+	b, err := yaml.Marshal(m)
+	return string(b), err
+}
+
+// PullImages fetches the images of version m, so that replacing the App
+// with it later does not wait on the network.
+func (l *Lifecycle) PullImages(ctx context.Context, m *apppackage.Manifest) error {
+	for _, img := range m.Images {
+		if err := l.docker.ensureImage(ctx, img.Image); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ParseManifest reads a manifest as the Hub keeps it.
 func ParseManifest(raw string) (*apppackage.Manifest, error) {
 	var m apppackage.Manifest
@@ -90,12 +107,10 @@ func (l *Lifecycle) Replace(ctx context.Context, appID string, m *apppackage.Man
 	if taken {
 		return false, ErrAddressTaken
 	}
-	for _, img := range m.Images {
-		if err := l.docker.ensureImage(ctx, img.Image); err != nil {
-			return false, err
-		}
+	if err := l.PullImages(ctx, m); err != nil {
+		return false, err
 	}
-	manifest, err := yaml.Marshal(m)
+	manifest, err := FormatManifest(m)
 	if err != nil {
 		return false, err
 	}
@@ -115,7 +130,7 @@ func (l *Lifecycle) Replace(ctx context.Context, appID string, m *apppackage.Man
 			errs = append(errs, err)
 		}
 	}
-	if err := l.swap(ctx, a, m, host, settings, string(manifest)); err != nil {
+	if err := l.swap(ctx, a, m, host, settings, manifest); err != nil {
 		errs = append(errs, err)
 	}
 	errs = append(errs, l.setStopped(ctx, appID, a.stopped))

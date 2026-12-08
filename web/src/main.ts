@@ -3,6 +3,7 @@ import qrcode from "qrcode-generator";
 import {
   api,
   ApiError,
+  type Backup,
   type AppRestriction,
   type AppSetting,
   type AppStatus,
@@ -514,7 +515,7 @@ async function showBackups(user: User, notice = "") {
     return h(
       "li",
       {},
-      h("p", {}, `${when(b.takenAt)} (${b.kind === "nightly" ? "nightly" : "on demand"})`),
+      h("p", {}, `${when(b.takenAt)} (${backupKindText[b.kind]})`),
       h("p", { class: "meta" }, `${b.apps.length} App${b.apps.length === 1 ? "" : "s"} · ${b.id.slice(0, 8)}`),
       ...(b.apps.length ? [h("p", { class: "actions" }, pick, " ", restore), rerr] : []),
     );
@@ -609,6 +610,12 @@ function restrictionEditor(appID: string, usernames: string[]): HTMLElement {
     error,
   );
 }
+
+const backupKindText: Record<Backup["kind"], string> = {
+  nightly: "nightly",
+  "on-demand": "on demand",
+  "pre-update": "just before an update",
+};
 
 // manageEntry shows one installed App's state, health and App Data size,
 // with buttons to stop, start, restart, Uninstall it and read its logs,

@@ -206,9 +206,9 @@ func (b *Backup) Take(ctx context.Context, kind string) (Snapshot, error) {
 }
 
 // TakeBeforeUpdate backs up one App's App Data now, as a PreUpdate
-// backup, and forgets that App's earlier PreUpdate backups. Retention
-// leaves PreUpdate backups alone, and a failure is no Alert: the update
-// it was for does not go ahead.
+// backup. Retention leaves PreUpdate backups alone (see
+// ForgetBeforeUpdate), and a failure is no Alert: the update it was for
+// does not go ahead.
 func (b *Backup) TakeBeforeUpdate(ctx context.Context, appID string) (Snapshot, error) {
 	ctx = context.WithoutCancel(ctx)
 	b.mu.Lock()
@@ -239,9 +239,9 @@ func (b *Backup) record(ctx context.Context, taken bool, failure error) {
 	}
 }
 
-// take takes a backup of everything, or of the App only when only is
-// set.
-func (b *Backup) take(ctx context.Context, kind, only string) (Snapshot, error) {
+// take takes a backup of everything, or a PreUpdate backup of one App
+// when appID is set.
+func (b *Backup) take(ctx context.Context, kind, appID string) (Snapshot, error) {
 	if err := b.openRepository(ctx); err != nil {
 		return Snapshot{}, err
 	}
@@ -250,11 +250,11 @@ func (b *Backup) take(ctx context.Context, kind, only string) (Snapshot, error) 
 	if err := resetDir(stage); err != nil {
 		return Snapshot{}, err
 	}
-	what, mounts, err := b.stage(ctx, stage, only)
+	what, mounts, err := b.stage(ctx, stage, appID)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if only != "" && len(what.Apps) == 0 {
+	if appID != "" && len(what.Apps) == 0 {
 		return Snapshot{}, ErrNoAppData
 	}
 	stagingVolume, err := b.docker.hubVolume(ctx, b.cfg.StagingDir)
@@ -271,7 +271,7 @@ func (b *Backup) take(ctx context.Context, kind, only string) (Snapshot, error) 
 	}, mounts...)
 
 	tag := tagAll
-	if only != "" {
+	if appID != "" {
 		tag = tagPreUpdate
 	}
 	args := []string{"backup", root, "--host", "ollinone", "--tag", tag, "--tag", kind,
@@ -297,12 +297,10 @@ func (b *Backup) take(ctx context.Context, kind, only string) (Snapshot, error) 
 	for _, a := range what.Apps {
 		snap.Apps = append(snap.Apps, a.ID)
 	}
-	forget := append([]string{"forget", "--host", "ollinone", "--tag", tagAll, "--group-by", "host", "--prune"}, retention...)
-	if only != "" {
-		// Only the newest backup before an update can be rolled back to.
-		forget = []string{"forget", "--host", "ollinone", "--tag", tagPreUpdate + ",app=" + only,
-			"--group-by", "host", "--keep-last", "1", "--prune"}
+	if appID != "" {
+		return snap, nil
 	}
+	forget := append([]string{"forget", "--host", "ollinone", "--tag", tagAll, "--group-by", "host", "--prune"}, retention...)
 	res, err = b.restic(ctx, nil, forget...)
 	if err == nil {
 		err = res.err("forget")
@@ -311,6 +309,41 @@ func (b *Backup) take(ctx context.Context, kind, only string) (Snapshot, error) 
 		return snap, fmt.Errorf("backup: the backup was taken, but pruning old backups failed: %w", err)
 	}
 	return snap, nil
+}
+
+// ForgetBeforeUpdate removes the App's PreUpdate backups but keep, the
+// one its last update can be rolled back to (none when keep is empty).
+// Until then a failed update leaves its backup behind, so the rollback
+// point of an earlier update never goes missing.
+func (b *Backup) ForgetBeforeUpdate(ctx context.Context, appID, keep string) error {
+	ctx = context.WithoutCancel(ctx)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	res, err := b.restic(ctx, nil, "snapshots", "--host", "ollinone", "--tag", tagPreUpdate+",app="+appID, "--json")
+	if err != nil {
+		return err
+	}
+	if err := res.err("snapshots"); err != nil {
+		return err
+	}
+	snaps, err := parseSnapshots(res.Stdout)
+	if err != nil {
+		return err
+	}
+	args := []string{"forget", "--prune"}
+	for _, s := range snaps {
+		if s.ID != keep {
+			args = append(args, s.ID)
+		}
+	}
+	if len(args) == 2 {
+		return nil
+	}
+	res, err = b.restic(ctx, nil, args...)
+	if err != nil {
+		return err
+	}
+	return res.err("forget")
 }
 
 // openRepository makes the repository on first use.
@@ -354,14 +387,14 @@ func (b *Backup) restic(ctx context.Context, mounts []volumeMount, args ...strin
 
 // stage writes the dumps of every database and the description of the
 // snapshot into dir, makes a mount point in it for each storage area and
-// returns those mounts. When only is set, it stages that App's App Data
+// returns those mounts. When appID is set, it stages that App's App Data
 // alone, and none of the Hub's state.
-func (b *Backup) stage(ctx context.Context, dir, only string) (contents, []volumeMount, error) {
+func (b *Backup) stage(ctx context.Context, dir, appID string) (contents, []volumeMount, error) {
 	what := contents{TakenAt: time.Now().UTC()}
 	if err := os.MkdirAll(filepath.Join(dir, "hub", "keys"), 0o700); err != nil {
 		return what, nil, err
 	}
-	if only == "" {
+	if appID == "" {
 		if err := b.dumpPostgres(ctx, b.db.Config().ConnConfig.Database, filepath.Join(dir, "hub", "hub.dump")); err != nil {
 			return what, nil, fmt.Errorf("backup: the Hub's database: %w", err)
 		}
@@ -372,7 +405,7 @@ func (b *Backup) stage(ctx context.Context, dir, only string) (contents, []volum
 	}
 	var mounts []volumeMount
 	for _, a := range inventory {
-		if only != "" && a.AppID != only {
+		if appID != "" && a.AppID != appID {
 			continue
 		}
 		app := appContents{ID: a.AppID, DataVersion: a.DataVersion, Postgres: []string{}, Redis: []string{}, Storage: []string{}}

@@ -31,7 +31,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"gopkg.in/yaml.v3"
 
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
@@ -261,14 +260,14 @@ func (in *install) run(ctx context.Context) (App, error) {
 	host := m.Web.Address + "." + l.cfg.AppDomain
 	web := webImage(m)
 	upstream := net.JoinHostPort(l.docker.containerName(m.ID, web.Name), fmt.Sprint(m.Web.Port))
-	manifest, err := yaml.Marshal(m)
+	manifest, err := FormatManifest(m)
 	if err != nil {
 		return App{}, err
 	}
 
 	_, err = l.db.Exec(ctx, `INSERT INTO apps (id, source, version, name, host, upstream, health_check, sister_app, manifest, state)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'installing')`,
-		m.ID, in.source, m.Version, m.Name, host, upstream, m.Web.HealthCheck, m.SisterApp, string(manifest))
+		m.ID, in.source, m.Version, m.Name, host, upstream, m.Web.HealthCheck, m.SisterApp, manifest)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {

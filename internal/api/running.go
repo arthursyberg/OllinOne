@@ -46,12 +46,11 @@ func (s *server) appStatus(w http.ResponseWriter, r *http.Request) {
 		HealthDetail: st.HealthDetail, Restarts: st.Restarts, DataBytes: st.DataBytes,
 	}
 	if s.AppUpdates != nil {
+		// A Source that cannot be read hides the offer, not the status.
 		offer, err := s.AppUpdates.OfferFor(r.Context(), st.ID)
 		if err != nil {
-			s.internalError(w, r, err)
-			return
-		}
-		if offer != nil {
+			s.logError("looking for a new version", st.ID, err)
+		} else if offer != nil {
 			u := toAppUpdateJSON(*offer)
 			out.Update = &u
 		}

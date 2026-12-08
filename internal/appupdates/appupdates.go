@@ -26,7 +26,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"gopkg.in/yaml.v3"
 
 	"github.com/arthursyberg/OllinOne/internal/backup"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
@@ -94,11 +93,13 @@ type Apps interface {
 	List(ctx context.Context) ([]lifecycle.App, error)
 	Manifest(ctx context.Context, appID string) (*apppackage.Manifest, error)
 	Replace(ctx context.Context, appID string, m *apppackage.Manifest, while func(context.Context) error) (bool, error)
+	PullImages(ctx context.Context, m *apppackage.Manifest) error
 }
 
 // Backups is the Backup module as updates need it.
 type Backups interface {
 	TakeBeforeUpdate(ctx context.Context, appID string) (backup.Snapshot, error)
+	ForgetBeforeUpdate(ctx context.Context, appID, keep string) error
 	RestoreThrough(ctx context.Context, backupID, appID string, through backup.RestoreFunc) error
 }
 
@@ -152,16 +153,11 @@ func (u *Updates) Offers(ctx context.Context) ([]Offer, error) {
 // OfferFor returns the newer version on offer for an installed App, or
 // nil.
 func (u *Updates) OfferFor(ctx context.Context, appID string) (*Offer, error) {
-	installed, err := u.apps.List(ctx)
+	a, err := u.installed(ctx, appID)
 	if err != nil {
 		return nil, err
 	}
-	for _, a := range installed {
-		if a.ID == appID {
-			return u.offer(ctx, a)
-		}
-	}
-	return nil, lifecycle.ErrNotInstalled
+	return u.offer(ctx, a)
 }
 
 func (u *Updates) offer(ctx context.Context, a lifecycle.App) (*Offer, error) {
@@ -221,6 +217,10 @@ func (u *Updates) Update(ctx context.Context, appID, version string) (lifecycle.
 	if err := u.data.CheckDataVersion(ctx, appID, next.DataVersion); err != nil {
 		return lifecycle.App{}, backup.Snapshot{}, err
 	}
+	// Images first, so the backup is taken right before the App changes.
+	if err := u.apps.PullImages(ctx, next); err != nil {
+		return lifecycle.App{}, backup.Snapshot{}, err
+	}
 
 	snap, err := u.backups.TakeBeforeUpdate(ctx, appID)
 	if errors.Is(err, backup.ErrNoAppData) {
@@ -245,18 +245,24 @@ func (u *Updates) Update(ctx context.Context, appID, version string) (lifecycle.
 		}
 		return lifecycle.App{}, backup.Snapshot{}, failed
 	}
+	keep := ""
 	if prev != nil {
-		raw, err := yaml.Marshal(prev)
+		raw, err := lifecycle.FormatManifest(prev)
 		if err == nil {
 			_, err = u.db.Exec(ctx, `INSERT INTO app_updates (app_id, previous_version, previous_manifest, backup_id)
 				VALUES ($1, $2, $3, $4)
 				ON CONFLICT (app_id) DO UPDATE SET previous_version = excluded.previous_version,
 					previous_manifest = excluded.previous_manifest, backup_id = excluded.backup_id, updated_at = now()`,
-				appID, prev.Version, string(raw), snap.ID)
+				appID, prev.Version, raw, snap.ID)
 		}
 		if err != nil {
 			return lifecycle.App{}, snap, fmt.Errorf("appupdates: the App was updated, but recording how to roll it back failed: %w", err)
 		}
+		keep = snap.ID
+	}
+	// Only the backup before this update can be rolled back to now.
+	if err := u.backups.ForgetBeforeUpdate(ctx, appID, keep); err != nil {
+		u.log.Warn("forgetting earlier pre-update backups", "app", appID, "err", err)
 	}
 	after, err := u.installed(ctx, appID)
 	return after, snap, err

@@ -66,7 +66,7 @@ export interface RecoveryKitStatus {
 export interface Backup {
   id: string;
   takenAt: string;
-  kind: "nightly" | "on-demand";
+  kind: "nightly" | "on-demand" | "pre-update";
   apps: string[];
 }
 

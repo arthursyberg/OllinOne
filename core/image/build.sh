@@ -127,9 +127,10 @@ cp "$work/usr/lib/shim/mmx64.efi.signed" "$iso/EFI/boot/mmx64.efi"
 cp "$work/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed" "$iso/EFI/boot/grubx64.efi"
 
 efi=$work/efi.img
-faketime -f "@$SOURCE_DATE_EPOCH" mkfs.vfat -C -n OLLINONE -i 01110001 "$efi" 8192 >/dev/null
-faketime -f "@$SOURCE_DATE_EPOCH" mmd -i "$efi" ::/EFI ::/EFI/boot
-faketime -f "@$SOURCE_DATE_EPOCH" mcopy -i "$efi" "$iso"/EFI/boot/* ::/EFI/boot/
+fake=(faketime -f "@$(date -u -d "@$SOURCE_DATE_EPOCH" '+%Y-%m-%d %H:%M:%S')")
+"${fake[@]}" mkfs.vfat -C -n OLLINONE -i 01110001 "$efi" 8192 >/dev/null
+"${fake[@]}" mmd -i "$efi" ::/EFI ::/EFI/boot
+"${fake[@]}" mcopy -i "$efi" "$iso"/EFI/boot/* ::/EFI/boot/
 
 find "$iso" -exec touch --no-dereference --date="@$SOURCE_DATE_EPOCH" {} +
 xorriso -as mkisofs -iso-level 3 -rational-rock -joliet -joliet-long \

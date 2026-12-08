@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trust this Hub on your device</title>
+<link rel="stylesheet" href="{{.StylePath}}">
+</head>
+<body>
+<main>
+<h1>Trust this Hub on your device</h1>
+<p>Your Hub makes its own certificates for your home network. Your browser warns about them until your device trusts the Hub's root certificate. Do this once on every phone, tablet and computer you use with the Hub.</p>
+
+<p><a class="download" href="{{.CertificatePath}}" download="{{.CertificateFile}}">Download the Hub's root certificate</a></p>
+
+<p class="note">Before you trust it, you can check that these fingerprints match the ones this page shows on a device that already trusts the Hub:</p>
+<p class="note">SHA-256: <span class="fingerprint">{{.SHA256}}</span><br>
+SHA-1: <span class="fingerprint">{{.SHA1}}</span></p>
+
+<h2>Steps for your device</h2>
+
+<details{{if eq .Device "windows"}} open{{end}}>
+<summary>Windows</summary>
+<ol>
+<li>Download the certificate and open the downloaded file.</li>
+<li>Choose <b>Install Certificate…</b>, then <b>Current User</b> and <b>Next</b>.</li>
+<li>Choose <b>Place all certificates in the following store</b>, then <b>Browse…</b> and pick <b>Trusted Root Certification Authorities</b>. Choose <b>Next</b>, then <b>Finish</b>.</li>
+<li>Windows shows a security warning with a thumbprint. Check that it matches the SHA-1 fingerprint above, then choose <b>Yes</b>.</li>
+<li>Close and reopen your browser.</li>
+</ol>
+</details>
+
+<details{{if eq .Device "macos"}} open{{end}}>
+<summary>macOS</summary>
+<ol>
+<li>Download the certificate and open the downloaded file. Keychain Access opens; if it asks, add it to the <b>login</b> keychain.</li>
+<li>In Keychain Access, find <b>{{.Name}}</b> under the login keychain's certificates and double-click it.</li>
+<li>Open <b>Trust</b> and set <b>When using this certificate</b> to <b>Always Trust</b>.</li>
+<li>Close the window and confirm with your Mac's password.</li>
+<li>Close and reopen your browser.</li>
+</ol>
+</details>
+
+<details{{if eq .Device "ios"}} open{{end}}>
+<summary>iPhone and iPad</summary>
+<ol>
+<li>Open this page in Safari, tap the download button and choose <b>Allow</b>.</li>
+<li>Open <b>Settings</b> and tap <b>Profile Downloaded</b> near the top (or <b>General</b> › <b>VPN &amp; Device Management</b>). Tap the <b>{{.Name}}</b> profile, then <b>Install</b>, and confirm with your passcode.</li>
+<li>Go to <b>Settings</b> › <b>General</b> › <b>About</b> › <b>Certificate Trust Settings</b>, turn on <b>{{.Name}}</b> and tap <b>Continue</b>.</li>
+</ol>
+</details>
+
+<details{{if eq .Device "android"}} open{{end}}>
+<summary>Android</summary>
+<ol>
+<li>Download the certificate.</li>
+<li>Open <b>Settings</b> and search for <b>CA certificate</b>. On most phones it is under <b>Security &amp; privacy</b> › <b>More security settings</b> › <b>Encryption &amp; credentials</b> › <b>Install a certificate</b> › <b>CA certificate</b>.</li>
+<li>Choose <b>Install anyway</b>, confirm with your screen lock and pick the downloaded <code>{{.CertificateFile}}</code>.</li>
+</ol>
+<p class="note">Chrome trusts the Hub after this. Firefox for Android needs one more switch: in <b>Settings</b> › <b>About Firefox</b>, tap the Firefox logo five times, then turn on <b>Settings</b> › <b>Secret Settings</b> › <b>Use third party CA certificates</b>.</p>
+</details>
+
+<details{{if eq .Device "linux"}} open{{end}}>
+<summary>Linux</summary>
+<p>On Debian, Ubuntu and similar systems:</p>
+<pre><code>curl -o {{.CertificateFile}} http://{{.Host}}{{.CertificatePath}}
+sudo cp {{.CertificateFile}} /usr/local/share/ca-certificates/
+sudo update-ca-certificates</code></pre>
+<p>On Fedora and similar systems:</p>
+<pre><code>curl -o {{.CertificateFile}} http://{{.Host}}{{.CertificatePath}}
+sudo cp {{.CertificateFile}} /etc/pki/ca-trust/source/anchors/
+sudo update-ca-trust</code></pre>
+<p class="note">Browsers may keep their own list; see below.</p>
+</details>
+
+<details>
+<summary>Firefox on any computer</summary>
+<p>Firefox may keep its own list of trusted authorities. Open <b>Settings</b> › <b>Privacy &amp; Security</b> › <b>Certificates</b> › <b>View Certificates…</b> › <b>Authorities</b>, choose <b>Import…</b>, pick the downloaded certificate and tick <b>Trust this CA to identify websites</b>.</p>
+</details>
+
+<p><a href="https://{{.Host}}/">Continue to the Hub</a></p>
+</main>
+</body>
+</html>

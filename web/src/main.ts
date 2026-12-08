@@ -170,6 +170,12 @@ function goHome(user: User) {
   showHome(user);
 }
 
+// trustLink points to the Hub's guide for trusting its certificate on
+// each device, which the Hub also serves over plain HTTP.
+function trustLink(): HTMLElement {
+  return h("p", { class: "meta" }, h("a", { href: "/trust" }, "Set up your other devices to trust this Hub"));
+}
+
 function showSignIn() {
   show(
     h("h2", {}, "Sign in"),
@@ -189,6 +195,7 @@ function showSignIn() {
         }
       },
     ),
+    trustLink(),
   );
 }
 
@@ -323,6 +330,7 @@ function showHome(user: User) {
     ...notes,
     h("h2", {}, "Apps"),
     apps,
+    trustLink(),
   );
   api
     .apps()

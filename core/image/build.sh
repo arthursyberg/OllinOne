@@ -102,6 +102,15 @@ mmdebstrap "${mmdebstrap_common[@]}" \
 	--customize-hook='rm -rf "$1"/var/lib/apt/lists/* "$1"/var/cache/apt/*.bin' \
 	"$SUITE" "$work/live" "${SOURCES[@]}"
 
+# Per-file manifests, to find what differs when two builds do not match.
+manifest() { (cd "$1" && find . \( -type f -o -type l \) -print0 | LC_ALL=C sort -z |
+	xargs -0 stat -c '%n %a %u:%g %Y %s' ; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) >"$2"; }
+mkdir "$work/core-tree"
+tar --extract --zstd --file "$work/core.tar.zst" --directory "$work/core-tree" --numeric-owner --same-owner
+manifest "$work/core-tree" "$out/manifest-core.txt"
+rm -rf "$work/core-tree"
+manifest "$work/live" "$out/manifest-live.txt"
+
 log "The ISO"
 iso=$work/iso
 mkdir -p "$iso/live/platform" "$iso/boot/grub" "$iso/.disk" "$iso/EFI/boot"

@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -61,6 +62,9 @@ type Config struct {
 	// issuer. On each App's network it names Caddy, so an App's server
 	// reaches the Hub through the front door like a browser does.
 	HubName string
+	// RemoteDomain is the Admin's domain when the Hub starts with remote
+	// access on (see SetRemote), and empty otherwise.
+	RemoteDomain string
 }
 
 // Clients registers Apps with the Hub's OpenID Connect Provider. A client
@@ -68,6 +72,12 @@ type Config struct {
 type Clients interface {
 	Register(ctx context.Context, appID string, redirectURIs []string) (oidcprovider.Credentials, error)
 	Unregister(ctx context.Context, appID string) error
+	// RedirectURIs and SetRedirectURIs read and change where an App's
+	// client may send Users back to, as remote access is turned on or off.
+	RedirectURIs(ctx context.Context, appID string) ([]string, error)
+	SetRedirectURIs(ctx context.Context, appID string, redirectURIs []string) error
+	// Issuer is the Provider's issuer now.
+	Issuer() string
 }
 
 // App is an installed App.
@@ -81,6 +91,9 @@ type App struct {
 	// SisterApp is the phone app its package declares, connected by
 	// Pairing, or nil.
 	SisterApp *apppackage.SisterApp
+	// RemoteURL is the App's address under the Admin's own domain while
+	// remote access is on, and empty otherwise.
+	RemoteURL string
 }
 
 // Errors Install returns before it creates anything.
@@ -118,9 +131,11 @@ type Lifecycle struct {
 	log     *slog.Logger
 	probe   *http.Client
 
-	// mu serialises installs and recovery, so the routes pushed to Caddy
-	// always match the apps table.
+	// mu serialises installs, recovery and re-addressing, so the routes
+	// pushed to Caddy always match the apps table.
 	mu sync.Mutex
+	// remote is the Admin's domain while remote access is on, else "".
+	remote atomic.Pointer[string]
 }
 
 // New returns a Lifecycle. It talks to the Docker engine named by the
@@ -128,7 +143,7 @@ type Lifecycle struct {
 // with sec, and registers each App with the Hub's OpenID Connect Provider
 // through clients.
 func New(cfg Config, db *pgxpool.Pool, shop *sources.Shop, data *provisioner.Provisioner, sec *secrets.Store, rt *router.Router, clients Clients, log *slog.Logger) (*Lifecycle, error) {
-	docker, err := newEngine(cfg.Instance, cfg.HubName)
+	docker, err := newEngine(cfg.Instance)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +164,9 @@ func New(cfg Config, db *pgxpool.Pool, shop *sources.Shop, data *provisioner.Pro
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &Lifecycle{cfg: cfg, db: db, shop: shop, data: data, secrets: sec, router: rt, clients: clients, docker: docker, log: log, probe: probe}, nil
+	l := &Lifecycle{cfg: cfg, db: db, shop: shop, data: data, secrets: sec, router: rt, clients: clients, docker: docker, log: log, probe: probe}
+	l.remote.Store(&cfg.RemoteDomain)
+	return l, nil
 }
 
 // Close releases the Docker client.
@@ -276,7 +293,7 @@ func (in *install) run(ctx context.Context) (App, error) {
 	if err != nil {
 		return App{}, err
 	}
-	env := append(data.Env, "OLLINONE_APP_URL=https://"+host)
+	env := append(data.Env, "OLLINONE_APP_URL="+l.appURL(host))
 	for _, s := range in.settings {
 		env = append(env, s.Key+"="+s.Value)
 	}
@@ -284,11 +301,7 @@ func (in *install) run(ctx context.Context) (App, error) {
 	// The App signs Users in through the Hub. Its client goes with its
 	// record if the install fails; removing it first keeps undo explicit.
 	in.onUndo(func(ctx context.Context) error { return l.clients.Unregister(ctx, m.ID) })
-	redirects := make([]string, 0, len(m.OIDC.RedirectPaths))
-	for _, p := range m.OIDC.RedirectPaths {
-		redirects = append(redirects, "https://"+host+p)
-	}
-	creds, err := l.clients.Register(ctx, m.ID, redirects)
+	creds, err := l.clients.Register(ctx, m.ID, l.redirectURIs(host, m.OIDC.RedirectPaths))
 	if err != nil {
 		return App{}, err
 	}
@@ -300,7 +313,7 @@ func (in *install) run(ctx context.Context) (App, error) {
 	)
 
 	in.onUndo(func(ctx context.Context) error { return l.docker.removeApp(ctx, m.ID) })
-	if err := l.docker.createApp(ctx, m, env, data.Volumes); err != nil {
+	if err := l.docker.createApp(ctx, m, env, data.Volumes, l.caddyAliases()); err != nil {
 		return App{}, err
 	}
 
@@ -327,7 +340,7 @@ func (in *install) run(ctx context.Context) (App, error) {
 	if err != nil {
 		return App{}, err
 	}
-	return App{ID: m.ID, Name: m.Name, Version: m.Version, Source: in.source, URL: "https://" + host, SisterApp: m.SisterApp}, nil
+	return l.withRemoteURL(App{ID: m.ID, Name: m.Name, Version: m.Version, Source: in.source, URL: "https://" + host, SisterApp: m.SisterApp}, host), nil
 }
 
 // saveSettings records the App's settings, sealing those of type secret.
@@ -358,12 +371,14 @@ func (l *Lifecycle) syncRoutes(ctx context.Context, installing string) error {
 	}
 	routes, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (router.AppRoute, error) {
 		var a router.AppRoute
-		return a, r.Scan(&a.AppID, &a.Host, &a.Upstream)
+		err := r.Scan(&a.AppID, &a.Host, &a.Upstream)
+		a.RemoteHost = l.remoteHost(a.Host)
+		return a, err
 	})
 	if err != nil {
 		return err
 	}
-	return l.router.Sync(ctx, routes)
+	return l.router.Sync(ctx, l.remoteHub(), routes)
 }
 
 // waitHealthy waits until the App answers its health check through Caddy
@@ -435,8 +450,18 @@ func (l *Lifecycle) Recover(ctx context.Context) error {
 	for _, id := range uninstalled {
 		errs = append(errs, l.data.Release(ctx, id))
 	}
-	errs = append(errs, l.syncRoutes(ctx, ""))
+	// Routes, and Apps' addresses in case the Hub stopped while turning
+	// remote access on or off.
+	errs = append(errs, l.readdress(ctx))
 	return errors.Join(errs...)
+}
+
+// withRemoteURL sets a.RemoteURL for the App served at host.
+func (l *Lifecycle) withRemoteURL(a App, host string) App {
+	if r := l.remoteHost(host); r != "" {
+		a.RemoteURL = "https://" + r
+	}
+	return a
 }
 
 // rootCAPEM is the Hub's root certificate in PEM, which Apps trust to

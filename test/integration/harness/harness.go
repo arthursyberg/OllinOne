@@ -119,12 +119,15 @@ func Start(t testing.TB, opts ...Option) *Hub {
 			out, _ := h.compose("logs", "--no-color", "--tail", "200")
 			t.Logf("logs of %s:\n%s", h.project, out)
 		}
+		// cloudflared, which the Hub runs for remote access, sits on the
+		// stack's network, which compose cannot remove while it does.
+		removeLabelled(t, h.project, "container")
 		if out, err := h.compose("down", "--volumes", "--remove-orphans", "--timeout", "5"); err != nil {
 			t.Logf("compose down %s: %v\n%s", h.project, err, out)
 		}
 		// The Hub's own App containers, networks and storage volumes
 		// are not part of the Compose project.
-		removeLabelled(t, h.project)
+		removeLabelled(t, h.project, "container", "network", "volume")
 	})
 
 	if out, err := h.compose("up", "--detach", "--no-build", "--quiet-pull"); err != nil {
@@ -201,6 +204,10 @@ func (h *Hub) Compose(t testing.TB, args ...string) string {
 	}
 	return out
 }
+
+// ComposeErr runs a docker compose command against this stack and
+// returns its output and error, for commands expected to fail sometimes.
+func (h *Hub) ComposeErr(args ...string) (string, error) { return h.compose(args...) }
 
 func (h *Hub) compose(args ...string) (string, error) {
 	full := []string{"compose", "--project-name", h.project}
@@ -326,6 +333,7 @@ func buildImage(tag string) error {
 // made. Call it from TestMain after m.Run.
 func Cleanup() {
 	cleanupFixtures()
+	cleanupCloudflared()
 	if builtHere {
 		_ = exec.Command("docker", "image", "rm", "--force", imageName).Run()
 	}
@@ -397,11 +405,12 @@ func randomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// removeLabelled removes the Docker objects a Hub labelled with its
-// project name: App containers, networks and file-storage volumes.
-func removeLabelled(t testing.TB, project string) {
+// removeLabelled removes the Docker objects of the given kinds a Hub
+// labelled with its project name: App containers and cloudflared, App
+// networks and file-storage volumes.
+func removeLabelled(t testing.TB, project string, kinds ...string) {
 	filter := "label=ollinone.instance=" + project
-	for _, kind := range []string{"container", "network", "volume"} {
+	for _, kind := range kinds {
 		out, err := exec.Command("docker", kind, "ls", "--quiet", "--filter", filter).Output()
 		ids := strings.Fields(string(out))
 		if err != nil || len(ids) == 0 {

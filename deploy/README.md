@@ -67,6 +67,8 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `OLLINONE_DISK_ALERT_PERCENT` | `90` | How full the disk holding App Data may get before the Hub raises an Alert. |
 | `OLLINONE_DOCKER_GID` | `999` | Group id that owns the Docker socket; the Hub joins it to start Apps. |
 | `OLLINONE_DOCKER_SOCKET` | `/var/run/docker.sock` | The Docker socket on the machine. |
+| `OLLINONE_CLOUDFLARED_IMAGE` | a pinned `cloudflare/cloudflared` | The cloudflared image the Hub runs while remote access is on. |
+| `OLLINONE_TUNNEL_CHECK_TIMEOUT` | `30s` | How long a new Cloudflare Tunnel may take to connect before the Hub gives up and saves nothing. |
 | `OLLINONE_BACKUP_AT` | `02:30` | Time of day (HH:MM, in `TZ`) of the nightly backup. |
 | `OLLINONE_BACKUP_MAX_AGE` | `24h` | How long the Hub may go without a successful backup before it raises an Alert. |
 | `TZ` | *(UTC)* | The Hub's time zone, such as `America/Chicago`, for the nightly backup's time. |
@@ -82,6 +84,19 @@ The Hub process itself also reads `OLLINONE_DATABASE_URL`, `OLLINONE_LISTEN`,
 The Hub and Caddy have health checks. The Hub is healthy once it has
 configured Caddy and reaches its database (`GET /api/v1/health` answers 200);
 a Core rolls back an update whose containers do not get healthy.
+
+## Remote access
+
+An Admin turns remote access on in the Hub (Remote access), with a tunnel
+they create in their own Cloudflare account and their own domain. The Hub
+then runs cloudflared itself, as a container named `<project>-cloudflared`
+on the platform's `hub` network (`OLLINONE_PLATFORM_NETWORK`, set by
+`compose.yaml`), labelled `ollinone.instance=<project>`. It connects out to
+Cloudflare and needs no published port. Cloudflare sends every request for
+`hub.<domain>` and `*.<domain>` to Caddy's plain-HTTP server for the tunnel,
+`http://caddy:8081`, which exists only while remote access is on. Turning it
+off removes the container. Remove that container before `docker compose
+down`, or the network cannot be removed.
 
 ## The home network
 

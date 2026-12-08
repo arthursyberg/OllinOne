@@ -34,12 +34,21 @@ type Config struct {
 	CaddyPKIDir string
 }
 
-// AppRoute sends one App's address to its web container.
+// RemotePort is the port of Caddy's plain-HTTP server for Cloudflare
+// Tunnel: cloudflared sends it every request that came in through the
+// tunnel. Cloudflare has already ended HTTPS at its edge, and the hop from
+// cloudflared to Caddy stays inside the Core.
+const RemotePort = 8081
+
+// AppRoute sends one App's addresses to its web container.
 type AppRoute struct {
 	// AppID is the App's id, used to name the route.
 	AppID string
 	// Host is the App's own address, such as notes.hub.home.arpa.
 	Host string
+	// RemoteHost is the App's address under the Admin's own domain, such
+	// as notes.example.com, while remote access is on; empty otherwise.
+	RemoteHost string
 	// Upstream is where Caddy reaches the App's web container, host:port
 	// on the App's network.
 	Upstream string
@@ -76,10 +85,16 @@ func AdminListen(socketPath string) string {
 // retrying until Caddy's admin API accepts it or ctx ends. Loading an
 // unchanged config is a no-op in Caddy. Calls are serialised, so the last
 // call wins.
-func (r *Router) Sync(ctx context.Context, apps []AppRoute) error {
+//
+// remoteHub is the Hub's address under the Admin's own domain while
+// remote access is on, and empty otherwise. When set, Caddy also serves
+// the Hub and every App with a RemoteHost on RemotePort for cloudflared,
+// and on its HTTPS port too, so that Apps' servers reach the Hub's issuer
+// at its remote address without leaving the Core.
+func (r *Router) Sync(ctx context.Context, remoteHub string, apps []AppRoute) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	body, err := json.Marshal(r.caddyConfig(apps))
+	body, err := json.Marshal(r.caddyConfig(remoteHub, apps))
 	if err != nil {
 		return err
 	}
@@ -120,12 +135,45 @@ type obj = map[string]any
 // caCaddyID names the Hub's CA inside Caddy's pki app.
 const caCaddyID = "ollinone"
 
-func (r *Router) caddyConfig(apps []AppRoute) obj {
-	routes := []obj{proxyRoute("hub", obj{"host": r.cfg.HubHosts}, r.cfg.HubUpstream)}
-	subjects := append([]string(nil), r.cfg.HubHosts...)
+func (r *Router) caddyConfig(remoteHub string, apps []AppRoute) obj {
+	hubHosts := append([]string(nil), r.cfg.HubHosts...)
+	if remoteHub != "" {
+		hubHosts = append(hubHosts, remoteHub)
+	}
+	routes := []obj{proxyRoute("hub", obj{"host": hubHosts}, r.cfg.HubUpstream)}
+	subjects := append([]string(nil), hubHosts...)
+	var remoteRoutes []obj
+	if remoteHub != "" {
+		remoteRoutes = append(remoteRoutes, markRemote(), tunnelRoute("remote-hub", remoteHub, r.cfg.HubUpstream))
+	}
 	for _, a := range apps {
-		routes = append(routes, proxyRoute("app-"+strings.ReplaceAll(a.AppID, ".", "-"), obj{"host": []string{a.Host}}, a.Upstream))
-		subjects = append(subjects, a.Host)
+		id := "app-" + strings.ReplaceAll(a.AppID, ".", "-")
+		hosts := []string{a.Host}
+		if remoteHub != "" && a.RemoteHost != "" && a.RemoteHost != remoteHub {
+			hosts = append(hosts, a.RemoteHost)
+			remoteRoutes = append(remoteRoutes, tunnelRoute("remote-"+id, a.RemoteHost, a.Upstream))
+		}
+		routes = append(routes, proxyRoute(id, obj{"host": hosts}, a.Upstream))
+		subjects = append(subjects, hosts...)
+	}
+	servers := obj{
+		"hub": obj{
+			"listen": []string{":443"},
+			"routes": routes,
+			// The plain-HTTP server below makes its own redirects.
+			"automatic_https": obj{"disable_redirects": true},
+		},
+		"plain": obj{
+			"listen": []string{":80"},
+			"routes": r.plainRoutes(),
+		},
+	}
+	if remoteHub != "" {
+		servers["remote"] = obj{
+			"listen":          []string{fmt.Sprintf(":%d", RemotePort)},
+			"routes":          append(remoteRoutes, notFound()),
+			"automatic_https": obj{"disable": true},
+		}
 	}
 	return obj{
 		"admin": obj{"listen": AdminListen(r.cfg.CaddyAdmin)},
@@ -146,18 +194,7 @@ func (r *Router) caddyConfig(apps []AppRoute) obj {
 				"subjects": subjects,
 				"issuers":  []obj{{"module": "internal", "ca": caCaddyID, "lifetime": "72h"}},
 			}}}},
-			"http": obj{"servers": obj{
-				"hub": obj{
-					"listen": []string{":443"},
-					"routes": routes,
-					// The plain-HTTP server below makes its own redirects.
-					"automatic_https": obj{"disable_redirects": true},
-				},
-				"plain": obj{
-					"listen": []string{":80"},
-					"routes": r.plainRoutes(),
-				},
-			}},
+			"http": obj{"servers": servers},
 		},
 	}
 }
@@ -177,15 +214,48 @@ func (r *Router) plainRoutes() []obj {
 	}}
 }
 
-// proxyRoute sends requests that match to upstream.
-func proxyRoute(id string, match obj, upstream string) obj {
+// markRemote makes sure every request on the tunnel's server carries
+// Cf-Connecting-Ip, which Cloudflare sets on every request through its
+// tunnel and by which the Hub knows a request is not from the home
+// network. A request that reached the server some other way (an App can
+// reach Caddy on its network) counts as remote too, never as home.
+func markRemote() obj {
+	return obj{
+		"@id":   "mark-remote",
+		"match": []obj{{"not": []obj{{"header": obj{"Cf-Connecting-Ip": []string{"*"}}}}}},
+		"handle": []obj{{
+			"handler": "headers",
+			"request": obj{"set": obj{"Cf-Connecting-Ip": []string{"{http.request.remote.host}"}}},
+		}},
+	}
+}
+
+// tunnelRoute sends requests for host that came through the tunnel to
+// upstream, telling it the browser used HTTPS (Cloudflare's edge ended it),
+// so Apps build https addresses.
+func tunnelRoute(id, host, upstream string) obj {
+	return proxyRoute(id, obj{"host": []string{host}}, upstream, obj{"X-Forwarded-Proto": []string{"https"}})
+}
+
+// notFound answers what no route matched.
+func notFound() obj {
+	return obj{"@id": "not-found", "handle": []obj{{"handler": "static_response", "status_code": http.StatusNotFound}}}
+}
+
+// proxyRoute sends requests that match to upstream, setting the request
+// headers in setHeaders, if given, on the way.
+func proxyRoute(id string, match obj, upstream string, setHeaders ...obj) obj {
+	proxy := obj{
+		"handler":   "reverse_proxy",
+		"upstreams": []obj{{"dial": upstream}},
+	}
+	if len(setHeaders) > 0 {
+		proxy["headers"] = obj{"request": obj{"set": setHeaders[0]}}
+	}
 	return obj{
 		"@id":      id,
 		"match":    []obj{match},
 		"terminal": true,
-		"handle": []obj{{
-			"handler":   "reverse_proxy",
-			"upstreams": []obj{{"dial": upstream}},
-		}},
+		"handle":   []obj{proxy},
 	}
 }

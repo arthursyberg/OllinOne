@@ -83,10 +83,13 @@ type appJSON struct {
 	// SisterApp is the App's phone app, or null: an App with one offers
 	// "Connect phone".
 	SisterApp *apppackage.SisterApp `json:"sisterApp"`
+	// RemoteURL is the App's address under the Admin's domain while
+	// remote access is on.
+	RemoteURL string `json:"remoteUrl,omitempty"`
 }
 
 func toAppJSON(a lifecycle.App) appJSON {
-	return appJSON{ID: a.ID, Name: a.Name, Version: a.Version, Source: string(a.Source), URL: a.URL, SisterApp: a.SisterApp}
+	return appJSON{ID: a.ID, Name: a.Name, Version: a.Version, Source: string(a.Source), URL: a.URL, SisterApp: a.SisterApp, RemoteURL: a.RemoteURL}
 }
 
 // getShop lists the Apps the Sources offer, narrowed by the query

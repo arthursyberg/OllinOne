@@ -37,8 +37,10 @@ func PhoneClientID(appID string) string { return phonePrefix + appID }
 // endpoint.
 func (p *Provider) PhoneClientID(appID string) string { return PhoneClientID(appID) }
 
-// HubURL is the Hub's address, which the Provider's issuer is under.
-func (p *Provider) HubURL() string { return p.hubURL }
+// HubURL is the Hub's address, which the Provider's issuer is under: its
+// remote address while remote access is on, so Pairing hands phones an
+// address that works away from home.
+func (p *Provider) HubURL() string { return *p.hubURL.Load() }
 
 // appOfClient returns the App a client id belongs to, and whether it is
 // the App's Sister App.

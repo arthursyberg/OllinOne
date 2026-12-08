@@ -32,6 +32,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/pairing"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
+	"github.com/arthursyberg/OllinOne/internal/remoteaccess"
 	"github.com/arthursyberg/OllinOne/internal/restrictions"
 	"github.com/arthursyberg/OllinOne/internal/router"
 	"github.com/arthursyberg/OllinOne/internal/secrets"
@@ -121,21 +122,48 @@ func run(log *slog.Logger) error {
 		dataCfg.Valkey = valkey
 	}
 
+	// Remote access tells the Hub's issuer and every App the remote
+	// domain when it is turned on or off; both are made below, with the
+	// domain it was left at.
+	var (
+		oidc *oidcprovider.Provider
+		apps *lifecycle.Lifecycle
+	)
+	tunnel, err := remoteaccess.NewDockerConnector(cfg.Instance, cfg.CloudflaredImage, cfg.PlatformNetwork)
+	if err != nil {
+		return err
+	}
+	defer tunnel.Close()
+	remote := remoteaccess.New(remoteaccess.Config{
+		DB: db, Box: box, Connector: tunnel, CheckTimeout: cfg.TunnelCheckTimeout, Log: log,
+		Apply: func(ctx context.Context, domain string) error {
+			if err := oidc.SetHubURL(hubURL(cfg.HubName, domain)); err != nil {
+				return err
+			}
+			return apps.SetRemote(ctx, domain)
+		},
+	})
+	remoteDomain, err := remote.Domain(ctx)
+	if err != nil {
+		return err
+	}
+
 	users := identity.New(db)
 	restricted := restrictions.New(db)
-	oidc, err := oidcprovider.New(ctx, db, users, restricted, "https://"+cfg.HubName, log)
+	oidc, err = oidcprovider.New(ctx, db, users, restricted, hubURL(cfg.HubName, remoteDomain), log)
 	if err != nil {
 		return err
 	}
 
 	data := provisioner.New(dataCfg)
-	apps, err := lifecycle.New(lifecycle.Config{
+	apps, err = lifecycle.New(lifecycle.Config{
 		Instance:     cfg.Instance,
 		AppDomain:    cfg.AppDomain,
 		CaddyHTTPS:   cfg.CaddyHTTPS,
 		RootCA:       rootCA,
 		StartTimeout: cfg.AppStartTimeout,
 		HubName:      cfg.HubName,
+		RemoteDomain: remoteDomain,
 	}, db, shop, data, sec, rt, oidc, log)
 	if err != nil {
 		return err
@@ -176,6 +204,7 @@ func run(log *slog.Logger) error {
 		Proxies:             homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
 		DiskRecoveryKeyFile: cfg.DiskRecoveryKeyFile,
 		Updates:             updateStatus,
+		RemoteAccess:        remote,
 		Ready: func(ctx context.Context) error {
 			if !caddyConfigured.Load() {
 				return errors.New("caddy is not configured yet")
@@ -200,8 +229,12 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	caddyConfigured.Store(true)
-	caddyConfigured.Store(true)
 	log.Info("caddy configured")
+	// Docker keeps cloudflared running across restarts; this only starts
+	// it again if it went missing.
+	if err := remote.Resume(ctx); err != nil {
+		log.Error("resuming remote access", "err", err)
+	}
 	// Watch Apps' health and the data disk's free space, raising Alerts.
 	go apps.Watch(ctx, cfg.CheckInterval, problems)
 	dataDisk := &alerts.DiskWatcher{Path: cfg.DataDiskPath, AlertPercent: cfg.DiskAlertPercent, Alerts: problems, Log: log}
@@ -228,6 +261,15 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		return srv.Shutdown(shutdown)
 	}
+}
+
+// hubURL is the Hub's address: under the Admin's domain while remote
+// access is on, else its own name.
+func hubURL(hubName, remoteDomain string) string {
+	if remoteDomain != "" {
+		return remoteaccess.HubURL(remoteDomain)
+	}
+	return "https://" + hubName
 }
 
 // connectValkey signs in to Valkey as its hub user over its Unix socket,

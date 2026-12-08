@@ -51,3 +51,6 @@ label.check input { display: inline; width: auto; margin: 0 0.25rem 0 0; }
 .restriction { border: 1px solid #ddd; margin: 1rem 0 0; padding: 0.5rem 1rem; }
 .restriction label { display: block; }
 .restriction-users { margin-left: 1.5rem; }
+.guide li { margin: 0 0 1rem; }
+.guide p { margin: 0.25rem 0; }
+code { background: #e8eaf0; padding: 0 0.25rem; }

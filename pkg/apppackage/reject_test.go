@@ -25,6 +25,7 @@ func TestCheckRejects(t *testing.T) {
 		{"unpinned-image", "images[0].image", "pinned by digest"},
 		{"missing-fields", "web.address", "required"},
 		{"bad-address", "web.address", "lower-case letters, digits and hyphens"},
+		{"hub-address", "web.address", "kept for the Hub itself"},
 		{"reserved-setting", "settings[0].key", "must not start with OLLINONE_"},
 		{"duplicate-secret", "needs.secrets[1].name", "declared twice"},
 	}

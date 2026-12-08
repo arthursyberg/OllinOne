@@ -10,6 +10,7 @@ import {
   type InstalledApp,
   type KeptData,
   type Link,
+  type RemoteAccess,
   type SettingValues,
   type SetupStarted,
   type ShopApp,
@@ -339,7 +340,7 @@ function showPasswordReset(token: string) {
 
 function nav(
   user: User,
-  current: "home" | "security" | "users" | "shop" | "manage" | "updates" | "backups",
+  current: "home" | "security" | "users" | "shop" | "manage" | "updates" | "remote" | "backups",
 ): HTMLElement {
   const items: [string, typeof current, () => void][] = [
     ["Home", "home", () => showHome(user)],
@@ -351,6 +352,7 @@ function nav(
     items.push(["Users", "users", () => showUsers(user)]);
     items.push(["Backups", "backups", () => showBackups(user)]);
     items.push(["Updates", "updates", () => showUpdates(user)]);
+    items.push(["Remote access", "remote", () => showRemoteAccess(user)]);
   }
   const signOut = button("Sign out", async () => {
     await api.signOut();
@@ -401,7 +403,7 @@ function showHome(user: User) {
       }
       apps.append(
         ...list.map((a) => {
-          const item = h("li", {}, h("a", { href: a.url }, a.name));
+          const item = h("li", {}, h("a", { href: a.remoteUrl ?? a.url }, a.name));
           if (a.sisterApp) {
             const connect = h("button", { type: "button" }, "Connect phone");
             const sister = a.sisterApp;
@@ -811,6 +813,160 @@ const outcomes: Record<string, string> = {
   "rolled-back": "Failed, rolled back",
   "rollback-failed": "Failed, rollback failed",
 };
+
+// Remote access through the Admin's own domain on Cloudflare Tunnel.
+async function showRemoteAccess(user: User) {
+  let ra: RemoteAccess;
+  try {
+    ra = await api.remoteAccess();
+  } catch (err) {
+    return show(nav(user, "remote"), h("p", { class: "error" }, errorText(err)));
+  }
+  const error = h("p", { class: "error" });
+  const logs = h("pre", { class: "logs", hidden: "" });
+  const failed = (err: unknown) => {
+    error.textContent = errorText(err);
+    const lines = err instanceof ApiError ? err.data.logs : undefined;
+    if (Array.isArray(lines) && lines.length > 0) {
+      logs.textContent = "What the tunnel said:\n" + lines.join("\n");
+      logs.hidden = false;
+    }
+  };
+
+  const privacy = h(
+    "div",
+    { class: "notice" },
+    h("strong", {}, "Cloudflare can see your traffic. "),
+    "Remote access sends every visit from outside your home through Cloudflare, which ends the secure connection at its own servers. " +
+      "Cloudflare can therefore see everything that passes through the tunnel: pages, files and sign-ins. " +
+      "While remote access is on, signing in to Apps goes through your remote address, and so through Cloudflare, even at home. " +
+      "With it off, nothing the Hub serves passes through Cloudflare. " +
+      "Remote access is optional: the Hub works at home without it.",
+  );
+
+  const status: Node[] = [];
+  if (ra.on) {
+    status.push(
+      h(
+        "p",
+        {},
+        `Remote access is on. The Hub is at `,
+        h("a", { href: ra.hubUrl ?? "#" }, ra.hubUrl ?? ""),
+        ` and every App at its own name under ${ra.domain}, with the same sign-in as at home. `,
+        ra.connected ? "The tunnel is connected to Cloudflare." : "The tunnel is not connected to Cloudflare right now.",
+      ),
+      h("p", {}, "If you are away from home, turning remote access off also cuts you off until you are home again."),
+      button(
+        "Turn remote access off",
+        async () => {
+          await api.turnOffRemoteAccess();
+          await showRemoteAccess(user);
+        },
+        error,
+      ),
+    );
+  } else {
+    status.push(h("p", {}, "Remote access is off: the Hub and its Apps can only be reached from your home network."));
+    if (ra.domain) {
+      status.push(
+        button(
+          `Turn remote access on again for ${ra.domain}`,
+          async () => {
+            try {
+              await api.turnOnRemoteAccess();
+            } catch (err) {
+              return failed(err);
+            }
+            await showRemoteAccess(user);
+          },
+          error,
+        ),
+      );
+    }
+  }
+
+  const domainInput = h("input", { name: "domain", placeholder: "example.com", autocomplete: "off" });
+  const hostnames = h("span", {});
+  const domainText = () => domainInput.value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/[/.]+$/, "") || "example.com";
+  const showHostnames = () => {
+    const d = domainText();
+    hostnames.textContent = `hub.${d} and *.${d}`;
+  };
+  domainInput.addEventListener("input", showHostnames);
+  if (ra.domain) domainInput.value = ra.domain;
+  showHostnames();
+
+  const step = (title: string, ...body: (Node | string)[]) => h("li", {}, h("strong", {}, title), h("p", {}, ...body));
+  const guide = h(
+    "ol",
+    { class: "guide" },
+    step(
+      "Put your domain on Cloudflare.",
+      "You need a domain of your own, added to your own Cloudflare account (the free plan is enough), with Cloudflare's name servers set at the company you bought it from. ",
+      h("a", { href: "https://developers.cloudflare.com/fundamentals/manage-domains/add-site/", target: "_blank", rel: "noopener" }, "Cloudflare's guide to adding a domain"),
+      " walks you through it. Then type the domain here:",
+      h("label", {}, "Your domain", domainInput),
+    ),
+    step(
+      "Create a tunnel.",
+      "In the Cloudflare dashboard, go to Networking, then Tunnels, select Create a tunnel, and give it a name such as OllinOne. ",
+      h(
+        "a",
+        { href: "https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/", target: "_blank", rel: "noopener" },
+        "Cloudflare's guide to creating a tunnel",
+      ),
+      " has pictures of each screen.",
+    ),
+    step(
+      "Copy the install command.",
+      "Cloudflare then shows a command to install the connector. Copy it, but do not run it anywhere: the Hub runs the connector itself. Paste it in step 5. It holds your tunnel's token, so keep it to yourself.",
+    ),
+    step(
+      "Send your names to the Hub.",
+      "Continue to the tunnel's Routes and add a published application for each of ",
+      hostnames,
+      ": leave the subdomain as hub, then as *, pick your domain, and set the service URL to ",
+      h("code", {}, ra.origin),
+      " for both. If Cloudflare does not add a DNS record for the * name by itself, add one under DNS: type CNAME, name *, target ",
+      h("code", {}, `${ra.tunnelId ?? "<your tunnel's id>"}.cfargotunnel.com`),
+      ", proxied.",
+    ),
+    step("Paste and check.", "The Hub starts the connector and checks that it reaches Cloudflare before it saves anything."),
+  );
+
+  const setup = form(
+    [h("label", {}, "Install command or tunnel token", h("input", { name: "token", type: "password", autocomplete: "off" }))],
+    "Check the tunnel and turn remote access on",
+    async (d) => {
+      error.textContent = "";
+      logs.hidden = true;
+      try {
+        await api.turnOnRemoteAccess(domainInput.value, String(d.get("token")));
+      } catch (err) {
+        return failed(err);
+      }
+      await showRemoteAccess(user);
+    },
+  );
+
+  show(
+    nav(user, "remote"),
+    h("h2", {}, "Remote access"),
+    h(
+      "p",
+      {},
+      "Reach the Hub and every App from anywhere, at your own domain, with no changes to your router. " +
+        "OllinOne uses Cloudflare Tunnel for this, in your own Cloudflare account; OllinOne itself is never in between.",
+    ),
+    privacy,
+    ...status,
+    error,
+    logs,
+    h("h2", {}, ra.domain ? "Set up again" : "Set it up"),
+    guide,
+    setup,
+  );
+}
 
 async function showUpdates(user: User) {
   let u;

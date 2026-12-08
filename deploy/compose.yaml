@@ -48,6 +48,11 @@ services:
       OLLINONE_VALKEY_SOCKET: /run/valkey-admin/valkey.sock
       OLLINONE_VALKEY_PASSWORD_FILE: /run/valkey-admin/hub-password
       OLLINONE_SECRETS_KEY_FILE: /var/lib/ollinone/hub/secrets.key
+      # Remote access: the Hub runs cloudflared itself, on this platform's
+      # hub network, only while an Admin has it turned on.
+      OLLINONE_CLOUDFLARED_IMAGE: ${OLLINONE_CLOUDFLARED_IMAGE:-}
+      OLLINONE_PLATFORM_NETWORK: ${COMPOSE_PROJECT_NAME}_hub
+      OLLINONE_TUNNEL_CHECK_TIMEOUT: ${OLLINONE_TUNNEL_CHECK_TIMEOUT:-30s}
       OLLINONE_BACKUP_KEY_FILE: /var/lib/ollinone/hub/backup.key
       OLLINONE_BACKUP_STAGING_DIR: /var/lib/ollinone/backup
       OLLINONE_BACKUP_AT: ${OLLINONE_BACKUP_AT:-02:30}

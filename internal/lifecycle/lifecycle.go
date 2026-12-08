@@ -23,7 +23,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -43,7 +42,8 @@ type Config struct {
 	// prefixes the names of the Docker objects the Hub creates for Apps.
 	Instance string
 	// AppDomain is the domain Apps get their addresses under: an App
-	// whose id ends in "notes" is served at notes.<AppDomain>.
+	// whose package asks for web.address "notes" is served at
+	// notes.<AppDomain>.
 	AppDomain string
 	// CaddyHTTPS is where the Hub reaches Caddy's HTTPS port, to check an
 	// App answers through its route.
@@ -201,7 +201,7 @@ func (in *install) undo(ctx context.Context) error {
 
 func (in *install) run(ctx context.Context) (App, error) {
 	l, m := in.l, in.m
-	host := hostLabel(m.ID) + "." + l.cfg.AppDomain
+	host := m.Web.Address + "." + l.cfg.AppDomain
 	web := webImage(m)
 	upstream := net.JoinHostPort(l.docker.containerName(m.ID, web.Name), fmt.Sprint(m.Web.Port))
 
@@ -348,12 +348,6 @@ func (l *Lifecycle) Recover(ctx context.Context) error {
 	}
 	errs = append(errs, l.syncRoutes(ctx, ""))
 	return errors.Join(errs...)
-}
-
-// hostLabel is the first label of an App's address: the last part of its
-// reverse-domain id (org.example.notes is served at notes.<domain>).
-func hostLabel(appID string) string {
-	return appID[strings.LastIndexByte(appID, '.')+1:]
 }
 
 func webImage(m *apppackage.Manifest) apppackage.Image {

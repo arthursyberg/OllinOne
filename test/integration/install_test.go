@@ -127,17 +127,26 @@ type reach struct{ Reachable bool }
 func TestAppsRunIsolatedAndOnlyBehindCaddy(t *testing.T) {
 	t.Parallel()
 	other := func(m string) string {
-		return strings.Replace(m, "id: "+notesID, "id: org.ollinone.fixture.other", 1)
+		m = strings.Replace(m, "id: "+notesID, "id: org.ollinone.fixture.other", 1)
+		return strings.Replace(m, "address: notes", "address: other", 1)
 	}
 	source := harness.FixtureSource(t,
 		harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK},
-		harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: other})
+		harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: other},
+		harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: func(m string) string {
+			return strings.Replace(m, "id: "+notesID, "id: org.ollinone.fixture.clash", 1)
+		}})
 	hub := harness.Start(t, harness.WithOfficialSource(source))
 	admin := signedInAdmin(t, hub)
 	for _, id := range []string{notesID, "org.ollinone.fixture.other"} {
 		if r := install(admin, id); r.StatusCode != http.StatusCreated {
 			t.Fatalf("install %s: %s %s", id, r.Status, r.Body)
 		}
+	}
+	// Each App picks its own address; a second App asking for a taken one
+	// is refused.
+	if r := install(admin, "org.ollinone.fixture.clash"); r.StatusCode != http.StatusConflict || errorCode(t, r) != "address_taken" {
+		t.Fatalf("installing an App whose address is taken: %s %s", r.Status, r.Body)
 	}
 	c := hub.Client(t)
 	notes, otherURL := "https://notes."+harness.DefaultHost, "https://other."+harness.DefaultHost

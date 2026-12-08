@@ -40,7 +40,7 @@ Every container receives these environment variables:
 
 The App's credentials open only its own databases. The App owns them and may create any tables it likes.
 
-The App is served at `https://<last part of its id>.<the Hub's domain>`: `org.example.notes` on a Hub at `hub.home.arpa` is served at `https://notes.hub.home.arpa`. Caddy terminates HTTPS and forwards plain HTTP to the web image on `web.port`. The install succeeds once `web.healthCheck` answers 2xx through that address.
+The App picks its address with `web.address`, one DNS name such as `notes`, and is served at `https://<address>.<the Hub's domain>`: on a Hub at `hub.home.arpa`, `notes` is served at `https://notes.hub.home.arpa`. The Hub refuses to install an App whose address another installed App already has. Caddy terminates HTTPS and forwards plain HTTP to the web image on `web.port`. The install succeeds once `web.healthCheck` answers 2xx through that address.
 
 Containers run in a sandbox, so build images for it:
 

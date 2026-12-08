@@ -19,6 +19,7 @@ images:
     web: true
 
 web:
+  address: notes
   port: 8080
   healthCheck: /healthz
 

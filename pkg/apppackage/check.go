@@ -93,6 +93,7 @@ var (
 	semver        = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
 	lowerName     = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	settingKey    = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+	dnsLabel      = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	digestPinned  = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
 )
 
@@ -291,6 +292,12 @@ func (c *checker) images(images []Image, storage map[string]bool) {
 }
 
 func (c *checker) web(w Web) {
+	switch {
+	case w.Address == "":
+		c.add("web.address", "is required")
+	case !dnsLabel.MatchString(w.Address):
+		c.add("web.address", "%q must be one name of lower-case letters, digits and hyphens, at most 63 long, not starting or ending with a hyphen", w.Address)
+	}
 	if w.Port < 1 || w.Port > 65535 {
 		c.add("web.port", "must be a port between 1 and 65535")
 	}

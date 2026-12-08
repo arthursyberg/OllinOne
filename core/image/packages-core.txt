@@ -1,0 +1,24 @@
+# The installed Core: minimal Debian stable, Docker and disk encryption.
+linux-image-amd64
+firmware-linux-free
+systemd-sysv
+systemd-resolved
+systemd-timesyncd
+udev
+kmod
+iproute2
+initramfs-tools
+cryptsetup
+systemd-cryptsetup
+tpm2-tools
+grub-efi-amd64
+grub-efi-amd64-signed
+shim-signed
+efibootmgr
+e2fsprogs
+dosfstools
+ca-certificates
+docker.io
+docker-compose
+unattended-upgrades
+less

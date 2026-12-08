@@ -1,0 +1,18 @@
+[Unit]
+Description=OllinOne installer
+After=systemd-user-sessions.service systemd-networkd.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=idle
+ExecStart=/usr/local/sbin/ollinone-installer
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

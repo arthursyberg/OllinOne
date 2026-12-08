@@ -1,0 +1,62 @@
+# The Core installer
+
+An Admin writes `ollinone-installer.iso` to a thumbstick, boots a machine
+from it, and answers a few questions; the machine becomes a **Core** running
+the **Hub**.
+
+- `installer/` is the terminal installer (Go). It asks for the disk to erase,
+  the network and the hostname, encrypts the data partition, copies the Core
+  onto the disk, downloads the platform containers and shows the Hub's
+  address with a QR code.
+- `image/` builds the image: minimal Debian stable (x86-64, UEFI with Secure
+  Boot) from a pinned snapshot, so the same commit gives the same image.
+- `test/e2e/` installs the image unattended in QEMU with a virtual TPM and
+  checks the result.
+
+## Building
+
+```sh
+core/image/build-in-docker.sh out/            # uses deploy/compose.yaml, the Hub's
+core/image/build-in-docker.sh out/ some/compose.yaml
+```
+
+Needs Docker and network access to `snapshot.debian.org`. `SNAPSHOT` picks
+the Debian snapshot (default in `image/build.sh`).
+
+Write it to a thumbstick with any image writer, or
+`sudo dd if=out/ollinone-installer.iso of=/dev/sdX bs=4M status=progress`.
+
+## What gets installed
+
+| Partition | Size | Holds |
+|---|---|---|
+| EFI system | 512 MB | shim and GRUB (Secure Boot signed) |
+| `ollinone-system` | 16 GB | Debian, not encrypted |
+| `ollinone-data` | the rest | LUKS2, mounted at `/var/lib/ollinone`; Docker's storage (`/var/lib/docker`) is bound onto it |
+
+The data partition has two keys: the TPM, bound to PCR 7 (the Secure Boot
+state), so it unlocks by itself at boot; and a recovery key, written to
+`/var/lib/ollinone/core/disk-recovery-key` (root:10001, 0640) for the Hub to
+put in the Recovery Kit. Without a TPM the installer says so and asks for a
+boot passphrase instead, which must then be typed at every start.
+
+The Hub's platform is `/opt/ollinone/compose.yaml` (the repo's
+`deploy/compose.yaml`), started at boot by `ollinone.service` with
+`docker-compose --project-name ollinone up`. The installer writes
+`/opt/ollinone/.env` with `OLLINONE_HUB_HOSTS` (`<hostname>.local` and the
+machine's IP), `OLLINONE_CORE_DIR` and a random `OLLINONE_DB_PASSWORD`.
+
+Security updates install automatically through unattended-upgrades.
+
+## Unattended installs
+
+The installer reads an answer file (see `test/e2e/answers.txt`) given with
+`-answers`, or passed by QEMU as the firmware config item
+`opt/ollinone/answers`. `erase` must repeat `disk`.
+
+## Release check
+
+Installing on a Dell OptiPlex is a manual check before each release: boot the
+stick with Secure Boot and the TPM on, install, confirm the Hub's address
+opens from a phone, then restart and confirm it comes back without a
+passphrase.

@@ -77,6 +77,29 @@ export interface InstalledApp {
   url: string;
 }
 
+export interface AppStatus extends InstalledApp {
+  state: "running" | "stopped" | "restarting" | "down";
+  health: "healthy" | "unhealthy" | "unknown";
+  healthDetail?: string;
+  restarts: number;
+  dataBytes: number;
+}
+
+export interface LogLine {
+  container: string;
+  stream: "stdout" | "stderr";
+  time: string;
+  text: string;
+}
+
+export interface Alert {
+  kind: string;
+  subject: string;
+  message: string;
+  raisedAt: string;
+  updatedAt: string;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -138,4 +161,10 @@ export const api = {
   shop: () => call<{ apps: ShopApp[] }>("GET", "/shop"),
   apps: () => call<{ apps: InstalledApp[] }>("GET", "/apps"),
   install: (appId: string) => call<{ app: InstalledApp }>("POST", "/apps", { appId }),
+  appStatus: (id: string) => call<{ app: AppStatus }>("GET", `/apps/${encodeURIComponent(id)}`),
+  appAction: (id: string, action: "stop" | "start" | "restart") =>
+    call<{ app: AppStatus }>("POST", `/apps/${encodeURIComponent(id)}/${action}`),
+  appLogs: (id: string, tail = 200) =>
+    call<{ lines: LogLine[] }>("GET", `/apps/${encodeURIComponent(id)}/logs?tail=${tail}`),
+  alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
 };

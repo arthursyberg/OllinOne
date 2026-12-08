@@ -11,6 +11,11 @@
 //	GET  /sandbox              its addresses, uid, capabilities, no_new_privs, and whether / is writable
 //	GET  /reach?addr=host:port whether it can open a TCP connection there
 //	GET  /connect?database=x   whether its credentials (or &user=&password=) open a database
+//	POST /sick, POST /well     make /healthz fail, or pass again
+//	POST /crash                exit with an error, as a crashing App would
+//
+// It logs a line when it starts and for every note added, so tests can
+// read its logs through the Hub.
 //
 // With FIXTURE_MODE=crash it writes a note and exits at start, never
 // passing its health check.
@@ -26,6 +31,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -50,8 +56,13 @@ func main() {
 		log.Fatal("crashing on purpose (FIXTURE_MODE=crash)")
 	}
 
+	var sick atomic.Bool
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if sick.Load() {
+			http.Error(w, "sick on purpose", http.StatusServiceUnavailable)
+			return
+		}
 		if err := db.Ping(r.Context()); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
@@ -81,7 +92,26 @@ func main() {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		log.Printf("added note %.40q", in.Text)
 		w.WriteHeader(http.StatusCreated)
+	})
+	mux.HandleFunc("POST /sick", func(w http.ResponseWriter, _ *http.Request) {
+		sick.Store(true)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /well", func(w http.ResponseWriter, _ *http.Request) {
+		sick.Store(false)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /crash", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			log.Fatal("crashing on request (POST /crash)")
+		}()
 	})
 	mux.HandleFunc("GET /whoami", func(w http.ResponseWriter, r *http.Request) {
 		var database, user string
@@ -144,6 +174,7 @@ func main() {
 		}
 		writeJSON(w, out)
 	})
+	log.Print("notes started")
 	log.Fatal(http.ListenAndServe(":8080", mux))
 }
 

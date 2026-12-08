@@ -67,6 +67,15 @@ jobs:
     needs: image
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: manifests-*
+      - name: Files that differ between the two builds
+        run: |
+          for f in manifest-core.txt manifest-live.txt; do
+            echo "== $f"
+            diff manifests-a/$f manifests-b/$f | head -200 || true
+          done
       - run: |
           echo "a: ${{ needs.image.outputs.sha-a }}"
           echo "b: ${{ needs.image.outputs.sha-b }}"

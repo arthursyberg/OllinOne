@@ -4,7 +4,9 @@
 #   docker compose -f deploy/compose.yaml up -d --build
 #
 # Only Caddy publishes ports. The Hub configures Caddy through Caddy's admin
-# API on the private `hub` network; port 2019 is never published.
+# API on a Unix socket in the `caddy-admin` volume, which only the two of
+# them mount: Caddy joins every App's network, so its admin API must not
+# listen on any network. The Hub starts Apps through the Docker socket.
 name: ollinone
 
 services:
@@ -19,13 +21,23 @@ services:
       OLLINONE_DATABASE_URL: postgres://hub:${OLLINONE_DB_PASSWORD:-hub}@postgres:5432/hub?sslmode=disable
       OLLINONE_HUB_HOSTS: ${OLLINONE_HUB_HOSTS:-hub.home.arpa}
       OLLINONE_HOME_NETWORKS: ${OLLINONE_HOME_NETWORKS:-}
-      OLLINONE_CADDY_ADMIN: http://caddy:2019
+      OLLINONE_CADDY_ADMIN: /run/caddy-admin/admin.sock
+      OLLINONE_CADDY_HTTPS: caddy:443
+      OLLINONE_INSTANCE: ${COMPOSE_PROJECT_NAME}
+      OLLINONE_APP_DOMAIN: ${OLLINONE_APP_DOMAIN:-}
+      OLLINONE_APP_START_TIMEOUT: ${OLLINONE_APP_START_TIMEOUT:-3m}
+      OLLINONE_OFFICIAL_SOURCE: ${OLLINONE_OFFICIAL_SOURCE:-}
+      OLLINONE_COMMUNITY_SOURCE: ${OLLINONE_COMMUNITY_SOURCE:-}
       OLLINONE_HUB_UPSTREAM: hub:8080
       OLLINONE_TRUSTED_PROXIES: caddy
       OLLINONE_PKI_DIR: /pki
       OLLINONE_DISK_RECOVERY_KEY_FILE: /run/ollinone/core/disk-recovery-key
+    # The Hub owns the Docker engine: it alone starts App containers.
+    group_add: ["${OLLINONE_DOCKER_GID:-999}"]
     volumes:
       - pki:/pki
+      - caddy-admin:/run/caddy-admin
+      - ${OLLINONE_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       # Files the Core installer leaves for the Hub, such as the disk
       # recovery key. A Core sets OLLINONE_CORE_DIR to /var/lib/ollinone/core;
       # elsewhere it is an empty volume.
@@ -54,7 +66,7 @@ services:
   caddy:
     image: caddy:2.11.9-alpine
     restart: unless-stopped
-    # The boot config only opens the admin API on the private network.
+    # The boot config only opens the admin API on its socket.
     # Everything else (routes, TLS, the Hub's CA) is pushed by the Hub.
     # --resume reloads the last config the Hub pushed after a Caddy restart.
     command: ["caddy", "run", "--config", "/etc/ollinone/caddy-boot.json", "--resume"]
@@ -64,6 +76,7 @@ services:
     volumes:
       - ./caddy/boot.json:/etc/ollinone/caddy-boot.json:ro
       - pki:/pki:ro
+      - caddy-admin:/run/caddy-admin
       - caddy-data:/data
       - caddy-config:/config
     networks: [hub]
@@ -74,6 +87,7 @@ networks:
 volumes:
   core: {}
   pki: {}
+  caddy-admin: {}
   postgres: {}
   caddy-data: {}
   caddy-config: {}

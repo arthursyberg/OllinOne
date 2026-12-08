@@ -1,5 +1,5 @@
 import "./style.css";
-import { api, ApiError, type SetupStarted, type User } from "./api";
+import { api, ApiError, type SetupStarted, type ShopApp, type User } from "./api";
 
 const app = document.getElementById("app")!;
 
@@ -147,16 +147,84 @@ function showSignIn() {
   );
 }
 
-function showHome(user: User) {
+function signOutButton(): HTMLButtonElement {
   const signOut = h("button", { type: "button" }, "Sign out");
   signOut.addEventListener("click", async () => {
     await api.signOut();
     showSignIn();
   });
+  return signOut;
+}
+
+async function showHome(user: User) {
+  const isAdmin = user.role === "admin";
+  const list = h("ul", { class: "apps" });
+  const nav = h("p", { class: "actions" }, signOutButton());
+  if (isAdmin) {
+    const shopButton = h("button", { type: "button" }, "Shop");
+    shopButton.addEventListener("click", () => showShop(user));
+    nav.prepend(shopButton, " ");
+  }
   show(
-    h("p", {}, `Signed in as ${user.username}${user.role === "admin" ? " (Admin)" : ""}.`),
-    signOut,
+    h("p", {}, `Signed in as ${user.username}${isAdmin ? " (Admin)" : ""}.`),
+    nav,
+    h("h2", {}, "Apps"),
+    list,
   );
+  try {
+    const { apps } = await api.apps();
+    if (apps.length === 0) {
+      list.replaceWith(h("p", {}, isAdmin ? "No Apps yet. Install some from the Shop." : "No Apps yet."));
+      return;
+    }
+    list.append(...apps.map((a) => h("li", {}, h("a", { href: a.url }, a.name))));
+  } catch (err) {
+    list.replaceWith(h("p", { class: "error" }, errorText(err)));
+  }
+}
+
+function shopEntry(app: ShopApp, user: User): HTMLElement {
+  const status = h("p", { class: "error", role: "alert" });
+  const button = h("button", { type: "button" }, app.installed ? "Installed" : "Install");
+  button.disabled = app.installed;
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    button.textContent = "Installing…";
+    status.textContent = "";
+    try {
+      await api.install(app.id);
+      showHome(user);
+    } catch (err) {
+      status.textContent = errorText(err);
+      button.textContent = "Install";
+      button.disabled = false;
+    }
+  });
+  return h(
+    "li",
+    {},
+    h("strong", {}, app.name),
+    ` ${app.version}`,
+    app.source === "community" ? h("span", { class: "unreviewed" }, " unreviewed") : "",
+    h("p", {}, app.description),
+    h("p", { class: "meta" }, `${app.author} · ${app.license} · ${app.category}`),
+    button,
+    status,
+  );
+}
+
+async function showShop(user: User) {
+  const back = h("button", { type: "button" }, "Back");
+  back.addEventListener("click", () => showHome(user));
+  const list = h("ul", { class: "shop" });
+  show(h("h2", {}, "Shop"), h("p", { class: "actions" }, back), list);
+  try {
+    const { apps } = await api.shop();
+    if (apps.length === 0) list.replaceWith(h("p", {}, "No Source lists any Apps yet."));
+    list.append(...apps.map((a) => shopEntry(a, user)));
+  } catch (err) {
+    list.replaceWith(h("p", { class: "error" }, errorText(err)));
+  }
 }
 
 start().catch((err) => show(h("p", { class: "error" }, errorText(err))));

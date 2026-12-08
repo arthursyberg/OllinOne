@@ -15,6 +15,26 @@ export interface SetupStarted {
   recoveryKit: { recoveryCode: string; diskRecoveryKey?: string };
 }
 
+export interface ShopApp {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  category: string;
+  license: string;
+  author: string;
+  source: "official" | "community";
+  installed: boolean;
+}
+
+export interface InstalledApp {
+  id: string;
+  name: string;
+  version: string;
+  source: string;
+  url: string;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -51,4 +71,7 @@ export const api = {
   signIn: (username: string, password: string) =>
     call<{ user: User }>("POST", "/session", { username, password }),
   signOut: () => call<void>("DELETE", "/session"),
+  shop: () => call<{ apps: ShopApp[] }>("GET", "/shop"),
+  apps: () => call<{ apps: InstalledApp[] }>("GET", "/apps"),
+  install: (appId: string) => call<{ app: InstalledApp }>("POST", "/apps", { appId }),
 };

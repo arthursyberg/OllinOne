@@ -9,14 +9,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"path"
+	"strings"
+	"sync"
 	"time"
 )
 
 // Config is what the Router needs to know to build Caddy's config.
 type Config struct {
-	// CaddyAdmin is the base URL of Caddy's admin API, e.g. http://caddy:2019.
+	// CaddyAdmin is the path of the Unix socket Caddy's admin API listens
+	// on. A socket rather than a port, because Caddy joins every App's
+	// network and the admin API has no authentication: an App must never
+	// reach it.
 	CaddyAdmin string
 	// HubHosts are the addresses the Hub is served at (names or IPs).
 	HubHosts []string
@@ -26,21 +32,52 @@ type Config struct {
 	CaddyPKIDir string
 }
 
+// AppRoute sends one App's address to its web container.
+type AppRoute struct {
+	// AppID is the App's id, used to name the route.
+	AppID string
+	// Host is the App's own address, such as notes.hub.home.arpa.
+	Host string
+	// Upstream is where Caddy reaches the App's web container, host:port
+	// on the App's network.
+	Upstream string
+}
+
 // Router pushes the Hub's routing to Caddy.
 type Router struct {
 	cfg    Config
 	client *http.Client
+	mu     sync.Mutex
 }
 
 // New returns a Router for cfg.
 func New(cfg Config) *Router {
-	return &Router{cfg: cfg, client: &http.Client{Timeout: 30 * time.Second}}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	return &Router{cfg: cfg, client: &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, "unix", cfg.CaddyAdmin)
+			},
+		},
+	}}
 }
 
-// Sync loads the full config into Caddy, retrying until Caddy's admin API
-// accepts it or ctx ends. Loading an unchanged config is a no-op in Caddy.
-func (r *Router) Sync(ctx context.Context) error {
-	body, err := json.Marshal(r.caddyConfig())
+// AdminListen is Caddy's admin address for the socket at socketPath, in
+// Caddy's syntax. The socket is world-writable inside the volume only the
+// Hub and Caddy mount, because they run as different users.
+func AdminListen(socketPath string) string {
+	return "unix/" + socketPath + "|0666"
+}
+
+// Sync loads the full config into Caddy with exactly the given App routes,
+// retrying until Caddy's admin API accepts it or ctx ends. Loading an
+// unchanged config is a no-op in Caddy. Calls are serialised, so the last
+// call wins.
+func (r *Router) Sync(ctx context.Context, apps []AppRoute) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	body, err := json.Marshal(r.caddyConfig(apps))
 	if err != nil {
 		return err
 	}
@@ -59,7 +96,7 @@ func (r *Router) Sync(ctx context.Context) error {
 }
 
 func (r *Router) load(ctx context.Context, body []byte) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.cfg.CaddyAdmin+"/load", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://caddy-admin/load", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -81,18 +118,15 @@ type obj = map[string]any
 // caCaddyID names the Hub's CA inside Caddy's pki app.
 const caCaddyID = "ollinone"
 
-func (r *Router) caddyConfig() obj {
-	hubRoute := obj{
-		"@id":      "hub",
-		"match":    []obj{{"host": r.cfg.HubHosts}},
-		"terminal": true,
-		"handle": []obj{{
-			"handler":   "reverse_proxy",
-			"upstreams": []obj{{"dial": r.cfg.HubUpstream}},
-		}},
+func (r *Router) caddyConfig(apps []AppRoute) obj {
+	routes := []obj{proxyRoute("hub", r.cfg.HubHosts, r.cfg.HubUpstream)}
+	subjects := append([]string(nil), r.cfg.HubHosts...)
+	for _, a := range apps {
+		routes = append(routes, proxyRoute("app-"+strings.ReplaceAll(a.AppID, ".", "-"), []string{a.Host}, a.Upstream))
+		subjects = append(subjects, a.Host)
 	}
 	return obj{
-		"admin": obj{"listen": "0.0.0.0:2019"},
+		"admin": obj{"listen": AdminListen(r.cfg.CaddyAdmin)},
 		"apps": obj{
 			"pki": obj{"certificate_authorities": obj{caCaddyID: obj{
 				"name":          "OllinOne Hub CA",
@@ -107,13 +141,25 @@ func (r *Router) caddyConfig() obj {
 			// "local" CA unless a policy names them explicitly. Leaf lifetime
 			// stays below the 7-day intermediate Caddy derives from our root.
 			"tls": obj{"automation": obj{"policies": []obj{{
-				"subjects": r.cfg.HubHosts,
+				"subjects": subjects,
 				"issuers":  []obj{{"module": "internal", "ca": caCaddyID, "lifetime": "72h"}},
 			}}}},
 			"http": obj{"servers": obj{"hub": obj{
 				"listen": []string{":443"},
-				"routes": []obj{hubRoute},
+				"routes": routes,
 			}}},
 		},
+	}
+}
+
+func proxyRoute(id string, hosts []string, upstream string) obj {
+	return obj{
+		"@id":      id,
+		"match":    []obj{{"host": hosts}},
+		"terminal": true,
+		"handle": []obj{{
+			"handler":   "reverse_proxy",
+			"upstreams": []obj{{"dial": upstream}},
+		}},
 	}
 }

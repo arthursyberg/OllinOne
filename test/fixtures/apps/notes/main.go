@@ -1,0 +1,176 @@
+// Command notes is the fixture App for Seam 1 tests: as small as possible,
+// it keeps notes in the PostgreSQL database the Hub provisions for it and
+// reports what it can see from inside its container, so tests observe it
+// only through its own route.
+//
+// Routes:
+//
+//	GET  /healthz              200 once its database answers
+//	GET  /notes, POST /notes   list notes, add {"text": "..."}
+//	GET  /whoami               the database and role it is connected as
+//	GET  /sandbox              its addresses, uid, capabilities, no_new_privs, and whether / is writable
+//	GET  /reach?addr=host:port whether it can open a TCP connection there
+//	GET  /connect?database=x   whether its credentials open another database
+//
+// With FIXTURE_MODE=crash it writes a note and exits at start, never
+// passing its health check.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func main() {
+	ctx := context.Background()
+	url := os.Getenv("OLLINONE_POSTGRES_MAIN_URL")
+	db, err := pgxpool.New(ctx, url)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := waitForDB(ctx, db); err != nil {
+		log.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `CREATE TABLE IF NOT EXISTS notes (id serial PRIMARY KEY, text text NOT NULL)`); err != nil {
+		log.Fatal(err)
+	}
+	if os.Getenv("FIXTURE_MODE") == "crash" {
+		_, _ = db.Exec(ctx, `INSERT INTO notes (text) VALUES ('written before crashing')`)
+		log.Fatal("crashing on purpose (FIXTURE_MODE=crash)")
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if err := db.Ping(r.Context()); err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprintln(w, "ok")
+	})
+	mux.HandleFunc("GET /notes", func(w http.ResponseWriter, r *http.Request) {
+		rows, err := db.Query(r.Context(), `SELECT text FROM notes ORDER BY id`)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		notes, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]any{"notes": append([]string{}, notes...)})
+	})
+	mux.HandleFunc("POST /notes", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Text string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if _, err := db.Exec(r.Context(), `INSERT INTO notes (text) VALUES ($1)`, in.Text); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	})
+	mux.HandleFunc("GET /whoami", func(w http.ResponseWriter, r *http.Request) {
+		var database, user string
+		if err := db.QueryRow(r.Context(), `SELECT current_database(), current_user`).Scan(&database, &user); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]string{"database": database, "user": user, "appUrl": os.Getenv("OLLINONE_APP_URL")})
+	})
+	mux.HandleFunc("GET /sandbox", func(w http.ResponseWriter, _ *http.Request) {
+		status := procStatus()
+		f, err := os.CreateTemp("/", "probe")
+		if err == nil {
+			f.Close()
+			os.Remove(f.Name())
+		}
+		var addrs []string
+		if as, err := net.InterfaceAddrs(); err == nil {
+			for _, a := range as {
+				if ip, ok := a.(*net.IPNet); ok && !ip.IP.IsLoopback() && ip.IP.To4() != nil {
+					addrs = append(addrs, ip.IP.String())
+				}
+			}
+		}
+		writeJSON(w, map[string]any{
+			"addrs":        addrs,
+			"uid":          os.Getuid(),
+			"capEff":       status["CapEff"],
+			"capBnd":       status["CapBnd"],
+			"noNewPrivs":   status["NoNewPrivs"] == "1",
+			"rootWritable": err == nil,
+		})
+	})
+	mux.HandleFunc("GET /reach", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := net.DialTimeout("tcp", r.URL.Query().Get("addr"), 2*time.Second)
+		if err == nil {
+			conn.Close()
+		}
+		writeJSON(w, map[string]any{"reachable": err == nil})
+	})
+	mux.HandleFunc("GET /connect", func(w http.ResponseWriter, r *http.Request) {
+		cfg, err := pgx.ParseConfig(url)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		cfg.Database = r.URL.Query().Get("database")
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		conn, err := pgx.ConnectConfig(ctx, cfg)
+		out := map[string]any{"ok": err == nil}
+		if err != nil {
+			out["error"] = err.Error()
+		} else {
+			conn.Close(ctx)
+		}
+		writeJSON(w, out)
+	})
+	log.Fatal(http.ListenAndServe(":8080", mux))
+}
+
+func waitForDB(ctx context.Context, db *pgxpool.Pool) error {
+	var err error
+	for range 60 {
+		if err = db.Ping(ctx); err == nil {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return err
+}
+
+func procStatus() map[string]string {
+	out := map[string]string{}
+	f, err := os.Open("/proc/self/status")
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	s := bufio.NewScanner(f)
+	for s.Scan() {
+		if k, v, ok := strings.Cut(s.Text(), ":"); ok {
+			out[k] = strings.TrimSpace(v)
+		}
+	}
+	return out
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}

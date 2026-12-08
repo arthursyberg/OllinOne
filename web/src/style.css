@@ -16,3 +16,7 @@ button { font: inherit; padding: 0.5rem 1rem; cursor: pointer; }
   .kit, .kit * { visibility: visible; }
   .kit { position: absolute; top: 0; left: 0; right: 0; }
 }
+.apps, .shop { list-style: none; padding: 0; }
+.shop li { background: #fff; padding: 1rem; margin: 0 0 1rem; }
+.meta { color: #5a6070; font-size: 0.9rem; }
+.unreviewed { color: #8a5a00; font-size: 0.9rem; }

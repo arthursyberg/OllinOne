@@ -69,6 +69,7 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET "+trust.GuidePath+"/", d.Trust)
 	s.routesRunning(mux)
 	s.routesUpdates(mux)
+	s.routesUninstall(mux)
 	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")
 	}))

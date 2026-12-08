@@ -198,3 +198,10 @@ func Generate() (string, error) {
 	}
 	return hex.EncodeToString(b), nil
 }
+
+// Purge forgets every secret the App has, kept or pending: once the App
+// Data they open is gone, nothing needs them.
+func (s *Store) Purge(ctx context.Context, appID string) error {
+	_, err := s.db.Exec(ctx, `DELETE FROM app_secrets WHERE app_id = $1`, appID)
+	return err
+}

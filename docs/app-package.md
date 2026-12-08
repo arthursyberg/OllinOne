@@ -48,6 +48,10 @@ Every container receives these environment variables. In them, `<NAME>` is a nam
 
 The Hub generates every password and secret, and keeps them encrypted in its database with a key it holds outside it. They are App Data: installing the App again, after an Uninstall that kept its App Data, gives it the same ones.
 
+### Uninstall and reinstall
+
+Uninstalling an App removes its containers, route, settings and sign-in client, and keeps its App Data: databases, file storage and secrets. While it is Uninstalled its database users cannot sign in. Installing the same App again (same `id`) hands it the same databases, files and secrets, so an App must start cleanly on data it, or an older version of it, wrote before: run schema migrations at start, and do not assume an empty database means a first start. Settings are asked for again. An Admin can Purge kept App Data at Uninstall or later, which destroys it for good; the next install then starts empty.
+
 ### Databases
 
 The App's credentials open only its own databases. It owns its PostgreSQL databases and may create any tables it likes.

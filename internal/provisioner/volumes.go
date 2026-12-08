@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/client"
@@ -16,7 +18,16 @@ import (
 type DockerVolumes struct {
 	cli      *client.Client
 	instance string
+
+	// sizes caches what VolumeSizes measured last, since Docker walks
+	// every volume to measure it.
+	mu       sync.Mutex
+	sizes    map[string]int64
+	measured time.Time
 }
+
+// sizesFresh is how long VolumeSizes reuses a measurement.
+const sizesFresh = time.Minute
 
 // NewDockerVolumes returns DockerVolumes for the Hub whose platform is the
 // Docker Compose project instance. It talks to the Docker engine named by
@@ -71,4 +82,28 @@ func (v *DockerVolumes) RemoveVolume(ctx context.Context, name string) error {
 		return nil
 	}
 	return err
+}
+
+// VolumeSizes returns the disk each of this Hub's volumes takes, as
+// measured within the last minute. Docker measures them all at once, which
+// takes a moment on a full disk.
+func (v *DockerVolumes) VolumeSizes(ctx context.Context) (map[string]int64, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.sizes != nil && time.Since(v.measured) < sizesFresh {
+		return v.sizes, nil
+	}
+	du, err := v.cli.DiskUsage(ctx, client.DiskUsageOptions{Volumes: true, Verbose: true})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	for _, vol := range du.Volumes.Items {
+		if vol.Labels["ollinone.instance"] != v.instance || vol.UsageData == nil || vol.UsageData.Size < 0 {
+			continue
+		}
+		out[vol.Name] = vol.UsageData.Size
+	}
+	v.sizes, v.measured = out, time.Now()
+	return out, nil
 }

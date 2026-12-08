@@ -264,6 +264,9 @@ func (in *install) run(ctx context.Context) (App, error) {
 		}
 	}
 
+	// App Data an earlier install kept is opened again below; a failed
+	// reinstall shuts it again and leaves it kept.
+	in.onUndo(func(ctx context.Context) error { return l.data.Release(ctx, m.ID) })
 	in.onUndo(func(ctx context.Context) error { return l.data.DropPending(ctx, m.ID) })
 	data, err := l.data.Provision(ctx, m.ID, m.Needs)
 	if err != nil {
@@ -309,7 +312,15 @@ func (in *install) run(ctx context.Context) (App, error) {
 	if err := l.data.Keep(ctx, m.ID); err != nil {
 		return App{}, err
 	}
-	if _, err := l.db.Exec(ctx, `UPDATE apps SET state = 'installed' WHERE id = $1`, m.ID); err != nil {
+	err = pgx.BeginFunc(ctx, l.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE apps SET state = 'installed' WHERE id = $1`, m.ID); err != nil {
+			return err
+		}
+		// Kept App Data it picked up is no longer an Uninstalled App's.
+		_, err := tx.Exec(ctx, `DELETE FROM uninstalled_apps WHERE id = $1`, m.ID)
+		return err
+	})
+	if err != nil {
 		return App{}, err
 	}
 	return App{ID: m.ID, Name: m.Name, Version: m.Version, Source: in.source, URL: "https://" + host}, nil
@@ -374,7 +385,8 @@ func (l *Lifecycle) waitHealthy(ctx context.Context, m *apppackage.Manifest, hos
 }
 
 // Recover rolls back installs a stopped Hub left unfinished, removes
-// Docker objects of this Hub that belong to no installed App, and pushes
+// Docker objects of this Hub that belong to no installed App, shuts the
+// kept App Data of Apps that are not installed, and pushes
 // the installed Apps' routes to Caddy. Run it once at start, before
 // serving installs.
 func (l *Lifecycle) Recover(ctx context.Context) error {
@@ -411,6 +423,13 @@ func (l *Lifecycle) Recover(ctx context.Context) error {
 	if err := l.docker.removeOrphans(ctx, keep); err != nil {
 		// Docker trouble must not keep the Hub itself from starting.
 		l.log.Error("removing leftover App containers", "err", err)
+	}
+	// Finish Uninstalls a stopped Hub left halfway: kept App Data stays
+	// shut while its App is not installed.
+	uninstalled, err := l.uninstalledWithData(ctx)
+	errs = append(errs, err)
+	for _, id := range uninstalled {
+		errs = append(errs, l.data.Release(ctx, id))
 	}
 	errs = append(errs, l.syncRoutes(ctx, ""))
 	return errors.Join(errs...)

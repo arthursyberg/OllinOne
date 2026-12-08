@@ -31,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"gopkg.in/yaml.v3"
 
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
@@ -205,6 +206,10 @@ func (l *Lifecycle) Install(ctx context.Context, appID string, settings map[stri
 	if err := l.data.Check(m.Needs); err != nil {
 		return App{}, err
 	}
+	// Kept App Data may come from a newer version than this one.
+	if err := l.data.CheckDataVersion(ctx, m.ID, m.DataVersion); err != nil {
+		return App{}, err
+	}
 	values, problems := apppackage.ResolveSettings(m.Settings, settings)
 	if len(problems) > 0 {
 		return App{}, &SettingsError{Problems: problems}
@@ -256,10 +261,14 @@ func (in *install) run(ctx context.Context) (App, error) {
 	host := m.Web.Address + "." + l.cfg.AppDomain
 	web := webImage(m)
 	upstream := net.JoinHostPort(l.docker.containerName(m.ID, web.Name), fmt.Sprint(m.Web.Port))
+	manifest, err := yaml.Marshal(m)
+	if err != nil {
+		return App{}, err
+	}
 
-	_, err := l.db.Exec(ctx, `INSERT INTO apps (id, source, version, name, host, upstream, health_check, sister_app, state)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'installing')`,
-		m.ID, in.source, m.Version, m.Name, host, upstream, m.Web.HealthCheck, m.SisterApp)
+	_, err = l.db.Exec(ctx, `INSERT INTO apps (id, source, version, name, host, upstream, health_check, sister_app, manifest, state)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'installing')`,
+		m.ID, in.source, m.Version, m.Name, host, upstream, m.Web.HealthCheck, m.SisterApp, string(manifest))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -327,6 +336,9 @@ func (in *install) run(ctx context.Context) (App, error) {
 	}
 
 	if err := l.data.Keep(ctx, m.ID); err != nil {
+		return App{}, err
+	}
+	if err := l.data.RaiseDataVersion(ctx, m.ID, m.DataVersion); err != nil {
 		return App{}, err
 	}
 	err = pgx.BeginFunc(ctx, l.db, func(tx pgx.Tx) error {

@@ -34,6 +34,13 @@ var (
 // App is restored where it is kept. Other Apps are not touched. It
 // carries on even if ctx is cancelled once it starts.
 func (b *Backup) Restore(ctx context.Context, backupID, appID string) error {
+	return b.RestoreThrough(ctx, backupID, appID, b.apps.RestoreData)
+}
+
+// RestoreThrough is Restore with through taking the App down and up again
+// around the restore, in place of App Lifecycle's RestoreData: rolling an
+// update back starts the earlier version instead.
+func (b *Backup) RestoreThrough(ctx context.Context, backupID, appID string, through RestoreFunc) error {
 	ctx = context.WithoutCancel(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -82,9 +89,20 @@ func (b *Backup) Restore(ctx context.Context, backupID, appID string) error {
 	if err != nil {
 		return err
 	}
+	var info dataInfo
+	if raw, err := os.ReadFile(filepath.Join(dir, "data.json")); err == nil {
+		if err := json.Unmarshal(raw, &info); err != nil {
+			return fmt.Errorf("backup: reading the backup's data.json: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err // backups from before data versions were kept have none
+	}
 
-	return b.apps.RestoreData(ctx, appID, func(ctx context.Context) error {
+	return through(ctx, appID, info.DataVersion, func(ctx context.Context) error {
 		if err := b.secrets.Restore(ctx, appID, saved); err != nil {
+			return err
+		}
+		if err := b.data.SetDataVersion(ctx, appID, info.DataVersion); err != nil {
 			return err
 		}
 		for _, pg := range current.Postgres {

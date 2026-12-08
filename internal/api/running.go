@@ -27,6 +27,10 @@ type appStatusJSON struct {
 	HealthDetail string `json:"healthDetail,omitempty"`
 	Restarts     int    `json:"restarts"`
 	DataBytes    int64  `json:"dataBytes"`
+	// Update is a newer version on offer, or null; Rollback is what
+	// rolling the App's last update back returns it to, or null.
+	Update   *appUpdateJSON `json:"update"`
+	Rollback *rollbackJSON  `json:"rollback"`
 }
 
 // appStatus answers an installed App's running and health state, checked
@@ -37,10 +41,28 @@ func (s *server) appStatus(w http.ResponseWriter, r *http.Request) {
 		s.runningError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"app": appStatusJSON{
+	out := appStatusJSON{
 		appJSON: toAppJSON(st.App), State: string(st.State), Health: string(st.Health),
 		HealthDetail: st.HealthDetail, Restarts: st.Restarts, DataBytes: st.DataBytes,
-	}})
+	}
+	if s.AppUpdates != nil {
+		offer, err := s.AppUpdates.OfferFor(r.Context(), st.ID)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if offer != nil {
+			u := toAppUpdateJSON(*offer)
+			out.Update = &u
+		}
+		point, err := s.AppUpdates.RollbackPoint(r.Context(), st.ID)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		out.Rollback = toRollbackJSON(point)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"app": out})
 }
 
 // appAction runs stop, start or restart, then answers the App's status.

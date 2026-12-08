@@ -1,0 +1,176 @@
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
+)
+
+// ErrInstalling means the App is being installed, so its App Data cannot
+// be restored now.
+var ErrInstalling = errors.New("lifecycle: the App is being installed")
+
+// RestoreData runs restore, which puts back the App's App Data from a
+// backup, while nothing uses that data. An installed App is stopped
+// first; afterwards its App Data is opened again with the secrets restore
+// left (database passwords included), its containers are given those
+// secrets, and it is started again unless an Admin had stopped it. The
+// App Data of an Uninstalled App stays closed until it is installed.
+func (l *Lifecycle) RestoreData(ctx context.Context, appID string, restore func(context.Context) error) error {
+	ctx = context.WithoutCancel(ctx)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	var state string
+	err := l.db.QueryRow(ctx, `SELECT state FROM apps WHERE id = $1`, appID).Scan(&state)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		// Uninstalled: nothing runs on its kept App Data.
+		return restore(ctx)
+	case err != nil:
+		return err
+	case state == "installing":
+		return ErrInstalling
+	case state != "installed":
+		return fmt.Errorf("lifecycle: the App is %s", state)
+	}
+	a, err := l.installed(ctx, appID)
+	if err != nil {
+		return err
+	}
+	// Recorded as stopped first, so Watch does not take the pause for a
+	// problem.
+	if err := l.setStopped(ctx, appID, true); err != nil {
+		return err
+	}
+	if err := l.docker.stopApp(ctx, appID); err != nil {
+		return errors.Join(err, l.setStopped(ctx, appID, a.stopped))
+	}
+	restoreErr := restore(ctx)
+
+	// Whatever restore did, bring the App back on what is there now.
+	var errs []error
+	if restoreErr != nil {
+		errs = append(errs, restoreErr)
+	}
+	env, err := l.data.Reopen(ctx, appID)
+	if err == nil {
+		err = l.docker.applyEnv(ctx, appID, env)
+	}
+	if err != nil {
+		errs = append(errs, fmt.Errorf("lifecycle: reopening the App's data: %w", err))
+	}
+	if !a.stopped {
+		if err := l.docker.startApp(ctx, appID); err != nil {
+			errs = append(errs, err)
+		} else if err := l.waitHealthyAgain(ctx, a); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	errs = append(errs, l.setStopped(ctx, appID, a.stopped))
+	return errors.Join(errs...)
+}
+
+// waitHealthyAgain waits until an installed App answers its health check
+// through its route, as after an install.
+func (l *Lifecycle) waitHealthyAgain(ctx context.Context, a installedApp) error {
+	if a.healthCheck == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, l.cfg.StartTimeout)
+	defer cancel()
+	for {
+		last := l.checkHealth(ctx, a.host, a.healthCheck)
+		if last == "" {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("lifecycle: the App did not pass its health check %s within %s (last: %s)",
+				a.healthCheck, l.cfg.StartTimeout, last)
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// applyEnv makes the App's stopped containers receive env: each one whose
+// environment differs in any of env's variables is created again, the
+// same in every other way, with those values. The others are left alone.
+func (e *engine) applyEnv(ctx context.Context, appID string, env []string) error {
+	cs, err := e.appContainers(ctx, appID)
+	if err != nil {
+		return err
+	}
+	for _, c := range cs {
+		res, err := e.cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
+		if err != nil {
+			return fmt.Errorf("lifecycle: container %s: %w", c.Name, err)
+		}
+		in := res.Container
+		merged, changed := mergeEnv(in.Config.Env, env)
+		if !changed {
+			continue
+		}
+		cfg := *in.Config
+		cfg.Env = merged
+		endpoints := map[string]*network.EndpointSettings{}
+		if in.NetworkSettings != nil {
+			for name, ep := range in.NetworkSettings.Networks {
+				endpoints[name] = &network.EndpointSettings{Aliases: ep.Aliases}
+			}
+		}
+		name := strings.TrimPrefix(in.Name, "/")
+		if _, err := e.cli.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: true}); err != nil {
+			return fmt.Errorf("lifecycle: container %s: %w", c.Name, err)
+		}
+		if _, err := e.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+			Name:             name,
+			Config:           &cfg,
+			HostConfig:       in.HostConfig,
+			NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: endpoints},
+		}); err != nil {
+			return fmt.Errorf("lifecycle: creating container %s again: %w", c.Name, err)
+		}
+	}
+	return nil
+}
+
+// mergeEnv returns have with every variable of set given set's value, and
+// whether that changed anything.
+func mergeEnv(have, set []string) ([]string, bool) {
+	want := map[string]string{}
+	for _, kv := range set {
+		k, _, _ := strings.Cut(kv, "=")
+		want[k] = kv
+	}
+	out := make([]string, 0, len(have))
+	changed := false
+	seen := map[string]bool{}
+	for _, kv := range have {
+		k, _, _ := strings.Cut(kv, "=")
+		if w, ok := want[k]; ok {
+			seen[k] = true
+			if w != kv {
+				changed = true
+			}
+			out = append(out, w)
+			continue
+		}
+		out = append(out, kv)
+	}
+	for _, kv := range set {
+		k, _, _ := strings.Cut(kv, "=")
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, kv)
+			changed = true
+		}
+	}
+	return out, changed
+}

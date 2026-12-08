@@ -6,6 +6,8 @@
 package main
 
 import (
+	_ "time/tzdata" // the nightly backup runs at a local time
+
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -22,6 +25,7 @@ import (
 
 	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/api"
+	"github.com/arthursyberg/OllinOne/internal/backup"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
@@ -124,6 +128,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	data := provisioner.New(dataCfg)
 	apps, err := lifecycle.New(lifecycle.Config{
 		Instance:     cfg.Instance,
 		AppDomain:    cfg.AppDomain,
@@ -131,7 +136,7 @@ func run(log *slog.Logger) error {
 		RootCA:       rootCA,
 		StartTimeout: cfg.AppStartTimeout,
 		HubName:      cfg.HubName,
-	}, db, shop, provisioner.New(dataCfg), sec, rt, oidc, log)
+	}, db, shop, data, sec, rt, oidc, log)
 	if err != nil {
 		return err
 	}
@@ -142,6 +147,18 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	problems := alerts.New(db)
+	backups, err := backup.New(backup.Config{
+		Instance:      cfg.Instance,
+		KeyFile:       cfg.BackupKeyFile,
+		HubSecretsDir: filepath.Dir(cfg.SecretsKeyFile),
+		StagingDir:    cfg.BackupStagingDir,
+		At:            cfg.BackupAt,
+		MaxAge:        cfg.BackupMaxAge,
+	}, db, data, sec, dataCfg.Valkey, apps, problems, log)
+	if err != nil {
+		return err
+	}
+	defer backups.Close()
 	var caddyConfigured atomic.Bool
 	updateStatus := updates.Reader{Path: cfg.UpdateStatusFile}
 	handler := api.New(api.Deps{
@@ -154,6 +171,7 @@ func run(log *slog.Logger) error {
 		Shop:                shop,
 		Lifecycle:           apps,
 		Alerts:              problems,
+		Backup:              backups,
 		Home:                home,
 		Proxies:             homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
 		DiskRecoveryKeyFile: cfg.DiskRecoveryKeyFile,
@@ -190,6 +208,7 @@ func run(log *slog.Logger) error {
 	go dataDisk.Run(ctx, cfg.CheckInterval)
 	coreUpdates := &updates.Watcher{Status: updateStatus, Alerts: problems, Log: log}
 	go coreUpdates.Run(ctx, cfg.CheckInterval)
+	go backups.Run(ctx, cfg.CheckInterval)
 	// Fetch the Sources now and every refresh interval, switching Apps
 	// the Official Source has promoted over to it.
 	go shop.Run(ctx, cfg.SourcesRefreshInterval, func(ctx context.Context) {

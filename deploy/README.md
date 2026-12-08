@@ -35,6 +35,16 @@ or `/etc/hosts`). On a fresh Hub, first-run setup creates the first Admin.
   databases; only the Hub's role may open the Hub's database, and only over
   the socket the two share.
   Migrations in `internal/store/migrations` run on Hub start.
+- **Backups** are restic snapshots, encrypted with the backup encryption key from
+  the Recovery Kit (kept next to the secrets key in the `hub-secrets` volume),
+  written to the `<project>-backups` volume on the Hub's disk. Each night the
+  Hub dumps every App's PostgreSQL databases (with `pg_dump`, run inside the
+  PostgreSQL container) and Redis databases into the `backup-staging` volume,
+  then runs restic in a short-lived container without network that also
+  mounts every App's file-storage volume, so databases, files and secrets are
+  one snapshot. The Hub's own database and secrets key go in it too.
+  Retention keeps 7 daily, 4 weekly and 12 monthly snapshots. With the key, the
+  repository opens with plain restic (`restic -r <path> snapshots`).
 
 ## Settings
 
@@ -57,12 +67,16 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `OLLINONE_DISK_ALERT_PERCENT` | `90` | How full the disk holding App Data may get before the Hub raises an Alert. |
 | `OLLINONE_DOCKER_GID` | `999` | Group id that owns the Docker socket; the Hub joins it to start Apps. |
 | `OLLINONE_DOCKER_SOCKET` | `/var/run/docker.sock` | The Docker socket on the machine. |
+| `OLLINONE_BACKUP_AT` | `02:30` | Time of day (HH:MM, in `TZ`) of the nightly backup. |
+| `OLLINONE_BACKUP_MAX_AGE` | `24h` | How long the Hub may go without a successful backup before it raises an Alert. |
+| `TZ` | *(UTC)* | The Hub's time zone, such as `America/Chicago`, for the nightly backup's time. |
 | `OLLINONE_CORE_DIR` | *(empty volume)* | Folder the Core installer leaves files in for the Hub, mounted read-only. If it holds `disk-recovery-key`, first-run setup adds that key to the Recovery Kit. A Core sets it to `/var/lib/ollinone/core`. |
 
 The Hub process itself also reads `OLLINONE_DATABASE_URL`, `OLLINONE_LISTEN`,
 `OLLINONE_CADDY_ADMIN`, `OLLINONE_CADDY_HTTPS`, `OLLINONE_INSTANCE`,
 `OLLINONE_HUB_UPSTREAM`, `OLLINONE_PKI_DIR`, `OLLINONE_TRUSTED_PROXIES`,
-`OLLINONE_SOURCES_CACHE`, `OLLINONE_DATA_DISK_PATH` and `OLLINONE_DISK_RECOVERY_KEY_FILE`, which
+`OLLINONE_SOURCES_CACHE`, `OLLINONE_DATA_DISK_PATH`, `OLLINONE_DISK_RECOVERY_KEY_FILE`,
+`OLLINONE_BACKUP_KEY_FILE` and `OLLINONE_BACKUP_STAGING_DIR`, which
 `compose.yaml` sets or defaults, and `OLLINONE_UPDATE_STATUS_FILE`
 (default `/run/ollinone/core/updates.json`, the Core's update status) (see `cmd/hub/config.go`).
 The Hub and Caddy have health checks. The Hub is healthy once it has

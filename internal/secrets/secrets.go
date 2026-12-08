@@ -205,3 +205,43 @@ func (s *Store) Purge(ctx context.Context, appID string) error {
 	_, err := s.db.Exec(ctx, `DELETE FROM app_secrets WHERE app_id = $1`, appID)
 	return err
 }
+
+// Sealed is one of an App's kept secrets as the Hub stores it: sealed
+// with the Hub's key, for its App and name.
+type Sealed struct {
+	Name   string `json:"name"`
+	Sealed []byte `json:"sealed"`
+}
+
+// Kept returns the App's kept secrets, still sealed, for a backup.
+func (s *Store) Kept(ctx context.Context, appID string) ([]Sealed, error) {
+	rows, err := s.db.Query(ctx, `SELECT name, sealed FROM app_secrets WHERE app_id = $1 AND NOT pending ORDER BY name`, appID)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: %w", err)
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Sealed, error) {
+		var x Sealed
+		return x, r.Scan(&x.Name, &x.Sealed)
+	})
+}
+
+// Restore puts back secrets Kept returned for the App, replacing the ones
+// of the same name, so the App Data restored with them opens again. Each
+// must open with the Hub's key, or none is written.
+func (s *Store) Restore(ctx context.Context, appID string, kept []Sealed) error {
+	for _, x := range kept {
+		if _, err := s.box.Open(label(appID, x.Name), x.Sealed); err != nil {
+			return fmt.Errorf("secrets: %s does not open with this Hub's key: %w", x.Name, err)
+		}
+	}
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		for _, x := range kept {
+			if _, err := tx.Exec(ctx, `INSERT INTO app_secrets (app_id, name, sealed, pending) VALUES ($1, $2, $3, false)
+				ON CONFLICT (app_id, name) DO UPDATE SET sealed = excluded.sealed, pending = false`,
+				appID, x.Name, x.Sealed); err != nil {
+				return fmt.Errorf("secrets: %w", err)
+			}
+		}
+		return nil
+	})
+}

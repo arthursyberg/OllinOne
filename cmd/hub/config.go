@@ -88,6 +88,18 @@ type config struct {
 	// OLLINONE_UPDATE_STATUS_FILE: the Core's update status, written by
 	// ollinone-update; absent off a Core.
 	UpdateStatusFile string
+	// OLLINONE_BACKUP_KEY_FILE: the backup encryption key, made on first
+	// start next to the secrets key; it is in the Recovery Kit.
+	BackupKeyFile string
+	// OLLINONE_BACKUP_STAGING_DIR: a volume of the Hub's where database
+	// dumps wait for the nightly snapshot.
+	BackupStagingDir string
+	// OLLINONE_BACKUP_AT: the time of day of the nightly backup (HH:MM,
+	// the Hub's local time).
+	BackupAt string
+	// OLLINONE_BACKUP_MAX_AGE: how long the Hub may go without a
+	// successful backup before it raises an Alert.
+	BackupMaxAge time.Duration
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -118,6 +130,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		SecretsKeyFile:      get("OLLINONE_SECRETS_KEY_FILE", "/var/lib/ollinone/hub/secrets.key"),
 		DiskRecoveryKeyFile: get("OLLINONE_DISK_RECOVERY_KEY_FILE", "/run/ollinone/core/disk-recovery-key"),
 		UpdateStatusFile:    get("OLLINONE_UPDATE_STATUS_FILE", "/run/ollinone/core/updates.json"),
+		BackupKeyFile:       get("OLLINONE_BACKUP_KEY_FILE", "/var/lib/ollinone/hub/backup.key"),
+		BackupStagingDir:    get("OLLINONE_BACKUP_STAGING_DIR", "/var/lib/ollinone/backup"),
+		BackupAt:            get("OLLINONE_BACKUP_AT", "02:30"),
 	}
 	timeout, err := time.ParseDuration(get("OLLINONE_APP_START_TIMEOUT", "3m"))
 	if err != nil || timeout <= 0 {
@@ -144,6 +159,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return c, errors.New("OLLINONE_DISK_ALERT_PERCENT is not a percentage such as 90")
 	}
 	c.DiskAlertPercent = percent
+	maxAge, err := time.ParseDuration(get("OLLINONE_BACKUP_MAX_AGE", "24h"))
+	if err != nil || maxAge <= 0 {
+		return c, errors.New("OLLINONE_BACKUP_MAX_AGE is not a duration such as 24h")
+	}
+	c.BackupMaxAge = maxAge
 	for _, h := range c.HubHosts {
 		if net.ParseIP(h) == nil {
 			c.HubName = h

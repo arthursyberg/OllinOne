@@ -142,5 +142,7 @@ xorriso -as mkisofs -iso-level 3 -rational-rock -joliet -joliet-long \
 	-output "$out/ollinone-installer.iso" "$iso"
 
 (cd "$out" && sha256sum ollinone-installer.iso >ollinone-installer.iso.sha256)
+# Hashes of the parts, to find what differs when two builds do not match.
+(cd "$iso" && find . -type f -print0 | sort -z | xargs -0 sha256sum; sha256sum "$efi") >"$out/parts.sha256"
 log "Built $out/ollinone-installer.iso"
 cat "$out/ollinone-installer.iso.sha256"

@@ -49,6 +49,7 @@ jobs:
         run: core/image/build-in-docker.sh "$PWD/out" core/test/e2e/platform-fixture
       - id: sha
         run: echo "sha-${{ matrix.build }}=$(cut -d' ' -f1 out/ollinone-installer.iso.sha256)" >>"$GITHUB_OUTPUT"
+      - run: cat out/parts.sha256
       - if: matrix.build == 'a'
         uses: actions/upload-artifact@v4
         with:

@@ -5,10 +5,15 @@
 -- in the clear on the encrypted data disk; the Secrets module will add
 -- encryption at rest. totp_pending_secret is an enrollment not yet
 -- confirmed with a code; totp_last_step stops a code being used twice.
+-- Wrong sign-in codes are counted; after too many in a row second-factor
+-- sign-in pauses for a few minutes, so six digits cannot be guessed by
+-- someone who knows the password.
 ALTER TABLE users
-    ADD COLUMN totp_secret          text,
-    ADD COLUMN totp_pending_secret  text,
-    ADD COLUMN totp_last_step       bigint NOT NULL DEFAULT 0;
+    ADD COLUMN totp_secret                 text,
+    ADD COLUMN totp_pending_secret         text,
+    ADD COLUMN totp_last_step              bigint NOT NULL DEFAULT 0,
+    ADD COLUMN second_factor_failures      integer NOT NULL DEFAULT 0,
+    ADD COLUMN second_factor_locked_until  timestamptz;
 
 -- Sessions get an id a User can name to sign one out (the token itself is
 -- never shown back), and what the User needs to recognise them.
@@ -34,10 +39,3 @@ CREATE TABLE password_resets (
     created_by   bigint REFERENCES users (id) ON DELETE SET NULL,
     expires_at   timestamptz NOT NULL
 );
-
--- Wrong second-factor codes are counted per User; after too many in a row
--- second-factor sign-in pauses for a few minutes, so six digits cannot be
--- guessed by someone who knows the password.
-ALTER TABLE users
-    ADD COLUMN second_factor_failures      integer NOT NULL DEFAULT 0,
-    ADD COLUMN second_factor_locked_until  timestamptz;

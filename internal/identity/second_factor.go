@@ -16,6 +16,11 @@ const (
 	lockout       = 5 * time.Minute
 )
 
+// clearSecondFactor is the SET list that turns a User's second factor off
+// and forgets everything about it.
+const clearSecondFactor = `totp_secret = NULL, totp_pending_secret = NULL,
+	second_factor_failures = 0, second_factor_locked_until = NULL`
+
 var (
 	ErrNoEnrollment = errors.New("start turning on two-factor sign-in first")
 	// ErrSecondFactorRequiredForAdmins refuses turning off an Admin's
@@ -90,7 +95,7 @@ func (s *Service) TurnOffSecondFactor(ctx context.Context, u User, code string) 
 		if _, ok := verify(*secret, code, lastStep); !ok {
 			return ErrBadSecondFactor
 		}
-		_, err := tx.Exec(ctx, `UPDATE users SET totp_secret = NULL, totp_pending_secret = NULL WHERE id = $1`, u.ID)
+		_, err := tx.Exec(ctx, `UPDATE users SET `+clearSecondFactor+` WHERE id = $1`, u.ID)
 		return err
 	})
 }
@@ -129,7 +134,8 @@ func (s *Service) recordWrongCode(ctx context.Context, username string) error {
 }
 
 // useRecoveryCode lets an Admin past a lost second factor with the
-// Recovery Kit's emergency code. The code is then used up and replaced,
+// Recovery Kit's emergency code (150 random bits, so guessing it is
+// hopeless without a counter). The code is then used up and replaced,
 // and the Admin's second factor is cleared so they set up a new one.
 func useRecoveryCode(ctx context.Context, tx pgx.Tx, u User, code string) (string, error) {
 	if u.Role != RoleAdmin {
@@ -151,8 +157,7 @@ func useRecoveryCode(ctx context.Context, tx pgx.Tx, u User, code string) (strin
 		tokenHash(normalizeRecoveryCode(next))); err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE users SET totp_secret = NULL, totp_pending_secret = NULL,
-		second_factor_failures = 0, second_factor_locked_until = NULL WHERE id = $1`, u.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE users SET `+clearSecondFactor+` WHERE id = $1`, u.ID); err != nil {
 		return "", err
 	}
 	return next, nil

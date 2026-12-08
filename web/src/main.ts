@@ -514,7 +514,7 @@ async function showUsers(user: User) {
           error,
         ),
       );
-      if (u.secondFactor) {
+      if (u.secondFactor && u.role === "user") {
         actions.push(
           button(
             "Clear two-factor",

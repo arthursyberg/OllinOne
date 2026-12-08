@@ -3,17 +3,22 @@
 package integration
 
 import (
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base32"
+	"encoding/binary"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/arthursyberg/OllinOne/internal/totp"
 	"github.com/arthursyberg/OllinOne/test/integration/harness"
 )
 
-// authenticator plays a person's authenticator app. Each code it gives is
+// authenticator plays a person's authenticator app, with its own RFC 6238
+// code (HMAC-SHA1, 6 digits, 30-second steps) rather than the Hub's. Each code it gives is
 // for a later time step than the last, because the Hub accepts each step
 // only once; when it runs ahead of the clock it waits.
 type authenticator struct {
@@ -24,7 +29,7 @@ type authenticator struct {
 
 func newAuthenticator(t *testing.T, secret string) *authenticator {
 	t.Helper()
-	b, err := totp.Decode(secret)
+	b, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(secret)
 	if err != nil {
 		t.Fatalf("decoding authenticator secret %q: %v", secret, err)
 	}
@@ -32,15 +37,23 @@ func newAuthenticator(t *testing.T, secret string) *authenticator {
 }
 
 func (a *authenticator) code() string {
-	now := time.Now().Unix() / 30
+	now := time.Now().Unix() / totpPeriod
 	step := max(a.last+1, now-1)
 	for step > now+1 {
 		time.Sleep(time.Second)
-		now = time.Now().Unix() / 30
+		now = time.Now().Unix() / totpPeriod
 	}
 	a.last = step
-	return totp.Code(a.secret, time.Unix(step*30, 0))
+	var msg [8]byte
+	binary.BigEndian.PutUint64(msg[:], uint64(step))
+	mac := hmac.New(sha1.New, a.secret)
+	mac.Write(msg[:])
+	sum := mac.Sum(nil)
+	off := sum[len(sum)-1] & 0x0f
+	return fmt.Sprintf("%06d", (binary.BigEndian.Uint32(sum[off:])&0x7fffffff)%1_000_000)
 }
+
+const totpPeriod = 30
 
 type linkResponse struct {
 	ID        int64  `json:"id"`
@@ -157,3 +170,11 @@ func wantStatus(t *testing.T, what string, r *harness.Response, status int) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// signedInClient signs username in on a new client, without a second factor.
+func signedInClient(t *testing.T, hub *harness.Hub, username, password string) *harness.Client {
+	t.Helper()
+	c := hub.Client(t)
+	wantStatus(t, "sign in as "+username, signIn(c, map[string]string{"username": username, "password": password}), http.StatusOK)
+	return c
+}

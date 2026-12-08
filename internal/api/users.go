@@ -46,8 +46,10 @@ type linkJSON struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-func (s *server) link(r *http.Request, page string, l identity.Link) linkJSON {
-	return linkJSON{Token: l.Token, URL: "https://" + r.Host + page + "#" + l.Token, ExpiresAt: l.ExpiresAt}
+// toLinkJSON builds the link on the address the Admin reached the Hub at;
+// Caddy only routes the Hub's own host names here.
+func toLinkJSON(r *http.Request, page string, l identity.Link) linkJSON {
+	return linkJSON{ID: l.ID, Token: l.Token, URL: "https://" + r.Host + page + "#" + l.Token, ExpiresAt: l.ExpiresAt}
 }
 
 func (s *server) listUsers(w http.ResponseWriter, r *http.Request) {
@@ -84,11 +86,11 @@ func (s *server) createPasswordReset(w http.ResponseWriter, r *http.Request) {
 		s.identityError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, s.link(r, "/reset-password", l))
+	writeJSON(w, http.StatusCreated, toLinkJSON(r, "/reset-password", l))
 }
 
 func (s *server) resetSecondFactor(w http.ResponseWriter, r *http.Request) {
-	if err := s.Identity.ResetSecondFactor(r.Context(), currentUser(r), r.PathValue("username")); err != nil {
+	if err := s.Identity.ResetSecondFactor(r.Context(), r.PathValue("username")); err != nil {
 		s.identityError(w, r, err)
 		return
 	}
@@ -120,9 +122,7 @@ func (s *server) createInvite(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	out := s.link(r, "/join", l)
-	out.ID = l.ID
-	writeJSON(w, http.StatusCreated, out)
+	writeJSON(w, http.StatusCreated, toLinkJSON(r, "/join", l))
 }
 
 func (s *server) revokeInvite(w http.ResponseWriter, r *http.Request) {

@@ -298,9 +298,18 @@ func TestAdminResetsAUsersPassword(t *testing.T) {
 	wantStatus(t, "new password", signIn(c, map[string]string{"username": "bo", "password": newPassword, "code": boAuth.code()}), http.StatusOK)
 
 	// bo lost his phone too: an Admin clears his second factor.
+	wantError(t, "reset an unknown User's second factor", admin.client.Do(http.MethodDelete, "/api/v1/users/nobody/second-factor", nil),
+		http.StatusNotFound, "not_found")
 	wantStatus(t, "reset bo's second factor", admin.client.Do(http.MethodDelete, "/api/v1/users/bo/second-factor", nil), http.StatusNoContent)
 	wantStatus(t, "sign in without a code", signIn(hub.Client(t), map[string]string{"username": "bo", "password": newPassword}), http.StatusOK)
+
+	// No one strips an Admin's second factor, not even another Admin: Admins
+	// use the Recovery Kit.
 	wantError(t, "Admin resets own second factor", admin.client.Do(http.MethodDelete, "/api/v1/users/ana/second-factor", nil),
+		http.StatusUnprocessableEntity, "use_recovery_kit")
+	wantStatus(t, "promote bo", admin.client.Do(http.MethodPut, "/api/v1/users/bo/role", map[string]string{"role": "admin"}), http.StatusOK)
+	turnOnSecondFactor(t, signedInClient(t, hub, "bo", newPassword))
+	wantError(t, "Admin resets another Admin's second factor", admin.client.Do(http.MethodDelete, "/api/v1/users/bo/second-factor", nil),
 		http.StatusUnprocessableEntity, "use_recovery_kit")
 }
 

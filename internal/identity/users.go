@@ -27,7 +27,8 @@ var (
 )
 
 // Link is a one-time link an Admin hands to someone in person or by their
-// own message: the Hub sends no email. Token goes into the link.
+// own message: the Hub sends no email. Token goes into the link; ID names
+// an invite so it can be revoked, and is 0 for a password reset.
 type Link struct {
 	ID        int64
 	Token     string
@@ -184,8 +185,8 @@ func (s *Service) CreatePasswordReset(ctx context.Context, by User, username str
 		SELECT id, $2, $3, now() + make_interval(secs => $4) FROM users WHERE username = $1
 		ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash,
 			created_by = EXCLUDED.created_by, expires_at = EXCLUDED.expires_at
-		RETURNING user_id, expires_at`,
-		username, tokenHash(l.Token), by.ID, PasswordResetLifetime.Seconds()).Scan(&l.ID, &l.ExpiresAt)
+		RETURNING expires_at`,
+		username, tokenHash(l.Token), by.ID, PasswordResetLifetime.Seconds()).Scan(&l.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Link{}, ErrNotFound
 	}
@@ -222,19 +223,26 @@ func (s *Service) CompletePasswordReset(ctx context.Context, token, password str
 }
 
 // ResetSecondFactor turns off a User's second factor for them, when they
-// lost their authenticator app. An Admin who loses theirs uses the
-// Recovery Kit instead, so no one can do this to themselves.
-func (s *Service) ResetSecondFactor(ctx context.Context, by User, username string) error {
-	if by.Username == username {
-		return &InvalidError{Code: "use_recovery_kit",
-			Message: "you cannot reset your own second factor; sign in with your Recovery Kit's code instead"}
+// lost their authenticator app. It refuses for Admins: an Admin who loses
+// theirs gets past it with the Recovery Kit, so one Admin can never strip
+// another's second factor.
+func (s *Service) ResetSecondFactor(ctx context.Context, username string) error {
+	var role Role
+	err := s.db.QueryRow(ctx, `UPDATE users SET `+clearSecondFactor+`
+		WHERE username = $1 AND role = 'user' RETURNING role`, username).Scan(&role)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE users SET totp_secret = NULL, totp_pending_secret = NULL,
-		second_factor_failures = 0, second_factor_locked_until = NULL WHERE username = $1`, username)
-	if err == nil && tag.RowsAffected() == 0 {
+	var exists bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE username = $1)`,
+		username).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
 		return ErrNotFound
 	}
-	return err
+	return &InvalidError{Code: "use_recovery_kit",
+		Message: "an Admin's second factor cannot be reset; they sign in with the Recovery Kit's code instead"}
 }
 
 func isUniqueViolation(err error) bool {

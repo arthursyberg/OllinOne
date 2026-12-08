@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -132,7 +133,7 @@ func TestGuideOpensTheVisitorsDevice(t *testing.T) {
 			t.Errorf("%s: %d sections open, want 1", device, n)
 			continue
 		}
-		if !strings.Contains(page, "<details open>\n<summary>"+device+"</summary>") {
+		if !regexp.MustCompile(`<details open>\s*<summary>` + regexp.QuoteMeta(device) + `</summary>`).MatchString(page) {
 			t.Errorf("%s: its section is not the open one", device)
 		}
 	}

@@ -97,23 +97,26 @@ type pageData struct {
 	Host string
 	// Device is the section opened first: one of the device constants,
 	// or "" when the browser does not say.
-	Device string
+	Device device
 }
+
+// device names a section of the guide; guide.html compares against these.
+type device string
 
 // Devices the guide has a section for.
 const (
-	windows = "windows"
-	macOS   = "macos"
-	iOS     = "ios"
-	android = "android"
-	linux   = "linux"
+	windows device = "windows"
+	macOS   device = "macos"
+	iOS     device = "ios"
+	android device = "android"
+	linux   device = "linux"
 )
 
 // deviceOf guesses the visitor's device from its User-Agent. Order
 // matters: iPhones claim "like Mac OS X" and Android claims "Linux".
 // iPads asking for desktop sites claim to be Macs; both sections are on
 // the page, so a wrong guess costs one tap.
-func deviceOf(ua string) string {
+func deviceOf(ua string) device {
 	switch {
 	case strings.Contains(ua, "iPhone"), strings.Contains(ua, "iPad"), strings.Contains(ua, "iPod"):
 		return iOS

@@ -45,7 +45,7 @@ SHA-1: <span class="fingerprint">{{.SHA1}}</span></p>
 <summary>iPhone and iPad</summary>
 <ol>
 <li>Open this page in Safari, tap the download button and choose <b>Allow</b>.</li>
-<li>Open <b>Settings</b> and tap <b>Profile Downloaded</b> near the top (or <b>General</b> › <b>VPN &amp; Device Management</b>). Tap the <b>{{.Name}}</b> profile, then <b>Install</b>, and confirm with your passcode.</li>
+<li>Open <b>Settings</b> and tap <b>Profile Downloaded</b> near the top (or <b>General</b> › <b>VPN &amp; Device Management</b>). Tap the <b>{{.Name}}</b> profile, then <b>Install</b>, confirm with your passcode and tap <b>Install</b> once more.</li>
 <li>Go to <b>Settings</b> › <b>General</b> › <b>About</b> › <b>Certificate Trust Settings</b>, turn on <b>{{.Name}}</b> and tap <b>Continue</b>.</li>
 </ol>
 </details>
@@ -54,7 +54,7 @@ SHA-1: <span class="fingerprint">{{.SHA1}}</span></p>
 <summary>Android</summary>
 <ol>
 <li>Download the certificate.</li>
-<li>Open <b>Settings</b> and search for <b>CA certificate</b>. On most phones it is under <b>Security &amp; privacy</b> › <b>More security settings</b> › <b>Encryption &amp; credentials</b> › <b>Install a certificate</b> › <b>CA certificate</b>.</li>
+<li>Open <b>Settings</b> and search for <b>CA certificate</b>. On Pixel phones it is under <b>Security &amp; privacy</b> › <b>More security &amp; privacy</b> › <b>Encryption &amp; credentials</b> › <b>Install a certificate</b> › <b>CA certificate</b>.</li>
 <li>Choose <b>Install anyway</b>, confirm with your screen lock and pick the downloaded <code>{{.CertificateFile}}</code>.</li>
 </ol>
 <p class="note">Chrome trusts the Hub after this. Firefox for Android needs one more switch: in <b>Settings</b> › <b>About Firefox</b>, tap the Firefox logo five times, then turn on <b>Settings</b> › <b>Secret Settings</b> › <b>Use third party CA certificates</b>.</p>
@@ -70,7 +70,7 @@ sudo update-ca-certificates</code></pre>
 <pre><code>curl -o {{.CertificateFile}} http://{{.Host}}{{.CertificatePath}}
 sudo cp {{.CertificateFile}} /etc/pki/ca-trust/source/anchors/
 sudo update-ca-trust</code></pre>
-<p class="note">Browsers may keep their own list; see below.</p>
+<p class="note">Chrome and Chromium may keep their own list: open <b>Settings</b> › <b>Privacy and security</b> › <b>Security</b> › <b>Manage certificates</b> and import the certificate as a trusted authority. For Firefox, see below.</p>
 </details>
 
 <details>

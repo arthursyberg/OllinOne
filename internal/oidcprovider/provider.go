@@ -32,6 +32,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -84,8 +85,9 @@ type Credentials struct {
 
 // Provider is the Hub's OpenID Connect Provider.
 type Provider struct {
-	issuer  string
-	hubURL  string
+	// hubURL is the Hub's address, such as https://hub.home.arpa. It
+	// changes when remote access is turned on or off (SetHubURL).
+	hubURL  atomic.Pointer[string]
 	store   *storage
 	op      *op.Provider
 	handler http.Handler
@@ -95,17 +97,15 @@ type Provider struct {
 // https://hub.home.arpa). Its issuer is hubURL + Path. It makes its signing
 // and encryption keys on first start and keeps them in the Hub's database.
 func New(ctx context.Context, db *pgxpool.Pool, users Users, restrictions Restrictions, hubURL string, log *slog.Logger) (*Provider, error) {
-	u, err := url.Parse(hubURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") {
-		return nil, fmt.Errorf("oidcprovider: the Hub's address %q is not https://<host>", hubURL)
+	p := &Provider{}
+	if err := p.SetHubURL(hubURL); err != nil {
+		return nil, err
 	}
-	hubURL = strings.TrimSuffix(hubURL, "/")
 	keys, err := loadOrCreateKeys(ctx, db)
 	if err != nil {
 		return nil, err
 	}
-	p := &Provider{issuer: hubURL + Path, hubURL: hubURL}
-	p.store = &storage{db: db, users: users, restrictions: restrictions, keys: keys, loginURL: hubURL + SignInPath + "?request="}
+	p.store = &storage{db: db, users: users, restrictions: restrictions, keys: keys, loginURL: p.loginURL}
 	cfg := &op.Config{
 		CryptoKey:             keys.crypto,
 		CodeMethodS256:        true,
@@ -119,7 +119,12 @@ func New(ctx context.Context, db *pgxpool.Pool, users Users, restrictions Restri
 	if log != nil {
 		opts = append(opts, op.WithLogger(log.With("module", "oidc")))
 	}
-	p.op, err = op.NewProvider(cfg, p.store, op.StaticIssuer(p.issuer), opts...)
+	// One issuer at a time, not one per request's host: an App knows
+	// the Hub by one issuer, the one it was handed.
+	issuer := func(bool) (op.IssuerFromRequest, error) {
+		return func(*http.Request) string { return p.Issuer() }, nil
+	}
+	p.op, err = op.NewProvider(cfg, p.store, issuer, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("oidcprovider: %w", err)
 	}
@@ -174,7 +179,7 @@ func (b *bindingWriter) Write(data []byte) (int, error) {
 // fails the browser is sent nowhere.
 func (b *bindingWriter) bind(status int) {
 	loc := b.Header().Get("Location")
-	prefix := b.p.store.loginURL
+	prefix := b.p.loginURL()
 	if status != http.StatusFound || !strings.HasPrefix(loc, prefix) {
 		return
 	}
@@ -200,8 +205,27 @@ func (b *bindingWriter) bind(status int) {
 	})
 }
 
-// Issuer is the Provider's issuer URL, which Apps discover it from.
-func (p *Provider) Issuer() string { return p.issuer }
+// Issuer is the Provider's issuer URL, which Apps discover it from: the
+// Hub's address plus Path.
+func (p *Provider) Issuer() string { return *p.hubURL.Load() + Path }
+
+// SetHubURL changes the address the Hub is served at, and with it the
+// issuer, as remote access is turned on (the Hub's address under the
+// Admin's domain) or off (its home address). Apps must be handed the new
+// issuer; tokens issued under the old one stop being accepted by them.
+func (p *Provider) SetHubURL(hubURL string) error {
+	u, err := url.Parse(hubURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") {
+		return fmt.Errorf("oidcprovider: the Hub's address %q is not https://<host>", hubURL)
+	}
+	hubURL = strings.TrimSuffix(hubURL, "/")
+	p.hubURL.Store(&hubURL)
+	return nil
+}
+
+// loginURL is where an authorization request sends the browser, followed
+// by the request's id.
+func (p *Provider) loginURL() string { return *p.hubURL.Load() + SignInPath + "?request=" }
 
 // ServeHTTP serves the Provider's endpoints, for requests under Path.
 func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) { p.handler.ServeHTTP(w, r) }
@@ -211,13 +235,8 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) { p.handler
 // this once. Registering again replaces the client and its secret. The
 // App's record must exist; the client goes when it does.
 func (p *Provider) Register(ctx context.Context, appID string, redirectURIs []string) (Credentials, error) {
-	if len(redirectURIs) == 0 {
-		return Credentials{}, errors.New("oidcprovider: an App needs at least one redirect address")
-	}
-	for _, r := range redirectURIs {
-		if u, err := url.Parse(r); err != nil || u.Scheme != "https" || u.Host == "" || u.Fragment != "" {
-			return Credentials{}, fmt.Errorf("oidcprovider: redirect address %q is not an https URL", r)
-		}
+	if err := checkRedirectURIs(redirectURIs); err != nil {
+		return Credentials{}, err
 	}
 	secret := newSecret()
 	_, err := p.store.db.Exec(ctx, `INSERT INTO oidc_clients (id, secret_hash, redirect_uris)
@@ -228,7 +247,45 @@ func (p *Provider) Register(ctx context.Context, appID string, redirectURIs []st
 	if err != nil {
 		return Credentials{}, fmt.Errorf("oidcprovider: registering %s: %w", appID, err)
 	}
-	return Credentials{Issuer: p.issuer, ClientID: appID, ClientSecret: secret}, nil
+	return Credentials{Issuer: p.Issuer(), ClientID: appID, ClientSecret: secret}, nil
+}
+
+// SetRedirectURIs changes where appID's client may send Users back to,
+// keeping its secret, as the App's addresses change with remote access.
+func (p *Provider) SetRedirectURIs(ctx context.Context, appID string, redirectURIs []string) error {
+	if err := checkRedirectURIs(redirectURIs); err != nil {
+		return err
+	}
+	tag, err := p.store.db.Exec(ctx, `UPDATE oidc_clients SET redirect_uris = $2 WHERE id = $1`, appID, redirectURIs)
+	if err != nil {
+		return fmt.Errorf("oidcprovider: updating %s: %w", appID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("oidcprovider: %s is not a client", appID)
+	}
+	return nil
+}
+
+// RedirectURIs returns where appID's client may send Users back to.
+func (p *Provider) RedirectURIs(ctx context.Context, appID string) ([]string, error) {
+	var uris []string
+	err := p.store.db.QueryRow(ctx, `SELECT redirect_uris FROM oidc_clients WHERE id = $1`, appID).Scan(&uris)
+	if err != nil {
+		return nil, fmt.Errorf("oidcprovider: reading %s: %w", appID, err)
+	}
+	return uris, nil
+}
+
+func checkRedirectURIs(redirectURIs []string) error {
+	if len(redirectURIs) == 0 {
+		return errors.New("oidcprovider: an App needs at least one redirect address")
+	}
+	for _, r := range redirectURIs {
+		if u, err := url.Parse(r); err != nil || u.Scheme != "https" || u.Host == "" || u.Fragment != "" {
+			return fmt.Errorf("oidcprovider: redirect address %q is not an https URL", r)
+		}
+	}
+	return nil
 }
 
 // Unregister removes appID's client and every token issued to it.
@@ -269,7 +326,7 @@ func (p *Provider) Approve(ctx context.Context, id, binding string, u identity.U
 	if tag.RowsAffected() == 0 {
 		return "", ErrRequestInvalid
 	}
-	return p.op.AuthorizationEndpoint().Absolute(p.issuer) + "/callback?id=" + url.QueryEscape(id), nil
+	return p.op.AuthorizationEndpoint().Absolute(p.Issuer()) + "/callback?id=" + url.QueryEscape(id), nil
 }
 
 func subject(userID int64) string { return strconv.FormatInt(userID, 10) }

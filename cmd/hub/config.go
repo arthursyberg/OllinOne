@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/arthursyberg/OllinOne/internal/remoteaccess"
 )
 
 // config is the Hub's configuration, read from OLLINONE_* environment
@@ -79,6 +81,16 @@ type config struct {
 	// OLLINONE_UPDATE_STATUS_FILE: the Core's update status, written by
 	// ollinone-update; absent off a Core.
 	UpdateStatusFile string
+	// OLLINONE_CLOUDFLARED_IMAGE: the cloudflared image the Hub runs for
+	// remote access.
+	CloudflaredImage string
+	// OLLINONE_PLATFORM_NETWORK: the Docker network the platform's
+	// containers share, which cloudflared joins to reach Caddy. Defaults
+	// to Compose's name for the hub network, <instance>_hub.
+	PlatformNetwork string
+	// OLLINONE_TUNNEL_CHECK_TIMEOUT: how long a new tunnel may take to
+	// connect to Cloudflare (a Go duration such as 30s).
+	TunnelCheckTimeout time.Duration
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -109,7 +121,17 @@ func loadConfig(getenv func(string) string) (config, error) {
 		SecretsKeyFile:      get("OLLINONE_SECRETS_KEY_FILE", "/var/lib/ollinone/hub/secrets.key"),
 		DiskRecoveryKeyFile: get("OLLINONE_DISK_RECOVERY_KEY_FILE", "/run/ollinone/core/disk-recovery-key"),
 		UpdateStatusFile:    get("OLLINONE_UPDATE_STATUS_FILE", "/run/ollinone/core/updates.json"),
+		CloudflaredImage:    get("OLLINONE_CLOUDFLARED_IMAGE", remoteaccess.DefaultImage),
+		PlatformNetwork:     get("OLLINONE_PLATFORM_NETWORK", ""),
 	}
+	if c.PlatformNetwork == "" {
+		c.PlatformNetwork = c.Instance + "_hub"
+	}
+	tunnelTimeout, err := time.ParseDuration(get("OLLINONE_TUNNEL_CHECK_TIMEOUT", "30s"))
+	if err != nil || tunnelTimeout <= 0 {
+		return c, errors.New("OLLINONE_TUNNEL_CHECK_TIMEOUT is not a duration such as 30s")
+	}
+	c.TunnelCheckTimeout = tunnelTimeout
 	timeout, err := time.ParseDuration(get("OLLINONE_APP_START_TIMEOUT", "3m"))
 	if err != nil || timeout <= 0 {
 		return c, errors.New("OLLINONE_APP_START_TIMEOUT is not a duration such as 3m")

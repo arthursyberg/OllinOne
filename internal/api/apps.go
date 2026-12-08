@@ -48,10 +48,13 @@ type appJSON struct {
 	Version string `json:"version"`
 	Source  string `json:"source"`
 	URL     string `json:"url"`
+	// RemoteURL is the App's address under the Admin's domain while
+	// remote access is on.
+	RemoteURL string `json:"remoteUrl,omitempty"`
 }
 
 func toAppJSON(a lifecycle.App) appJSON {
-	return appJSON{ID: a.ID, Name: a.Name, Version: a.Version, Source: string(a.Source), URL: a.URL}
+	return appJSON{ID: a.ID, Name: a.Name, Version: a.Version, Source: string(a.Source), URL: a.URL, RemoteURL: a.RemoteURL}
 }
 
 func (s *server) getShop(w http.ResponseWriter, r *http.Request) {

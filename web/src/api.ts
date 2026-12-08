@@ -108,6 +108,18 @@ export interface InstalledApp {
   version: string;
   source: string;
   url: string;
+  /** The App's address under the Admin's domain while remote access is on. */
+  remoteUrl?: string;
+}
+
+export interface RemoteAccess {
+  on: boolean;
+  domain?: string;
+  tunnelId?: string;
+  connected: boolean;
+  hubUrl?: string;
+  /** The service the tunnel's published applications point at. */
+  origin: string;
 }
 
 // AppRestriction is who may open an App: everyone, or only the Users
@@ -155,6 +167,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** The whole error body, for errors that carry more (such as logs). */
+    readonly data: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -171,7 +185,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = data?.error ?? {};
-    throw new ApiError(res.status, err.code ?? "unknown", err.message ?? res.statusText);
+    throw new ApiError(res.status, err.code ?? "unknown", err.message ?? res.statusText, data);
   }
   return data as T;
 }
@@ -210,6 +224,9 @@ export const api = {
 
   updates: () => call<Updates>("GET", "/updates"),
   alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
+  remoteAccess: () => call<RemoteAccess>("GET", "/remote-access"),
+  turnOnRemoteAccess: (domain = "", token = "") => call<RemoteAccess>("PUT", "/remote-access", { domain, token }),
+  turnOffRemoteAccess: () => call<RemoteAccess>("DELETE", "/remote-access"),
 
   shop: () => call<{ apps: ShopApp[] }>("GET", "/shop"),
   // apps are the Apps the signed-in User may open; allApps every installed

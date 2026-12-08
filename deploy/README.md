@@ -56,6 +56,8 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `OLLINONE_DISK_ALERT_PERCENT` | `90` | How full the disk holding App Data may get before the Hub raises an Alert. |
 | `OLLINONE_DOCKER_GID` | `999` | Group id that owns the Docker socket; the Hub joins it to start Apps. |
 | `OLLINONE_DOCKER_SOCKET` | `/var/run/docker.sock` | The Docker socket on the machine. |
+| `OLLINONE_CLOUDFLARED_IMAGE` | a pinned `cloudflare/cloudflared` | The cloudflared image the Hub runs while remote access is on. |
+| `OLLINONE_TUNNEL_CHECK_TIMEOUT` | `30s` | How long a new Cloudflare Tunnel may take to connect before the Hub gives up and saves nothing. |
 | `OLLINONE_CORE_DIR` | *(empty volume)* | Folder the Core installer leaves files in for the Hub, mounted read-only. If it holds `disk-recovery-key`, first-run setup adds that key to the Recovery Kit. A Core sets it to `/var/lib/ollinone/core`. |
 
 The Hub process itself also reads `OLLINONE_DATABASE_URL`, `OLLINONE_LISTEN`,
@@ -67,6 +69,19 @@ The Hub process itself also reads `OLLINONE_DATABASE_URL`, `OLLINONE_LISTEN`,
 The Hub and Caddy have health checks. The Hub is healthy once it has
 configured Caddy and reaches its database (`GET /api/v1/health` answers 200);
 a Core rolls back an update whose containers do not get healthy.
+
+## Remote access
+
+An Admin turns remote access on in the Hub (Remote access), with a tunnel
+they create in their own Cloudflare account and their own domain. The Hub
+then runs cloudflared itself, as a container named `<project>-cloudflared`
+on the platform's `hub` network (`OLLINONE_PLATFORM_NETWORK`, set by
+`compose.yaml`), labelled `ollinone.instance=<project>`. It connects out to
+Cloudflare and needs no published port. Cloudflare sends every request for
+`hub.<domain>` and `*.<domain>` to Caddy's plain-HTTP server for the tunnel,
+`http://caddy:8081`, which exists only while remote access is on. Turning it
+off removes the container. Remove that container before `docker compose
+down`, or the network cannot be removed.
 
 ## The home network
 

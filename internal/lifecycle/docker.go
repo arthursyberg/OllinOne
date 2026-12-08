@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,11 +39,9 @@ const appOOMScoreAdj = 500
 type engine struct {
 	cli      *client.Client
 	instance string
-	// hubName is the Hub's name, given to Caddy on every App's network.
-	hubName string
 }
 
-func newEngine(instance, hubName string) (*engine, error) {
+func newEngine(instance string) (*engine, error) {
 	if instance == "" {
 		return nil, errors.New("lifecycle: the platform's instance name is not set")
 	}
@@ -52,7 +49,7 @@ func newEngine(instance, hubName string) (*engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("lifecycle: docker: %w", err)
 	}
-	return &engine{cli: cli, instance: instance, hubName: hubName}, nil
+	return &engine{cli: cli, instance: instance}, nil
 }
 
 func (e *engine) Close() error { return e.cli.Close() }
@@ -107,8 +104,9 @@ func (e *engine) platformContainer(ctx context.Context, service string) (string,
 // createApp creates the App's network, joins Caddy and the database
 // servers the App needs to it, and creates and starts the App's
 // containers, with each storage area mounted from the volume volumes names
-// for it. The caller undoes a failure with removeApp.
-func (e *engine) createApp(ctx context.Context, m *apppackage.Manifest, env []string, volumes map[string]string) error {
+// for it. On the App's network Caddy answers to caddyAliases. The caller
+// undoes a failure with removeApp.
+func (e *engine) createApp(ctx context.Context, m *apppackage.Manifest, env []string, volumes map[string]string, caddyAliases []string) error {
 	caddy, err := e.platformContainer(ctx, "caddy")
 	if err != nil {
 		return err
@@ -141,12 +139,8 @@ func (e *engine) createApp(ctx context.Context, m *apppackage.Manifest, env []st
 	// A negative gateway priority keeps Caddy's and PostgreSQL's default
 	// route on the platform network: were the App's network to take it
 	// over, connections through Caddy's published ports would break.
-	// On the App's network Caddy answers to the Hub's name, so the App's
+	// On the App's network Caddy answers to the Hub's names, so the App's
 	// server reaches the Hub's OIDC endpoints the way browsers do.
-	var caddyAliases []string
-	if e.hubName != "" && net.ParseIP(e.hubName) == nil {
-		caddyAliases = []string{e.hubName}
-	}
 	if _, err := e.cli.NetworkConnect(ctx, nw.ID, client.NetworkConnectOptions{
 		Container:      caddy,
 		EndpointConfig: &network.EndpointSettings{Aliases: caddyAliases, GwPriority: -1},
@@ -240,9 +234,13 @@ func (e *engine) removeApp(ctx context.Context, appID string) error {
 }
 
 // removeOrphans removes this Hub's App containers and networks that
-// belong to no App in keep.
+// belong to no App in keep. Platform containers the Hub runs that belong
+// to no App (cloudflared) carry no App label and stay.
 func (e *engine) removeOrphans(ctx context.Context, keep map[string]bool) error {
-	return e.remove(ctx, func(labels map[string]string) bool { return !keep[labels[labelApp]] })
+	return e.remove(ctx, func(labels map[string]string) bool {
+		app, ok := labels[labelApp]
+		return ok && !keep[app]
+	})
 }
 
 func (e *engine) remove(ctx context.Context, match func(map[string]string) bool) error {

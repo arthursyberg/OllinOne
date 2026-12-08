@@ -99,6 +99,7 @@ func (l *Lifecycle) queryInstalled(ctx context.Context, where string, args ...an
 		var a installedApp
 		err := r.Scan(&a.ID, &a.Name, &a.Version, &a.Source, &a.host, &a.healthCheck, &a.stopped)
 		a.URL = "https://" + a.host
+		a.App = l.withRemoteURL(a.App, a.host)
 		return a, err
 	})
 }

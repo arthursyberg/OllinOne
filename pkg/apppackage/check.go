@@ -304,6 +304,9 @@ func (c *checker) web(w Web) {
 		c.add("web.address", "is required")
 	case !dnsLabel.MatchString(w.Address):
 		c.add("web.address", "%q must be one name of lower-case letters, digits and hyphens, at most 63 long, not starting or ending with a hyphen", w.Address)
+	case w.Address == "hub":
+		// With remote access on, the Hub itself is hub.<the Admin's domain>.
+		c.add("web.address", "%q is kept for the Hub itself", w.Address)
 	}
 	if w.Port < 1 || w.Port > 65535 {
 		c.add("web.port", "must be a port between 1 and 65535")

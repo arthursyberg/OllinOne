@@ -20,6 +20,10 @@ _Avoid_: Version bundle, platform version, Core version
 A problem with a **Hub** that an **Admin** should know about, such as an **App** that keeps failing its health check, a nearly full disk or a failed backup. Every **Alert** sits in one list in the **Hub**, and stays there until the problem is gone; the **Hub** sends no email.
 _Avoid_: Notification, warning, incident
 
+**Remote Access**:
+Reaching a **Hub** and every **App** from outside the home, at the **Admin**'s own domain, through a Cloudflare Tunnel in the **Admin**'s own Cloudflare account. Optional, off until an **Admin** turns it on, and the same sign-in and restrictions apply as at home. Cloudflare can see the traffic that passes through it.
+_Avoid_: Port forwarding, external access, cloud access
+
 ## People
 
 **User**:

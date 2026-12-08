@@ -16,6 +16,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
+	"github.com/arthursyberg/OllinOne/internal/remoteaccess"
 	"github.com/arthursyberg/OllinOne/internal/restrictions"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/trust"
@@ -53,6 +54,9 @@ type Deps struct {
 	DiskRecoveryKeyFile string
 	// Updates is the Core's update status.
 	Updates updates.Reader
+	// RemoteAccess is remote access through Cloudflare Tunnel; nil means
+	// the Hub offers none.
+	RemoteAccess *remoteaccess.Service
 	// Ready reports whether the Hub can serve: the health endpoint fails
 	// until it returns nil, and the Core rolls back an update whose Hub
 	// never gets there. Nil means always ready.
@@ -74,6 +78,7 @@ func New(d Deps) http.Handler {
 	s.routesRunning(mux)
 	s.routesUpdates(mux)
 	s.routesUninstall(mux)
+	s.routesRemoteAccess(mux)
 	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")
 	}))

@@ -21,7 +21,7 @@ type storage struct {
 	users        Users
 	restrictions Restrictions
 	keys         *keys
-	loginURL     string
+	loginURL     func() string
 }
 
 var _ op.Storage = (*storage)(nil)
@@ -313,7 +313,7 @@ func (s *storage) KeySet(context.Context) ([]op.Key, error) {
 }
 
 func (s *storage) GetClientByClientID(ctx context.Context, clientID string) (op.Client, error) {
-	c := &client{loginURL: s.loginURL}
+	c := &client{loginURL: s.loginURL()}
 	err := s.db.QueryRow(ctx, `SELECT id, redirect_uris FROM oidc_clients WHERE id = $1`, clientID).
 		Scan(&c.id, &c.redirectURIs)
 	if errors.Is(err, pgx.ErrNoRows) {

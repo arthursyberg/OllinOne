@@ -46,6 +46,11 @@ services:
       OLLINONE_VALKEY_SOCKET: /run/valkey-admin/valkey.sock
       OLLINONE_VALKEY_PASSWORD_FILE: /run/valkey-admin/hub-password
       OLLINONE_SECRETS_KEY_FILE: /var/lib/ollinone/hub/secrets.key
+      # Remote access: the Hub runs cloudflared itself, on this platform's
+      # hub network, only while an Admin has it turned on.
+      OLLINONE_CLOUDFLARED_IMAGE: ${OLLINONE_CLOUDFLARED_IMAGE:-}
+      OLLINONE_PLATFORM_NETWORK: ${COMPOSE_PROJECT_NAME}_hub
+      OLLINONE_TUNNEL_CHECK_TIMEOUT: ${OLLINONE_TUNNEL_CHECK_TIMEOUT:-30s}
     # The Hub owns the Docker engine: it alone starts App containers.
     group_add: ["${OLLINONE_DOCKER_GID:-999}"]
     volumes:

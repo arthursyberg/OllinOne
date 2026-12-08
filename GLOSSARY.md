@@ -22,6 +22,10 @@ _Avoid_: Account, member
 A **User** who may install and remove **Apps** and reach the **Hub**'s other restricted screens. Every **Hub** has at least one.
 _Avoid_: Owner, superuser
 
+**User Deletion**:
+An **Admin** removing a **User** from a **Hub**. After 24 hours every **App** erases everything of theirs, except items shared with others, which stay credited to "deleted user". A restored backup never brings a deleted **User** back.
+_Avoid_: Account removal, offboarding
+
 **App Author**:
 Someone who builds or forks an **App** so it is fully compatible with OllinOne and publishes it to a **Source**. Not necessarily a **User** of any **Hub**.
 _Avoid_: Developer, publisher, maintainer
@@ -43,6 +47,10 @@ _Avoid_: Linking, connecting, device login
 **First-party App**:
 An **App** the OllinOne team builds and maintains itself, when forking an existing app would mean changing too much. Lives in its own repo and is published to the **Official Source** like any other **App**.
 _Avoid_: Native app, built-in app, core app
+
+**Help Wiki**:
+The **First-party App** that serves OllinOne's own help inside every **Hub**, written by OllinOne, and kept as small as possible so it doubles as the example for **App Authors**.
+_Avoid_: Docs app, manual, example app
 
 **App Package**:
 What an **App Author** publishes so a **Hub** can install an **App**: a manifest declaring what the **App** needs from the **Core**, plus its container images.

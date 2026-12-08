@@ -52,6 +52,8 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `OLLINONE_APP_DOMAIN` | first name in `OLLINONE_HUB_HOSTS` | Apps are served at `<app>.<domain>`. The names must resolve to this machine (a wildcard DNS entry for `*.<domain>` is easiest). |
 | `OLLINONE_OFFICIAL_SOURCE` / `OLLINONE_COMMUNITY_SOURCE` | *(none)* | Git URLs of the Sources the Shop lists. A path on the Hub's disk must be a bare repository. |
 | `OLLINONE_APP_START_TIMEOUT` | `3m` | How long a new App may take to pass its health check before its install is rolled back. |
+| `OLLINONE_CHECK_INTERVAL` | `30s` | How often the Hub checks each App's health and the data disk's free space. An App that fails three checks in a row raises an Alert. |
+| `OLLINONE_DISK_ALERT_PERCENT` | `90` | How full the disk holding App Data may get before the Hub raises an Alert. |
 | `OLLINONE_DOCKER_GID` | `999` | Group id that owns the Docker socket; the Hub joins it to start Apps. |
 | `OLLINONE_DOCKER_SOCKET` | `/var/run/docker.sock` | The Docker socket on the machine. |
 | `OLLINONE_CORE_DIR` | *(empty volume)* | Folder the Core installer leaves files in for the Hub, mounted read-only. If it holds `disk-recovery-key`, first-run setup adds that key to the Recovery Kit. A Core sets it to `/var/lib/ollinone/core`. |
@@ -59,10 +61,9 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 The Hub process itself also reads `OLLINONE_DATABASE_URL`, `OLLINONE_LISTEN`,
 `OLLINONE_CADDY_ADMIN`, `OLLINONE_CADDY_HTTPS`, `OLLINONE_INSTANCE`,
 `OLLINONE_HUB_UPSTREAM`, `OLLINONE_PKI_DIR`, `OLLINONE_TRUSTED_PROXIES`,
-`OLLINONE_SOURCES_CACHE` and `OLLINONE_DISK_RECOVERY_KEY_FILE`, which
+`OLLINONE_SOURCES_CACHE`, `OLLINONE_DATA_DISK_PATH` and `OLLINONE_DISK_RECOVERY_KEY_FILE`, which
 `compose.yaml` sets or defaults, and `OLLINONE_UPDATE_STATUS_FILE`
 (default `/run/ollinone/core/updates.json`, the Core's update status) (see `cmd/hub/config.go`).
-
 The Hub and Caddy have health checks. The Hub is healthy once it has
 configured Caddy and reaches its database (`GET /api/v1/health` answers 200);
 a Core rolls back an update whose containers do not get healthy.

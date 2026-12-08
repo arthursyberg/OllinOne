@@ -34,6 +34,8 @@ needs:
       engine: redis
   storage:
     - name: uploads
+  secrets:
+    - name: cookie-key
 
 settings:
   - key: SITE_TITLE
@@ -48,6 +50,9 @@ settings:
     label: Allow public links
     type: boolean
     default: false
+  - key: MAIL_PASSWORD
+    label: Password of the mail account notes are sent from
+    type: secret
 
 oidc:
   redirectPaths:

@@ -100,6 +100,9 @@ var (
 // Engines the Hub provisions databases with.
 var engines = []string{"postgres", "redis"}
 
+// systemVariables are environment variables a setting may not replace.
+var systemVariables = []string{"PATH", "HOME", "HOSTNAME", "USER", "PWD", "SHELL", "TERM", "LANG"}
+
 // settingTypes maps each type a Setting may have to whether a default value
 // suits it. A secret never has a default.
 var settingTypes = map[string]func(any) bool{
@@ -234,6 +237,10 @@ func (c *checker) needs(n Needs) map[string]bool {
 	for i, s := range n.Storage {
 		c.name(fmt.Sprintf("needs.storage[%d].name", i), s.Name, storage)
 	}
+	secrets := map[string]bool{}
+	for i, s := range n.Secrets {
+		c.name(fmt.Sprintf("needs.secrets[%d].name", i), s.Name, secrets)
+	}
 	return storage
 }
 
@@ -311,6 +318,10 @@ func (c *checker) settings(settings []Setting) {
 		switch {
 		case !settingKey.MatchString(s.Key):
 			c.add(field+".key", "%q must be uppercase letters, digits and underscores, starting with a letter", s.Key)
+		case strings.HasPrefix(s.Key, "OLLINONE_"):
+			c.add(field+".key", "%q must not start with OLLINONE_, which the Hub keeps for its own variables", s.Key)
+		case slices.Contains(systemVariables, s.Key):
+			c.add(field+".key", "%q is a variable every container needs as it is", s.Key)
 		case keys[s.Key]:
 			c.add(field+".key", "%q is declared twice", s.Key)
 		}

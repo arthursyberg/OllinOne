@@ -17,7 +17,7 @@ A numbered version of everything a **Core** runs besides Debian: the **Hub** and
 _Avoid_: Version bundle, platform version, Core version
 
 **Alert**:
-A problem on a **Hub** that an **Admin** should know about, such as a failed backup or a **Release** that was rolled back. **Admins** see every Alert in one list in the **Hub** until they dismiss it; the **Hub** sends no email.
+A problem with a **Hub** that an **Admin** should know about, such as an **App** that keeps failing its health check, a nearly full disk or a failed backup. Every **Alert** sits in one list in the **Hub**, and stays there until the problem is gone; the **Hub** sends no email.
 _Avoid_: Notification, warning, incident
 
 ## People

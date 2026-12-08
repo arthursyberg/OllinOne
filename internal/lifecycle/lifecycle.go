@@ -8,7 +8,7 @@
 // start and rolls it back then (Recover).
 //
 // Every App gets its own Docker network that only its containers, Caddy
-// and the PostgreSQL server join. Containers run without privileges, with
+// and the database servers it needs (PostgreSQL, Valkey) join. Containers run without privileges, with
 // every capability dropped, no new privileges, a read-only root file
 // system and no published ports: the only way in is through Caddy, at the
 // App's own address under the Hub's domain.
@@ -32,6 +32,7 @@ import (
 
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/internal/router"
+	"github.com/arthursyberg/OllinOne/internal/secrets"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/pkg/apppackage"
 )
@@ -80,16 +81,25 @@ func (e *RefusedError) Error() string {
 	return "lifecycle: the App Package was refused:\n" + apppackage.FormatProblems(e.Problems)
 }
 
+// SettingsError means the settings given at install do not suit the ones
+// the App Package declares.
+type SettingsError struct{ Problems []apppackage.Problem }
+
+func (e *SettingsError) Error() string {
+	return "lifecycle: the settings do not suit the App:\n" + apppackage.FormatProblems(e.Problems)
+}
+
 // Lifecycle installs and lists Apps.
 type Lifecycle struct {
-	cfg    Config
-	db     *pgxpool.Pool
-	shop   *sources.Shop
-	data   *provisioner.Provisioner
-	router *router.Router
-	docker *engine
-	log    *slog.Logger
-	probe  *http.Client
+	cfg     Config
+	db      *pgxpool.Pool
+	shop    *sources.Shop
+	data    *provisioner.Provisioner
+	secrets *secrets.Store
+	router  *router.Router
+	docker  *engine
+	log     *slog.Logger
+	probe   *http.Client
 
 	// mu serialises installs and recovery, so the routes pushed to Caddy
 	// always match the apps table.
@@ -97,8 +107,9 @@ type Lifecycle struct {
 }
 
 // New returns a Lifecycle. It talks to the Docker engine named by the
-// usual DOCKER_* environment variables.
-func New(cfg Config, db *pgxpool.Pool, shop *sources.Shop, data *provisioner.Provisioner, rt *router.Router, log *slog.Logger) (*Lifecycle, error) {
+// usual DOCKER_* environment variables, and seals settings of type secret
+// with sec.
+func New(cfg Config, db *pgxpool.Pool, shop *sources.Shop, data *provisioner.Provisioner, sec *secrets.Store, rt *router.Router, log *slog.Logger) (*Lifecycle, error) {
 	docker, err := newEngine(cfg.Instance)
 	if err != nil {
 		return nil, err
@@ -120,7 +131,7 @@ func New(cfg Config, db *pgxpool.Pool, shop *sources.Shop, data *provisioner.Pro
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &Lifecycle{cfg: cfg, db: db, shop: shop, data: data, router: rt, docker: docker, log: log, probe: probe}, nil
+	return &Lifecycle{cfg: cfg, db: db, shop: shop, data: data, secrets: sec, router: rt, docker: docker, log: log, probe: probe}, nil
 }
 
 // Close releases the Docker client.
@@ -128,26 +139,26 @@ func (l *Lifecycle) Close() error { return l.docker.Close() }
 
 // List returns the installed Apps.
 func (l *Lifecycle) List(ctx context.Context) ([]App, error) {
-	rows, err := l.db.Query(ctx, `SELECT id, name, version, source, host FROM apps
-		WHERE state = 'installed' ORDER BY name, id`)
+	apps, err := l.installedApps(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (App, error) {
-		var a App
-		var host string
-		err := r.Scan(&a.ID, &a.Name, &a.Version, &a.Source, &host)
-		a.URL = "https://" + host
-		return a, err
-	})
+	out := make([]App, 0, len(apps))
+	for _, a := range apps {
+		out = append(out, a.App)
+	}
+	return out, nil
 }
 
 // Install installs the App with the given id from the Shop and returns it
-// once it answers its health check through its route. On failure nothing
+// once it answers its health check through its route. settings holds what
+// the Admin filled in for the settings the App Package declares, as
+// decoded from JSON; the App receives each as an environment variable
+// named by its key. On failure nothing
 // it created is left behind. Install carries on (and rolls back) even if
 // ctx is cancelled after it starts, so a closed browser tab never leaves
 // half an App.
-func (l *Lifecycle) Install(ctx context.Context, appID string) (App, error) {
+func (l *Lifecycle) Install(ctx context.Context, appID string, settings map[string]any) (App, error) {
 	listing, problems, err := l.shop.Check(ctx, appID)
 	if err != nil {
 		return App{}, err
@@ -156,8 +167,12 @@ func (l *Lifecycle) Install(ctx context.Context, appID string) (App, error) {
 	if len(problems) > 0 {
 		return App{}, &RefusedError{Problems: problems}
 	}
-	if err := provisioner.Check(m.Needs); err != nil {
+	if err := l.data.Check(m.Needs); err != nil {
 		return App{}, err
+	}
+	values, problems := apppackage.ResolveSettings(m.Settings, settings)
+	if len(problems) > 0 {
+		return App{}, &SettingsError{Problems: problems}
 	}
 	if l.cfg.AppDomain == "" {
 		return App{}, ErrNoAppDomain
@@ -167,7 +182,7 @@ func (l *Lifecycle) Install(ctx context.Context, appID string) (App, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	in := &install{l: l, m: m, source: listing.Source}
+	in := &install{l: l, m: m, source: listing.Source, settings: values}
 	app, err := in.run(ctx)
 	if err != nil {
 		undoCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -186,7 +201,9 @@ type install struct {
 	l      *Lifecycle
 	m      *apppackage.Manifest
 	source sources.Name
-	undos  []func(context.Context) error
+	// settings are what the App receives for its declared settings.
+	settings []apppackage.SettingValue
+	undos    []func(context.Context) error
 }
 
 func (in *install) onUndo(f func(context.Context) error) { in.undos = append(in.undos, f) }
@@ -205,8 +222,8 @@ func (in *install) run(ctx context.Context) (App, error) {
 	web := webImage(m)
 	upstream := net.JoinHostPort(l.docker.containerName(m.ID, web.Name), fmt.Sprint(m.Web.Port))
 
-	_, err := l.db.Exec(ctx, `INSERT INTO apps (id, source, version, name, host, upstream, state)
-		VALUES ($1, $2, $3, $4, $5, $6, 'installing')`, m.ID, in.source, m.Version, m.Name, host, upstream)
+	_, err := l.db.Exec(ctx, `INSERT INTO apps (id, source, version, name, host, upstream, health_check, state)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'installing')`, m.ID, in.source, m.Version, m.Name, host, upstream, m.Web.HealthCheck)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -218,9 +235,13 @@ func (in *install) run(ctx context.Context) (App, error) {
 		return App{}, err
 	}
 	in.onUndo(func(ctx context.Context) error {
+		// Its settings go with it.
 		_, err := l.db.Exec(ctx, `DELETE FROM apps WHERE id = $1 AND state = 'installing'`, m.ID)
 		return err
 	})
+	if err := in.saveSettings(ctx); err != nil {
+		return App{}, err
+	}
 
 	for _, img := range m.Images {
 		if err := l.docker.ensureImage(ctx, img.Image); err != nil {
@@ -229,14 +250,17 @@ func (in *install) run(ctx context.Context) (App, error) {
 	}
 
 	in.onUndo(func(ctx context.Context) error { return l.data.DropPending(ctx, m.ID) })
-	env, err := l.data.Provision(ctx, m.ID, m.Needs)
+	data, err := l.data.Provision(ctx, m.ID, m.Needs)
 	if err != nil {
 		return App{}, err
 	}
-	env = append(env, "OLLINONE_APP_URL=https://"+host)
+	env := append(data.Env, "OLLINONE_APP_URL=https://"+host)
+	for _, s := range in.settings {
+		env = append(env, s.Key+"="+s.Value)
+	}
 
 	in.onUndo(func(ctx context.Context) error { return l.docker.removeApp(ctx, m.ID) })
-	if err := l.docker.createApp(ctx, m, env); err != nil {
+	if err := l.docker.createApp(ctx, m, env, data.Volumes); err != nil {
 		return App{}, err
 	}
 
@@ -256,6 +280,24 @@ func (in *install) run(ctx context.Context) (App, error) {
 		return App{}, err
 	}
 	return App{ID: m.ID, Name: m.Name, Version: m.Version, Source: in.source, URL: "https://" + host}, nil
+}
+
+// saveSettings records the App's settings, sealing those of type secret.
+func (in *install) saveSettings(ctx context.Context) error {
+	for _, s := range in.settings {
+		var value *string
+		var sealed []byte
+		if s.Secret {
+			sealed = in.l.secrets.SealSetting(in.m.ID, s.Key, s.Value)
+		} else {
+			value = &s.Value
+		}
+		if _, err := in.l.db.Exec(ctx, `INSERT INTO app_settings (app_id, key, value, sealed) VALUES ($1, $2, $3, $4)`,
+			in.m.ID, s.Key, value, sealed); err != nil {
+			return fmt.Errorf("lifecycle: saving setting %s: %w", s.Key, err)
+		}
+	}
+	return nil
 }
 
 // syncRoutes pushes the routes of every installed App to Caddy, plus the
@@ -281,22 +323,13 @@ func (l *Lifecycle) syncRoutes(ctx context.Context, installing string) error {
 func (l *Lifecycle) waitHealthy(ctx context.Context, m *apppackage.Manifest, host string) error {
 	ctx, cancel := context.WithTimeout(ctx, l.cfg.StartTimeout)
 	defer cancel()
-	url := "https://" + host + m.Web.HealthCheck
 	var last string
 	for {
 		if err := l.docker.appRunning(ctx, m); err != nil {
 			return err
 		}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		resp, err := l.probe.Do(req)
-		if err == nil {
-			resp.Body.Close()
-			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				return nil
-			}
-			last = resp.Status
-		} else {
-			last = err.Error()
+		if last = l.checkHealth(ctx, host, m.Web.HealthCheck); last == "" {
+			return nil
 		}
 		select {
 		case <-ctx.Done():

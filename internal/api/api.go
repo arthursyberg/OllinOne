@@ -30,6 +30,8 @@ type Deps struct {
 	// Shop lists the Sources' App Packages; Lifecycle installs Apps.
 	Shop      *sources.Shop
 	Lifecycle *lifecycle.Lifecycle
+	// Alerts is the list of Hub problems Admins see.
+	Alerts *alerts.Alerts
 	// Home defines the home network; Proxies says whose X-Forwarded-For
 	// to believe when telling where a request comes from.
 	Home    *homenet.Policy
@@ -38,9 +40,8 @@ type Deps struct {
 	// disk's recovery key. When the file exists, first-run setup adds the
 	// key to the Recovery Kit.
 	DiskRecoveryKeyFile string
-	// Updates is the Core's update status; Alerts the list of Hub problems.
+	// Updates is the Core's update status.
 	Updates updates.Reader
-	Alerts  *alerts.Service
 	// Ready reports whether the Hub can serve: the health endpoint fails
 	// until it returns nil, and the Core rolls back an update whose Hub
 	// never gets there. Nil means always ready.
@@ -55,6 +56,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET "+Prefix+"/health", s.health)
 	s.routesIdentity(mux)
 	s.routesApps(mux)
+	s.routesRunning(mux)
 	s.routesUpdates(mux)
 	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")

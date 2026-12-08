@@ -11,8 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/arthursyberg/OllinOne/internal/alerts"
@@ -66,31 +66,59 @@ func (r Reader) Status() (Status, error) {
 	return s, nil
 }
 
-// Alerts raises one Alert for every update that was rolled back.
-func (r Reader) Alerts(context.Context) ([]alerts.Alert, error) {
-	s, err := r.Status()
+// Watcher raises an Alert for each update that failed since the Core last
+// updated successfully, and clears it once a later Release installs.
+type Watcher struct {
+	Status Reader
+	Alerts *alerts.Alerts
+	Log    *slog.Logger
+}
+
+// Check reads the status file once and raises or clears the Alerts.
+func (w *Watcher) Check(ctx context.Context) error {
+	s, err := w.Status.Status()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var out []alerts.Alert
-	for _, u := range s.History {
-		var a alerts.Alert
+	open := map[alerts.Kind][]string{alerts.UpdateRolledBack: {}, alerts.UpdateRollbackFailed: {}}
+	for _, u := range s.History { // newest first
+		if u.Outcome == "updated" {
+			break
+		}
+		var kind alerts.Kind
+		var message string
 		switch u.Outcome {
 		case "rolled-back":
-			a.Title = fmt.Sprintf("Update to OllinOne %s failed and was rolled back", u.To)
-			a.Detail = "The Hub is running " + releaseName(u.From) + " again, with its data as it was before the update. The Core will not try " + u.To + " again and will update when a newer release is out. What went wrong: " + u.Reason
+			kind = alerts.UpdateRolledBack
+			message = fmt.Sprintf("The update to OllinOne %s failed to start and was rolled back: the Hub runs %s again, with its data as it was before. The Core will not try %s again and updates when a newer release is out. What went wrong: %s",
+				u.To, releaseName(u.From), u.To, u.Reason)
 		case "rollback-failed":
-			a.Title = fmt.Sprintf("Update to OllinOne %s failed and could not be rolled back", u.To)
-			a.Detail = "Some of the Hub's services may not be running. Restarting the Core starts the release it last ran. What went wrong: " + u.Reason
+			kind = alerts.UpdateRollbackFailed
+			message = fmt.Sprintf("The update to OllinOne %s failed to start, and going back to %s failed too, so some of the Hub's services may not be running. Restarting the Core tries again. What went wrong: %s",
+				u.To, releaseName(u.From), u.Reason)
 		default:
 			continue
 		}
-		a.ID = fmt.Sprintf("update-%s-%d", u.To, u.StartedAt.Unix())
-		a.Kind = strings.ReplaceAll("update_"+u.Outcome, "-", "_")
-		a.RaisedAt = u.FinishedAt
-		out = append(out, a)
+		if err := w.Alerts.Raise(ctx, kind, u.To, message); err != nil {
+			return err
+		}
+		open[kind] = append(open[kind], u.To)
 	}
-	return out, nil
+	for kind, keep := range open {
+		if err := w.Alerts.ClearAllBut(ctx, kind, keep); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Run checks every interval until ctx ends.
+func (w *Watcher) Run(ctx context.Context, interval time.Duration) {
+	alerts.Every(ctx, interval, func() {
+		if err := w.Check(ctx); err != nil && ctx.Err() == nil {
+			w.Log.Warn("checking the Core's updates", "err", err)
+		}
+	})
 }
 
 func releaseName(v string) string {

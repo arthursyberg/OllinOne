@@ -111,6 +111,9 @@ func Start(t testing.TB, opts ...Option) *Hub {
 		if out, err := h.compose("down", "--volumes", "--remove-orphans", "--timeout", "5"); err != nil {
 			t.Logf("compose down %s: %v\n%s", h.project, err, out)
 		}
+		// The Hub's own App containers, networks and storage volumes
+		// are not part of the Compose project.
+		removeLabelled(t, h.project)
 	})
 
 	if out, err := h.compose("up", "--detach", "--no-build", "--quiet-pull"); err != nil {
@@ -370,4 +373,24 @@ func randomHex(n int) string {
 		panic(err)
 	}
 	return hex.EncodeToString(b)
+}
+
+// removeLabelled removes the Docker objects a Hub labelled with its
+// project name: App containers, networks and file-storage volumes.
+func removeLabelled(t testing.TB, project string) {
+	filter := "label=ollinone.instance=" + project
+	for _, kind := range []string{"container", "network", "volume"} {
+		out, err := exec.Command("docker", kind, "ls", "--quiet", "--filter", filter).Output()
+		ids := strings.Fields(string(out))
+		if err != nil || len(ids) == 0 {
+			continue
+		}
+		args := append([]string{kind, "rm"}, ids...)
+		if kind == "container" {
+			args = append([]string{kind, "rm", "--force"}, ids...)
+		}
+		if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+			t.Logf("removing %ss of %s: %v\n%s", kind, project, err, out)
+		}
+	}
 }

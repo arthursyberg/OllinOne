@@ -1,6 +1,18 @@
 import "./style.css";
 import qrcode from "qrcode-generator";
-import { api, ApiError, type Link, type SetupStarted, type ShopApp, type SignInRequest, type User } from "./api";
+import {
+  api,
+  ApiError,
+  type AppSetting,
+  type AppStatus,
+  type InstalledApp,
+  type Link,
+  type SettingValues,
+  type SetupStarted,
+  type ShopApp,
+  type SignInRequest,
+  type User,
+} from "./api";
 
 const app = document.getElementById("app")!;
 
@@ -282,13 +294,14 @@ function showPasswordReset(token: string) {
   );
 }
 
-function nav(user: User, current: "home" | "security" | "users" | "shop" | "updates"): HTMLElement {
+function nav(user: User, current: "home" | "security" | "users" | "shop" | "manage" | "updates"): HTMLElement {
   const items: [string, typeof current, () => void][] = [
     ["Home", "home", () => showHome(user)],
     ["Your security", "security", () => showSecurity(user)],
   ];
   if (user.role === "admin") {
     items.push(["Shop", "shop", () => showShop(user)]);
+    items.push(["Manage Apps", "manage", () => showManageApps(user)]);
     items.push(["Users", "users", () => showUsers(user)]);
     items.push(["Updates", "updates", () => showUpdates(user)]);
   }
@@ -317,17 +330,16 @@ function showHome(user: User) {
       h("p", { class: "notice" }, "Admins must use two-factor sign-in. Turn it on to reach the Admin screens. ", go),
     );
   }
-  const alertArea = h("div", {});
   const apps = h("ul", { class: "apps" });
+  const alerts = h("div", {});
   show(
     nav(user, "home"),
     h("p", {}, `Signed in as ${user.username}${user.role === "admin" ? " (Admin)" : ""}.`),
     ...notes,
-    alertArea,
+    alerts,
     h("h2", {}, "Apps"),
     apps,
   );
-  if (user.role === "admin" && user.secondFactor) void showAlerts(alertArea);
   api
     .apps()
     .then(({ apps: list }) => {
@@ -338,45 +350,140 @@ function showHome(user: User) {
       apps.append(...list.map((a) => h("li", {}, h("a", { href: a.url }, a.name))));
     })
     .catch((err) => apps.replaceWith(h("p", { class: "error" }, errorText(err))));
+  if (user.role === "admin" && user.secondFactor) {
+    api
+      .alerts()
+      .then(({ alerts: list }) => {
+        if (list.length === 0) return;
+        alerts.replaceChildren(
+          h("h2", {}, "Alerts"),
+          h(
+            "ul",
+            { class: "alerts" },
+            ...list.map((a) => h("li", {}, h("p", {}, a.message), h("p", { class: "meta" }, `Since ${when(a.raisedAt)}`))),
+          ),
+        );
+      })
+      .catch((err) => alerts.replaceChildren(h("p", { class: "error" }, errorText(err))));
+  }
 }
 
-// showAlerts fills area with the Hub's Alerts, each dismissable.
-async function showAlerts(area: HTMLElement) {
+const stateText: Record<AppStatus["state"], string> = {
+  running: "Running",
+  stopped: "Stopped",
+  restarting: "Crashing: restarting",
+  down: "Not running",
+};
+
+const healthText: Record<AppStatus["health"], string> = {
+  healthy: ", healthy",
+  unhealthy: ", unhealthy",
+  unknown: "",
+};
+
+function size(bytes: number): string {
+  const units = ["B", "kB", "MB", "GB", "TB"];
+  let i = 0;
+  while (bytes >= 1000 && i < units.length - 1) {
+    bytes /= 1000;
+    i++;
+  }
+  return `${i === 0 ? bytes : bytes.toFixed(1)} ${units[i]}`;
+}
+
+// manageEntry shows one installed App's state, health and App Data size,
+// with buttons to stop, start, restart it and read its logs.
+function manageEntry(installed: InstalledApp): HTMLElement {
   const error = h("p", { class: "error", role: "alert" });
-  let alerts;
-  try {
-    ({ alerts } = await api.alerts());
-  } catch (err) {
-    area.replaceChildren(h("p", { class: "error" }, errorText(err)));
-    return;
-  }
-  if (alerts.length === 0) {
-    area.replaceChildren();
-    return;
-  }
-  area.replaceChildren(
-    h("h2", {}, "Alerts"),
-    error,
-    h(
-      "ul",
-      { class: "list" },
-      ...alerts.map((a) =>
-        h(
-          "li",
-          { class: "notice" },
-          h("span", {}, h("strong", {}, a.title), h("br"), a.detail, h("br"), when(a.raisedAt)),
-          button(
-            "Dismiss",
-            async () => {
-              await api.dismissAlert(a.id);
-              await showAlerts(area);
-            },
-            error,
-          ),
-        ),
+  const state = h("p", {}, "Checking…");
+  const logs = h("pre", { class: "logs", hidden: "" });
+  const actions = h("div", {});
+  const render = (st: AppStatus) => {
+    const health = st.state === "running" ? healthText[st.health] : "";
+    state.textContent = `${stateText[st.state]}${health}. App Data: ${size(st.dataBytes)}.`;
+    if (st.restarts > 0) state.textContent += ` Crashed ${st.restarts} time${st.restarts === 1 ? "" : "s"} since it started.`;
+    if (st.healthDetail) state.textContent += ` Health check: ${st.healthDetail}.`;
+    const act = (label: string, action: "stop" | "start" | "restart") =>
+      button(label, async () => render((await api.appAction(st.id, action)).app), error);
+    actions.replaceChildren(
+      st.state === "stopped" ? act("Start", "start") : act("Stop", "stop"),
+      act("Restart", "restart"),
+      button(
+        logs.hidden ? "Show logs" : "Refresh logs",
+        async () => {
+          const { lines } = await api.appLogs(st.id);
+          logs.textContent = lines.map((l) => `${l.time} ${l.container} ${l.text}`).join("\n") || "No logs yet.";
+          logs.hidden = false;
+          render((await api.appStatus(st.id)).app);
+        },
+        error,
       ),
-    ),
+    );
+  };
+  api
+    .appStatus(installed.id)
+    .then(({ app: st }) => render(st))
+    .catch((err) => (error.textContent = errorText(err)));
+  return h(
+    "li",
+    {},
+    h("strong", {}, installed.name),
+    ` ${installed.version} · `,
+    h("a", { href: installed.url }, installed.url),
+    state,
+    actions,
+    error,
+    logs,
   );
+}
+
+async function showManageApps(user: User) {
+  const list = h("ul", { class: "shop" });
+  show(nav(user, "manage"), h("h2", {}, "Manage Apps"), list);
+  try {
+    const { apps } = await api.apps();
+    if (apps.length === 0) list.replaceWith(h("p", {}, "No Apps installed yet."));
+    list.append(...apps.map(manageEntry));
+  } catch (err) {
+    list.replaceWith(h("p", { class: "error" }, errorText(err)));
+  }
+}
+
+// settingInput is the field for one of an App's settings, filled in with
+// its default.
+function settingInput(s: AppSetting): HTMLElement {
+  const input = h("input", { name: s.key });
+  switch (s.type) {
+    case "boolean":
+      input.type = "checkbox";
+      input.checked = s.default === true;
+      return h("label", { class: "check" }, input, ` ${s.label}`);
+    case "number":
+      input.type = "number";
+      input.step = "any";
+      break;
+    case "secret":
+      input.type = "password";
+      input.autocomplete = "off";
+      break;
+    default:
+      input.type = "text";
+  }
+  if (s.default !== undefined) input.value = String(s.default);
+  if (s.required) input.required = true;
+  return h("label", {}, s.label + (s.required ? "" : " (optional)"), input);
+}
+
+// settingValues reads the settings form: a field left empty is not sent,
+// so the App gets the setting's default, if it has one.
+function settingValues(settings: AppSetting[], data: FormData): SettingValues {
+  const out: SettingValues = {};
+  for (const s of settings) {
+    const raw = data.get(s.key);
+    if (s.type === "boolean") out[s.key] = raw !== null;
+    else if (typeof raw === "string" && raw !== "") out[s.key] = s.type === "number" ? Number(raw) : raw;
+  }
+  return out;
 }
 
 const outcomes: Record<string, string> = {
@@ -437,20 +544,7 @@ function shopEntry(app: ShopApp, user: User): HTMLElement {
   const status = h("p", { class: "error", role: "alert" });
   const install = h("button", { type: "button" }, app.installed ? "Installed" : "Install");
   install.disabled = app.installed;
-  install.addEventListener("click", async () => {
-    install.disabled = true;
-    install.textContent = "Installing…";
-    status.textContent = "";
-    try {
-      await api.install(app.id);
-      showHome(user);
-    } catch (err) {
-      status.textContent = errorText(err);
-      install.textContent = "Install";
-      install.disabled = false;
-    }
-  });
-  return h(
+  const entry = h(
     "li",
     {},
     h("strong", {}, app.name),
@@ -461,6 +555,31 @@ function shopEntry(app: ShopApp, user: User): HTMLElement {
     install,
     status,
   );
+  const run = async (settings: SettingValues) => {
+    await api.install(app.id, settings);
+    showHome(user);
+  };
+  install.addEventListener("click", async () => {
+    // An App with settings asks for them first; the form's own button
+    // installs it.
+    if (app.settings.length > 0) {
+      const f = form(app.settings.map(settingInput), "Install", (data) => run(settingValues(app.settings, data)));
+      install.replaceWith(h("section", { class: "settings" }, h("h3", {}, `Settings for ${app.name}`), f));
+      status.remove();
+      return;
+    }
+    install.disabled = true;
+    install.textContent = "Installing…";
+    status.textContent = "";
+    try {
+      await run({});
+    } catch (err) {
+      status.textContent = errorText(err);
+      install.textContent = "Install";
+      install.disabled = false;
+    }
+  });
+  return entry;
 }
 
 async function showShop(user: User) {

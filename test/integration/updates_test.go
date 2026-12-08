@@ -162,7 +162,7 @@ type updatesBody struct {
 
 type alertsBody struct {
 	Alerts []struct {
-		ID, Kind, Title, Detail string
+		Kind, Subject, Message string
 	} `json:"alerts"`
 }
 
@@ -176,7 +176,7 @@ func TestTheCoreUpdatesItselfAndRollsBackAReleaseThatFailsToStart(t *testing.T) 
 	if err := os.Chmod(dir, 0o755); err != nil { // the Hub runs as another user
 		t.Fatal(err)
 	}
-	hub := harness.Start(t, harness.WithEnv("OLLINONE_CORE_DIR", coreDir))
+	hub := harness.Start(t, harness.WithEnv("OLLINONE_CORE_DIR", coreDir), harness.WithEnv("OLLINONE_CHECK_INTERVAL", "1s"))
 	admin := setUpAdminWithSecondFactor(t, hub, "ana").client
 
 	var u updatesBody
@@ -229,19 +229,11 @@ func TestTheCoreUpdatesItselfAndRollsBackAReleaseThatFailsToStart(t *testing.T) 
 		t.Errorf("the invite made before the failed update is gone: %s", r.Body)
 	}
 
-	// The rollback shows in the Alerts list until an Admin dismisses it.
-	var a alertsBody
-	r = admin.Get("/api/v1/alerts")
-	wantStatus(t, "alerts", r, http.StatusOK)
-	r.JSON(t, &a)
-	if len(a.Alerts) != 1 || a.Alerts[0].Kind != "update_rolled_back" || !strings.Contains(a.Alerts[0].Title, "1.1.0") {
-		t.Fatalf("alerts after the rollback: %s", r.Body)
-	}
-	wantStatus(t, "dismiss", admin.Do(http.MethodDelete, "/api/v1/alerts/"+a.Alerts[0].ID, nil), http.StatusNoContent)
-	r = admin.Get("/api/v1/alerts")
-	r.JSON(t, &a)
-	if len(a.Alerts) != 0 {
-		t.Errorf("alerts after dismissing: %s", r.Body)
+	// The rollback shows in the Alerts list...
+	a := waitForAlerts(t, admin, func(a alertsBody) bool { return len(a.Alerts) > 0 })
+	if len(a.Alerts) != 1 || a.Alerts[0].Kind != "update_rolled_back" || a.Alerts[0].Subject != "1.1.0" ||
+		!strings.Contains(a.Alerts[0].Message, "1.0.0") {
+		t.Fatalf("alerts after the rollback: %+v", a)
 	}
 
 	// The failed version is not tried again.
@@ -251,6 +243,30 @@ func TestTheCoreUpdatesItselfAndRollsBackAReleaseThatFailsToStart(t *testing.T) 
 	if len(u.History) != 2 {
 		t.Errorf("1.1.0 was tried again: %s", r.Body)
 	}
+
+	// ...until a newer Release installs.
+	releases.publish(t, "1.2.0", good)
+	c.update(t)
+	waitForAlerts(t, admin, func(a alertsBody) bool { return len(a.Alerts) == 0 })
+}
+
+// waitForAlerts reads the Alerts list until done says it is as expected.
+func waitForAlerts(t *testing.T, admin *harness.Client, done func(alertsBody) bool) alertsBody {
+	t.Helper()
+	var a alertsBody
+	var body []byte
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		r := admin.Get("/api/v1/alerts")
+		wantStatus(t, "alerts", r, http.StatusOK)
+		a = alertsBody{}
+		r.JSON(t, &a)
+		body = r.Body
+		if done(a) {
+			return a
+		}
+	}
+	t.Fatalf("alerts never got as expected: %s", body)
+	return a
 }
 
 func TestUpdatesAndAlertsAreForAdminsOnly(t *testing.T) {
@@ -262,8 +278,6 @@ func TestUpdatesAndAlertsAreForAdminsOnly(t *testing.T) {
 		wantError(t, "User reads "+path, user.Get(path), http.StatusForbidden, "admin_only")
 		wantError(t, "anonymous reads "+path, hub.Client(t).Get(path), http.StatusUnauthorized, "not_signed_in")
 	}
-	wantError(t, "dismissing an alert that is not raised",
-		admin.client.Do(http.MethodDelete, "/api/v1/alerts/nothing", nil), http.StatusNotFound, "no_such_alert")
 }
 
 // buildBrokenHub builds a Hub image that exits as soon as it starts.

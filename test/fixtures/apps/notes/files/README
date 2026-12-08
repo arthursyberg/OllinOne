@@ -1,0 +1,2 @@
+The fixture App's image copies this folder to /data/files, owned by the App's
+user, so the storage area mounted there is writable.

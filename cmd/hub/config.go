@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -47,6 +48,26 @@ type config struct {
 	// OLLINONE_TRUSTED_PROXIES: comma-separated host names or IPs whose
 	// X-Forwarded-For header is believed (Caddy).
 	TrustedProxies []string
+	// OLLINONE_CHECK_INTERVAL: how often the Hub checks every App's
+	// health and the disk's free space (a Go duration such as 30s).
+	CheckInterval time.Duration
+	// OLLINONE_DATA_DISK_PATH: a path on the disk that holds App Data,
+	// watched for free space. Every Docker volume of the platform lives
+	// on that disk, so the Hub's own pki volume will do.
+	DataDiskPath string
+	// OLLINONE_DISK_ALERT_PERCENT: how full (in percent) that disk may get
+	// before an Alert is raised.
+	DiskAlertPercent float64
+	// OLLINONE_VALKEY_SOCKET: Valkey's Unix socket, where the Hub manages
+	// Apps' Redis databases; empty means the Hub offers no Redis.
+	ValkeySocket string
+	// OLLINONE_VALKEY_PASSWORD_FILE: the password of Valkey's hub user,
+	// which Valkey makes on first start.
+	ValkeyPasswordFile string
+	// OLLINONE_SECRETS_KEY_FILE: the key that encrypts Apps' secrets, made
+	// on first start; it must be on the encrypted data disk, outside the
+	// Hub's database.
+	SecretsKeyFile string
 	// OLLINONE_DISK_RECOVERY_KEY_FILE: the data disk's recovery key, left by
 	// the Core installer for the Recovery Kit; absent off a Core.
 	DiskRecoveryKeyFile string
@@ -77,6 +98,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 		PKIDir:              get("OLLINONE_PKI_DIR", "/pki"),
 		HomeNetworks:        get("OLLINONE_HOME_NETWORKS", ""),
 		TrustedProxies:      splitList(get("OLLINONE_TRUSTED_PROXIES", "caddy")),
+		DataDiskPath:        get("OLLINONE_DATA_DISK_PATH", "/pki"),
+		ValkeySocket:        get("OLLINONE_VALKEY_SOCKET", "/run/valkey-admin/valkey.sock"),
+		ValkeyPasswordFile:  get("OLLINONE_VALKEY_PASSWORD_FILE", "/run/valkey-admin/hub-password"),
+		SecretsKeyFile:      get("OLLINONE_SECRETS_KEY_FILE", "/var/lib/ollinone/hub/secrets.key"),
 		DiskRecoveryKeyFile: get("OLLINONE_DISK_RECOVERY_KEY_FILE", "/run/ollinone/core/disk-recovery-key"),
 		UpdateStatusFile:    get("OLLINONE_UPDATE_STATUS_FILE", "/run/ollinone/core/updates.json"),
 	}
@@ -85,6 +110,16 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return c, errors.New("OLLINONE_APP_START_TIMEOUT is not a duration such as 3m")
 	}
 	c.AppStartTimeout = timeout
+	interval, err := time.ParseDuration(get("OLLINONE_CHECK_INTERVAL", "30s"))
+	if err != nil || interval <= 0 {
+		return c, errors.New("OLLINONE_CHECK_INTERVAL is not a duration such as 30s")
+	}
+	c.CheckInterval = interval
+	percent, err := strconv.ParseFloat(get("OLLINONE_DISK_ALERT_PERCENT", "90"), 64)
+	if err != nil || percent <= 0 || percent > 100 {
+		return c, errors.New("OLLINONE_DISK_ALERT_PERCENT is not a percentage such as 90")
+	}
+	c.DiskAlertPercent = percent
 	if c.AppDomain == "" {
 		for _, h := range c.HubHosts {
 			if net.ParseIP(h) == nil {

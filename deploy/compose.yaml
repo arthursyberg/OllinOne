@@ -1,4 +1,4 @@
-# The OllinOne platform: the Hub, its PostgreSQL and Caddy.
+# The OllinOne platform: the Hub, PostgreSQL, Valkey and Caddy.
 # Start it with one command from the repo root:
 #
 #   docker compose -f deploy/compose.yaml up -d --build
@@ -7,6 +7,8 @@
 # API on a Unix socket in the `caddy-admin` volume, which only the two of
 # them mount: Caddy joins every App's network, so its admin API must not
 # listen on any network. The Hub starts Apps through the Docker socket.
+# PostgreSQL and Valkey join the networks of the Apps that need them; the
+# Hub reaches both only over Unix sockets.
 #
 # On a Core, ollinone-update sets the OLLINONE_*_IMAGE variables to the
 # running Release's images (from release.env) and relies on the health
@@ -31,18 +33,28 @@ services:
       OLLINONE_INSTANCE: ${COMPOSE_PROJECT_NAME}
       OLLINONE_APP_DOMAIN: ${OLLINONE_APP_DOMAIN:-}
       OLLINONE_APP_START_TIMEOUT: ${OLLINONE_APP_START_TIMEOUT:-3m}
+      OLLINONE_CHECK_INTERVAL: ${OLLINONE_CHECK_INTERVAL:-30s}
+      OLLINONE_DISK_ALERT_PERCENT: ${OLLINONE_DISK_ALERT_PERCENT:-90}
+      # Any platform volume sits on the disk that holds App Data.
+      OLLINONE_DATA_DISK_PATH: /pki
       OLLINONE_OFFICIAL_SOURCE: ${OLLINONE_OFFICIAL_SOURCE:-}
       OLLINONE_COMMUNITY_SOURCE: ${OLLINONE_COMMUNITY_SOURCE:-}
       OLLINONE_HUB_UPSTREAM: hub:8080
       OLLINONE_TRUSTED_PROXIES: caddy
       OLLINONE_PKI_DIR: /pki
       OLLINONE_DISK_RECOVERY_KEY_FILE: /run/ollinone/core/disk-recovery-key
+      OLLINONE_VALKEY_SOCKET: /run/valkey-admin/valkey.sock
+      OLLINONE_VALKEY_PASSWORD_FILE: /run/valkey-admin/hub-password
+      OLLINONE_SECRETS_KEY_FILE: /var/lib/ollinone/hub/secrets.key
     # The Hub owns the Docker engine: it alone starts App containers.
     group_add: ["${OLLINONE_DOCKER_GID:-999}"]
     volumes:
       - pki:/pki
       - caddy-admin:/run/caddy-admin
       - postgres-socket:/run/postgresql
+      - valkey-admin:/run/valkey-admin
+      # The key that encrypts Apps' secrets, kept apart from the database.
+      - hub-secrets:/var/lib/ollinone/hub
       - ${OLLINONE_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       # Files the Core installer leaves for the Hub, such as the disk
       # recovery key. A Core sets OLLINONE_CORE_DIR to /var/lib/ollinone/core;
@@ -59,6 +71,8 @@ services:
       start_interval: 1s
     depends_on:
       postgres:
+        condition: service_healthy
+      valkey:
         condition: service_healthy
 
   postgres:
@@ -78,6 +92,27 @@ services:
     networks: [hub]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U hub -d hub"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  # Valkey 9 serves every App's Redis databases: its ACL users can be
+  # held to one database each, which Redis 8 cannot do (see
+  # docs/adr/0008-valkey-serves-apps-redis-databases.md).
+  valkey:
+    image: valkey/valkey:9.2.1-alpine3.24@sha256:89a978dab433c98ba6dfcd06cb94a8adb57ccc465306d35e4e03bd3ce5083b66
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/ollinone/valkey-start.sh"]
+    environment:
+      OLLINONE_VALKEY_MAXMEMORY: ${OLLINONE_VALKEY_MAXMEMORY:-512mb}
+    volumes:
+      - ./valkey/start.sh:/etc/ollinone/valkey-start.sh:ro
+      - ./valkey/healthcheck.sh:/etc/ollinone/valkey-healthcheck.sh:ro
+      - valkey:/data
+      - valkey-admin:/run/valkey-admin
+    networks: [hub]
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/etc/ollinone/valkey-healthcheck.sh"]
       interval: 1s
       timeout: 3s
       retries: 60
@@ -117,5 +152,8 @@ volumes:
   caddy-admin: {}
   postgres-socket: {}
   postgres: {}
+  valkey: {}
+  valkey-admin: {}
+  hub-secrets: {}
   caddy-data: {}
   caddy-config: {}

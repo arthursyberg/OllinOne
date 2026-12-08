@@ -1,110 +1,91 @@
-// Package alerts is the single list of Hub problems shown to Admins:
-// a backup that failed, an App that is unhealthy, an update that was rolled
-// back. Modules that notice problems are Sources; the list gathers them, and
-// an Admin dismisses an Alert once they have dealt with it.
+// Package alerts is the Hub's single list of problems, shown to Admins in
+// the Hub (the Hub sends no email or other notifications).
+//
+// Each Alert is one open problem, identified by its kind and its subject
+// (what it concerns: an App's id, a disk, a backup destination). The
+// module that noticed a problem raises it, and clears it itself once the
+// problem is gone, so the list only ever shows what is wrong now. Raising
+// a problem that is already open only updates its message.
 package alerts
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Alert is one problem on the Hub.
+// Kind is what went wrong. Modules that raise Alerts add their kinds here.
+type Kind string
+
+const (
+	// AppUnhealthy: an App that should be running keeps failing its
+	// health check, or keeps crashing. Subject: the App's id.
+	AppUnhealthy Kind = "app_unhealthy"
+	// DiskNearlyFull: the disk holding App Data is nearly full. Subject:
+	// the disk.
+	DiskNearlyFull Kind = "disk_nearly_full"
+	// UpdateRolledBack: a Release failed to start and the Core went back
+	// to the previous one. Subject: the failed Release's version.
+	UpdateRolledBack Kind = "update_rolled_back"
+	// UpdateRollbackFailed: a Release failed to start and the previous one
+	// could not be started again. Subject: the failed Release's version.
+	UpdateRollbackFailed Kind = "update_rollback_failed"
+)
+
+// Alert is one open problem.
 type Alert struct {
-	// ID names the Alert across reads, so a dismissal sticks.
-	ID string
-	// Kind says what sort of problem it is, for clients to branch on.
-	Kind     string
-	Title    string
-	Detail   string
-	RaisedAt time.Time
+	Kind    Kind
+	Subject string
+	// Message tells an Admin what is wrong, in plain words.
+	Message string
+	// RaisedAt is when the problem was first seen; UpdatedAt when it was
+	// last raised again.
+	RaisedAt  time.Time
+	UpdatedAt time.Time
 }
 
-// Source is a Hub module that raises Alerts. It returns all the Alerts it
-// currently raises, dismissed or not, each with a stable ID.
-type Source interface {
-	Alerts(ctx context.Context) ([]Alert, error)
+// Alerts is the list, kept in the Hub's own database.
+type Alerts struct{ db *pgxpool.Pool }
+
+// New returns the Alerts list kept in db.
+func New(db *pgxpool.Pool) *Alerts { return &Alerts{db: db} }
+
+// Raise opens an Alert, or updates the message of the open one with the
+// same kind and subject.
+func (a *Alerts) Raise(ctx context.Context, kind Kind, subject, message string) error {
+	_, err := a.db.Exec(ctx, `INSERT INTO alerts (kind, subject, message) VALUES ($1, $2, $3)
+		ON CONFLICT (kind, subject) DO UPDATE SET message = EXCLUDED.message, updated_at = now()`,
+		kind, subject, message)
+	return err
 }
 
-// ErrNotFound: no such Alert is raised.
-var ErrNotFound = errors.New("alerts: no such alert")
-
-// Service is the Alerts list.
-type Service struct {
-	db      *pgxpool.Pool
-	sources []Source
+// Clear closes the Alert of this kind and subject, if one is open.
+func (a *Alerts) Clear(ctx context.Context, kind Kind, subject string) error {
+	_, err := a.db.Exec(ctx, `DELETE FROM alerts WHERE kind = $1 AND subject = $2`, kind, subject)
+	return err
 }
 
-// New returns the Alerts list gathered from sources.
-func New(db *pgxpool.Pool, sources ...Source) *Service {
-	return &Service{db: db, sources: sources}
+// ClearAllBut closes every Alert of this kind whose subject is not in
+// keep: for a module that checks all its subjects at once.
+func (a *Alerts) ClearAllBut(ctx context.Context, kind Kind, keep []string) error {
+	if keep == nil {
+		keep = []string{}
+	}
+	_, err := a.db.Exec(ctx, `DELETE FROM alerts WHERE kind = $1 AND NOT subject = ANY($2)`, kind, keep)
+	return err
 }
 
-// List returns the Alerts not yet dismissed, newest first.
-func (s *Service) List(ctx context.Context) ([]Alert, error) {
-	all, err := s.raised(ctx)
+// List returns the open Alerts, oldest first.
+func (a *Alerts) List(ctx context.Context) ([]Alert, error) {
+	rows, err := a.db.Query(ctx, `SELECT kind, subject, message, raised_at, updated_at FROM alerts
+		ORDER BY raised_at, kind, subject`)
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, len(all))
-	for i, a := range all {
-		ids[i] = a.ID
-	}
-	var dismissed []string
-	rows, err := s.db.Query(ctx, `SELECT id FROM dismissed_alerts WHERE id = ANY($1)`, ids)
-	if err != nil {
-		return nil, fmt.Errorf("alerts: %w", err)
-	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("alerts: %w", err)
-		}
-		dismissed = append(dismissed, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("alerts: %w", err)
-	}
-	out := slices.DeleteFunc(all, func(a Alert) bool { return slices.Contains(dismissed, a.ID) })
-	slices.SortStableFunc(out, func(a, b Alert) int { return b.RaisedAt.Compare(a.RaisedAt) })
-	return out, nil
-}
-
-// Dismiss takes an Alert off the list for good. by names the Admin.
-func (s *Service) Dismiss(ctx context.Context, id, by string) error {
-	all, err := s.raised(ctx)
-	if err != nil {
-		return err
-	}
-	if !slices.ContainsFunc(all, func(a Alert) bool { return a.ID == id }) {
-		return ErrNotFound
-	}
-	_, err = s.db.Exec(ctx, `INSERT INTO dismissed_alerts (id, dismissed_by) VALUES ($1, $2)
-		ON CONFLICT (id) DO NOTHING`, id, by)
-	if err != nil {
-		return fmt.Errorf("alerts: %w", err)
-	}
-	return nil
-}
-
-func (s *Service) raised(ctx context.Context) ([]Alert, error) {
-	var all []Alert
-	for i, src := range s.sources {
-		as, err := src.Alerts(ctx)
-		if err != nil {
-			// One broken Source must not hide the others' Alerts.
-			all = append(all, Alert{ID: fmt.Sprintf("source-%d-failed", i), Kind: "alerts_unavailable",
-				Title: "Some problems could not be checked", Detail: err.Error(), RaisedAt: time.Now()})
-			continue
-		}
-		all = append(all, as...)
-	}
-	return all, nil
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Alert, error) {
+		var x Alert
+		return x, r.Scan(&x.Kind, &x.Subject, &x.Message, &x.RaisedAt, &x.UpdatedAt)
+	})
 }

@@ -10,7 +10,8 @@ One checker, `apppackage.Check`, decides whether a package is accepted. It is me
 - `license` is not an OSI-approved SPDX identifier (expressions joining OSI-approved identifiers with `AND`, `OR` or `WITH` are fine);
 - an image is not pinned by digest (`name@sha256:<64 hex digits>`), or not exactly one image is marked `web: true`;
 - a container asks to be privileged, for host networking, or for a host mount;
-- `needs.databases` names an engine other than `postgres` or `redis`.
+- `needs.databases` names an engine other than `postgres` or `redis`;
+- a setting's key starts with `OLLINONE_`, which the Hub keeps for its own variables, or is one of `PATH`, `HOME`, `HOSTNAME`, `USER`, `PWD`, `SHELL`, `TERM` and `LANG`.
 
 ## Sources
 
@@ -28,17 +29,55 @@ The Hub clones the default branch of each Source and lists every package whose m
 
 ## What an installed App gets
 
-At install the Hub runs the checker, creates what the App needs, and starts its containers. Today it can provide PostgreSQL databases; Redis and file storage come later, and a package that asks for them is refused for now.
+At install the Hub runs the checker, asks the Admin for the App's settings, creates what the App needs, and starts its containers.
 
-Every container receives these environment variables:
+Every container receives these environment variables. In them, `<NAME>` is a name from the manifest in upper case, with `-` turned into `_`:
 
 | Variable | Value |
 |---|---|
 | `OLLINONE_APP_URL` | The App's own address, such as `https://notes.hub.home.arpa` |
-| `OLLINONE_POSTGRES_<NAME>_URL` | A `postgres://` URL for the database named `<name>` in `needs.databases` (upper case, `-` becomes `_`) |
+| `OLLINONE_POSTGRES_<NAME>_URL` | A `postgres://` URL for the `postgres` database named `<name>` in `needs.databases` |
 | `OLLINONE_POSTGRES_<NAME>_HOST`, `_PORT`, `_DATABASE`, `_USER`, `_PASSWORD` | The same connection details, one by one |
+| `OLLINONE_REDIS_<NAME>_URL` | A `redis://user:password@redis:6379/<n>` URL for the `redis` database named `<name>` |
+| `OLLINONE_REDIS_<NAME>_HOST`, `_PORT`, `_DATABASE`, `_USER`, `_PASSWORD` | The same connection details, one by one; `_DATABASE` is the database's number |
+| `OLLINONE_SECRET_<NAME>` | The secret named `<name>` in `needs.secrets`: 64 random hexadecimal digits |
+| Each setting's `key` | What the Admin filled in, or the setting's default |
 
-The App's credentials open only its own databases. The App owns them and may create any tables it likes.
+The Hub generates every password and secret, and keeps them encrypted in its database with a key it holds outside it. They are App Data: installing the App again, after an Uninstall that kept its App Data, gives it the same ones.
+
+### Databases
+
+The App's credentials open only its own databases. It owns its PostgreSQL databases and may create any tables it likes.
+
+Redis databases are served by Valkey 9 (see [ADR 0008](adr/0008-valkey-serves-apps-redis-databases.md)), which works with any Redis client. Each is a numbered logical database on a server Apps share, and the App's user may use that database and no other, so:
+
+- Select the database when connecting. Most clients do this from the number at the end of the URL. A connection starts on database 0, which the App may not use, so a client that ignores the number gets `NOPERM` errors.
+- Commands that reach beyond one database are refused: `FLUSHALL`, `MOVE`, `SWAPDB`, `KEYS`, `CONFIG`, `DEBUG` and the rest of Redis's `@dangerous` group. Use `SCAN` instead of `KEYS`; `FLUSHDB` is allowed.
+- Publish/subscribe channels, function libraries and the script cache are shared by every database, so the App may use no channel, no `FUNCTION` or `FCALL`, and not `SCRIPT FLUSH`. `EVAL`, `EVALSHA` and `SCRIPT LOAD` work, within the App's own database.
+- Apps share the server's memory, 512 MB unless the Hub is set up otherwise, and it never evicts keys: a write that would need more memory fails instead.
+
+### File storage
+
+Each area in `needs.storage` is a file-storage area the Hub keeps as App Data, in a Docker volume. An image mounts it with `mounts`, at an absolute `path`; several images may mount the same area. It is the only writable place in a container besides `/tmp` and `/run`.
+
+A new area starts as a copy of what the image holds at `path`, owner and permissions included. Containers run as the image's own user, so create that folder in the image, owned by that user, or the App cannot write there:
+
+```dockerfile
+COPY --chown=65534:65534 empty-folder /var/lib/notes/uploads
+```
+
+### Settings
+
+Each entry in `settings` is a field the Admin fills in at install. `type` is one of:
+
+| Type | The App receives |
+|---|---|
+| `string` | The text as typed |
+| `number` | The number written out in full, such as `25` or `12.5` |
+| `boolean` | `true` or `false` |
+| `secret` | The text as typed. The Hub keeps it encrypted and never shows it again. A secret has no default. |
+
+A setting left empty takes its `default`. One with no default is refused when `required: true`, and otherwise not set at all.
 
 The App picks its address with `web.address`, one DNS name such as `notes`, and is served at `https://<address>.<the Hub's domain>`: on a Hub at `hub.home.arpa`, `notes` is served at `https://notes.hub.home.arpa`. The Hub refuses to install an App whose address another installed App already has. Caddy terminates HTTPS and forwards plain HTTP to the web image on `web.port`. The install succeeds once `web.healthCheck` answers 2xx through that address.
 
@@ -46,7 +85,7 @@ Containers run in a sandbox, so build images for it:
 
 - They run as the image's own user, with every Linux capability dropped and no way to gain privileges. Listen on a port above 1023.
 - The root file system is read-only. `/tmp` and `/run` are small writable in-memory folders.
-- No port is published on the machine. The App's containers share a network of their own, with Caddy and the database server; each container is reachable there by its `name` from the manifest. Other Apps and the Hub are not on it. The network has internet access.
+- No port is published on the machine. The App's containers share a network of their own, with Caddy and the database servers it needs (`postgres` and `redis`); each container is reachable there by its `name` from the manifest. Other Apps and the Hub are not on it. The network has internet access.
 
 ## Data version
 

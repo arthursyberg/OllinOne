@@ -75,14 +75,6 @@ export interface Updates {
   history: Update[];
 }
 
-export interface Alert {
-  id: string;
-  kind: string;
-  title: string;
-  detail: string;
-  raisedAt: string;
-}
-
 export interface ShopApp {
   id: string;
   name: string;
@@ -93,7 +85,19 @@ export interface ShopApp {
   author: string;
   source: "official" | "community";
   installed: boolean;
+  settings: AppSetting[];
 }
+
+// AppSetting is a setting the App Package asks the Admin to fill in.
+export interface AppSetting {
+  key: string;
+  label: string;
+  type: "string" | "number" | "boolean" | "secret";
+  default?: string | number | boolean;
+  required: boolean;
+}
+
+export type SettingValues = Record<string, string | number | boolean>;
 
 export interface InstalledApp {
   id: string;
@@ -101,6 +105,29 @@ export interface InstalledApp {
   version: string;
   source: string;
   url: string;
+}
+
+export interface AppStatus extends InstalledApp {
+  state: "running" | "stopped" | "restarting" | "down";
+  health: "healthy" | "unhealthy" | "unknown";
+  healthDetail?: string;
+  restarts: number;
+  dataBytes: number;
+}
+
+export interface LogLine {
+  container: string;
+  stream: "stdout" | "stderr";
+  time: string;
+  text: string;
+}
+
+export interface Alert {
+  kind: string;
+  subject: string;
+  message: string;
+  raisedAt: string;
+  updatedAt: string;
 }
 
 export class ApiError extends Error {
@@ -163,9 +190,14 @@ export const api = {
 
   updates: () => call<Updates>("GET", "/updates"),
   alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
-  dismissAlert: (id: string) => call<void>("DELETE", `/alerts/${encodeURIComponent(id)}`),
 
   shop: () => call<{ apps: ShopApp[] }>("GET", "/shop"),
   apps: () => call<{ apps: InstalledApp[] }>("GET", "/apps"),
-  install: (appId: string) => call<{ app: InstalledApp }>("POST", "/apps", { appId }),
+  install: (appId: string, settings: SettingValues = {}) =>
+    call<{ app: InstalledApp }>("POST", "/apps", { appId, settings }),
+  appStatus: (id: string) => call<{ app: AppStatus }>("GET", `/apps/${encodeURIComponent(id)}`),
+  appAction: (id: string, action: "stop" | "start" | "restart") =>
+    call<{ app: AppStatus }>("POST", `/apps/${encodeURIComponent(id)}/${action}`),
+  appLogs: (id: string, tail = 200) =>
+    call<{ lines: LogLine[] }>("GET", `/apps/${encodeURIComponent(id)}/logs?tail=${tail}`),
 };

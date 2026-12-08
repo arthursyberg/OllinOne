@@ -27,6 +27,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
+	"github.com/arthursyberg/OllinOne/internal/restrictions"
 	"github.com/arthursyberg/OllinOne/internal/router"
 	"github.com/arthursyberg/OllinOne/internal/secrets"
 	"github.com/arthursyberg/OllinOne/internal/sources"
@@ -116,7 +117,8 @@ func run(log *slog.Logger) error {
 	}
 
 	users := identity.New(db)
-	oidc, err := oidcprovider.New(ctx, db, users, "https://"+cfg.HubName, log)
+	restricted := restrictions.New(db)
+	oidc, err := oidcprovider.New(ctx, db, users, restricted, "https://"+cfg.HubName, log)
 	if err != nil {
 		return err
 	}
@@ -146,6 +148,7 @@ func run(log *slog.Logger) error {
 		Trust:               trustGuide,
 		Identity:            users,
 		OIDC:                oidc,
+		Restrictions:        restricted,
 		Shop:                shop,
 		Lifecycle:           apps,
 		Alerts:              problems,

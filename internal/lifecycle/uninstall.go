@@ -130,7 +130,13 @@ func (l *Lifecycle) purge(ctx context.Context, appID string) error {
 	if err := l.data.Purge(ctx, appID); err != nil {
 		return err
 	}
-	_, err := l.db.Exec(ctx, `DELETE FROM uninstalled_apps WHERE id = $1`, appID)
+	if _, err := l.db.Exec(ctx, `DELETE FROM uninstalled_apps WHERE id = $1`, appID); err != nil {
+		return err
+	}
+	// The App's Restriction stays with its App Data (internal/restrictions)
+	// and goes with it: an App installed after a Purge starts open to
+	// every User.
+	_, err := l.db.Exec(ctx, `DELETE FROM app_restrictions WHERE app_id = $1`, appID)
 	return err
 }
 

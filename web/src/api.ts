@@ -110,6 +110,13 @@ export interface InstalledApp {
   url: string;
 }
 
+// AppRestriction is who may open an App: everyone, or only the Users
+// named.
+export interface AppRestriction {
+  restricted: boolean;
+  users: string[];
+}
+
 export interface AppStatus extends InstalledApp {
   state: "running" | "stopped" | "restarting" | "down";
   health: "healthy" | "unhealthy" | "unknown";
@@ -205,7 +212,13 @@ export const api = {
   alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
 
   shop: () => call<{ apps: ShopApp[] }>("GET", "/shop"),
+  // apps are the Apps the signed-in User may open; allApps every installed
+  // App, for Admins.
   apps: () => call<{ apps: InstalledApp[] }>("GET", "/apps"),
+  allApps: () => call<{ apps: InstalledApp[] }>("GET", "/apps?all=true"),
+  appRestriction: (id: string) => call<AppRestriction>("GET", `/apps/${encodeURIComponent(id)}/restriction`),
+  setAppRestriction: (id: string, r: AppRestriction) =>
+    call<AppRestriction>("PUT", `/apps/${encodeURIComponent(id)}/restriction`, r),
   appSignIn: (request: string) => call<{ redirect: string }>("POST", "/app-sign-in", { request }),
   install: (appId: string, settings: SettingValues = {}) =>
     call<{ app: InstalledApp }>("POST", "/apps", { appId, settings }),

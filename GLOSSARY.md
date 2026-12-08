@@ -30,6 +30,10 @@ _Avoid_: Account, member
 A **User** who may install and remove **Apps** and reach the **Hub**'s other restricted screens. Every **Hub** has at least one.
 _Avoid_: Owner, superuser
 
+**Restriction**:
+An **Admin**'s choice that only the **Users** they name may open an **App**. Every other **User** doesn't see the **App** on their home screen and is refused when signing in to it. Without one, every **User** may open every **App**. Kept with the **App Data**, so it holds again if the **App** is **Uninstalled** and installed again, and goes with a **Purge**.
+_Avoid_: Permission, ACL, allow list
+
 **User Deletion**:
 An **Admin** removing a **User** from a **Hub**. After 24 hours every **App** erases everything of theirs, except items shared with others, which stay credited to "deleted user". A restored backup never brings a deleted **User** back.
 _Avoid_: Account removal, offboarding

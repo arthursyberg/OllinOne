@@ -13,6 +13,11 @@
 // Clients are registered at install (Register) and belong to the App's
 // installation: they go with the App's record, together with every token
 // issued to them.
+//
+// The Provider enforces Restrictions: a User restricted out of an App is
+// refused at Approve, before reaching the App, and from the moment an
+// Admin restricts them out, tokens the App already holds for them stop
+// working (no new tokens, no refresh, no userinfo or introspection).
 package oidcprovider
 
 import (
@@ -29,6 +34,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zitadel/oidc/v3/pkg/op"
 	"golang.org/x/text/language"
@@ -54,9 +60,19 @@ const (
 // used.
 var ErrRequestInvalid = errors.New("this sign-in request has expired or was already used; open the App again")
 
+// ErrNotAllowed means the User is restricted out of the App they are
+// signing in to.
+var ErrNotAllowed = errors.New("an Admin has not given you access to this App")
+
 // Users looks Users up for the claims the Provider issues.
 type Users interface {
 	UserByID(ctx context.Context, id int64) (identity.User, error)
+}
+
+// Restrictions say whether a User may open an App (see
+// internal/restrictions). An App's client id is its App id.
+type Restrictions interface {
+	Allowed(ctx context.Context, appID string, userID int64) (bool, error)
 }
 
 // Credentials are what an App needs to sign Users in through the Hub.
@@ -78,7 +94,7 @@ type Provider struct {
 // New returns the Provider for the Hub served at hubURL (such as
 // https://hub.home.arpa). Its issuer is hubURL + Path. It makes its signing
 // and encryption keys on first start and keeps them in the Hub's database.
-func New(ctx context.Context, db *pgxpool.Pool, users Users, hubURL string, log *slog.Logger) (*Provider, error) {
+func New(ctx context.Context, db *pgxpool.Pool, users Users, restrictions Restrictions, hubURL string, log *slog.Logger) (*Provider, error) {
 	u, err := url.Parse(hubURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") {
 		return nil, fmt.Errorf("oidcprovider: the Hub's address %q is not https://<host>", hubURL)
@@ -89,7 +105,7 @@ func New(ctx context.Context, db *pgxpool.Pool, users Users, hubURL string, log 
 		return nil, err
 	}
 	p := &Provider{issuer: hubURL + Path, hubURL: hubURL}
-	p.store = &storage{db: db, users: users, keys: keys, loginURL: hubURL + SignInPath + "?request="}
+	p.store = &storage{db: db, users: users, restrictions: restrictions, keys: keys, loginURL: hubURL + SignInPath + "?request="}
 	cfg := &op.Config{
 		CryptoKey:             keys.crypto,
 		CodeMethodS256:        true,
@@ -228,9 +244,22 @@ func (p *Provider) Unregister(ctx context.Context, appID string) error {
 // binding is the value of the browser's BindingCookie(id): only the
 // browser that started the sign-in may approve it, so a link to the
 // sign-in page passed to someone else signs nobody in for the sender.
+// A User restricted out of the App gets ErrNotAllowed.
 func (p *Provider) Approve(ctx context.Context, id, binding string, u identity.User) (string, error) {
 	if binding == "" {
 		return "", ErrRequestInvalid
+	}
+	var clientID string
+	err := p.store.db.QueryRow(ctx, `SELECT client_id FROM oidc_auth_requests
+		WHERE id = $1 AND browser_hash = $2 AND expires_at > now() AND user_id IS NULL`, id, hash(binding)).Scan(&clientID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrRequestInvalid
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := p.store.checkAllowed(ctx, clientID, u.ID); err != nil {
+		return "", err
 	}
 	tag, err := p.store.db.Exec(ctx, `UPDATE oidc_auth_requests SET user_id = $2, auth_time = now()
 		WHERE id = $1 AND browser_hash = $3 AND expires_at > now() AND user_id IS NULL`, id, u.ID, hash(binding))

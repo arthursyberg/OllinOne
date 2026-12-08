@@ -21,7 +21,10 @@ COPY --from=web /src/web/dist ./web/dist
 RUN CGO_ENABLED=0 go build -trimpath -o /out/hub ./cmd/hub
 
 FROM alpine:3.22 AS base
-RUN adduser -D -H -u 10001 hub && mkdir /pki && chown hub /pki
+# /var/lib/ollinone/hub holds the key that encrypts Apps' secrets; a fresh
+# volume mounted there takes this folder's owner and mode.
+RUN adduser -D -H -u 10001 hub && mkdir /pki && chown hub /pki \
+    && mkdir -p /var/lib/ollinone/hub && chown hub /var/lib/ollinone/hub && chmod 0700 /var/lib/ollinone/hub
 USER hub
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/hub"]

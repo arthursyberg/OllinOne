@@ -6,7 +6,7 @@ name: Fixture Notes
 version: 1.0.0
 license: AGPL-3.0-only
 author: OllinOne
-description: A tiny App that keeps notes in PostgreSQL and reports what it can see, for tests.
+description: A tiny App that keeps notes in PostgreSQL, uses Redis and file storage, and reports what it can see, for tests.
 icon: icon.png
 screenshots:
   - screenshots/list.png
@@ -17,6 +17,9 @@ images:
   - name: web
     image: {{IMAGE}}
     web: true
+    mounts:
+      - storage: files
+        path: /data/files
 
 web:
   address: notes
@@ -27,6 +30,29 @@ needs:
   databases:
     - name: main
       engine: postgres
+    - name: cache
+      engine: redis
+  storage:
+    - name: files
+  secrets:
+    - name: cookie-key
+
+settings:
+  - key: GREETING
+    label: Greeting
+    type: string
+    default: hello
+  - key: NOTE_LIMIT
+    label: Most notes kept
+    type: number
+    default: 100
+  - key: SHOW_DRAFTS
+    label: Show drafts
+    type: boolean
+    default: false
+  - key: API_TOKEN
+    label: Token for an outside service
+    type: secret
 
 # Single sign-on and notices arrive in later tickets; the fixture App
 # declares them because every App must.

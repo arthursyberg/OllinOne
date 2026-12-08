@@ -58,6 +58,16 @@ type config struct {
 	// OLLINONE_DISK_ALERT_PERCENT: how full (in percent) that disk may get
 	// before an Alert is raised.
 	DiskAlertPercent float64
+	// OLLINONE_VALKEY_SOCKET: Valkey's Unix socket, where the Hub manages
+	// Apps' Redis databases; empty means the Hub offers no Redis.
+	ValkeySocket string
+	// OLLINONE_VALKEY_PASSWORD_FILE: the password of Valkey's hub user,
+	// which Valkey makes on first start.
+	ValkeyPasswordFile string
+	// OLLINONE_SECRETS_KEY_FILE: the key that encrypts Apps' secrets, made
+	// on first start; it must be on the encrypted data disk, outside the
+	// Hub's database.
+	SecretsKeyFile string
 	// OLLINONE_DISK_RECOVERY_KEY_FILE: the data disk's recovery key, left by
 	// the Core installer for the Recovery Kit; absent off a Core.
 	DiskRecoveryKeyFile string
@@ -86,6 +96,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		HomeNetworks:        get("OLLINONE_HOME_NETWORKS", ""),
 		TrustedProxies:      splitList(get("OLLINONE_TRUSTED_PROXIES", "caddy")),
 		DataDiskPath:        get("OLLINONE_DATA_DISK_PATH", "/pki"),
+		ValkeySocket:        get("OLLINONE_VALKEY_SOCKET", "/run/valkey-admin/valkey.sock"),
+		ValkeyPasswordFile:  get("OLLINONE_VALKEY_PASSWORD_FILE", "/run/valkey-admin/hub-password"),
+		SecretsKeyFile:      get("OLLINONE_SECRETS_KEY_FILE", "/var/lib/ollinone/hub/secrets.key"),
 		DiskRecoveryKeyFile: get("OLLINONE_DISK_RECOVERY_KEY_FILE", "/run/ollinone/core/disk-recovery-key"),
 	}
 	timeout, err := time.ParseDuration(get("OLLINONE_APP_START_TIMEOUT", "3m"))

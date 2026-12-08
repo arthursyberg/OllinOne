@@ -30,6 +30,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
+	"github.com/arthursyberg/OllinOne/internal/notices"
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/pairing"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
@@ -157,6 +158,15 @@ func run(log *slog.Logger) error {
 	}
 
 	data := provisioner.New(dataCfg)
+	notify, err := notices.New(ctx, notices.Config{
+		CaddyHTTPS: cfg.CaddyHTTPS,
+		RootCA:     rootCA,
+		RetryMin:   cfg.NoticeRetryMin,
+		RetryMax:   time.Hour,
+	}, db, log)
+	if err != nil {
+		return err
+	}
 	apps, err = lifecycle.New(lifecycle.Config{
 		Instance:     cfg.Instance,
 		AppDomain:    cfg.AppDomain,
@@ -165,6 +175,7 @@ func run(log *slog.Logger) error {
 		StartTimeout: cfg.AppStartTimeout,
 		HubName:      cfg.HubName,
 		RemoteDomain: remoteDomain,
+		Notices:      notify,
 	}, db, shop, data, sec, rt, oidc, log)
 	if err != nil {
 		return err
@@ -199,6 +210,8 @@ func run(log *slog.Logger) error {
 		Pairing:             pairing.New(db, oidc, restricted, cfg.PairingCodeLifetime),
 		Shop:                shop,
 		Lifecycle:           apps,
+		Notices:             notify,
+		UserDeletionGrace:   cfg.UserDeletionGrace,
 		Alerts:              problems,
 		Backup:              backups,
 		AppUpdates:          appupdates.New(db, shop, apps, backups, data, log),
@@ -244,6 +257,10 @@ func run(log *slog.Logger) error {
 	coreUpdates := &updates.Watcher{Status: updateStatus, Alerts: problems, Log: log}
 	go coreUpdates.Run(ctx, cfg.CheckInterval)
 	go backups.Run(ctx, cfg.CheckInterval)
+	go notify.Run(ctx, cfg.CheckInterval, func(ctx context.Context) error {
+		_, err := users.EraseDue(ctx, notices.QueueDeletion)
+		return err
+	})
 	// Fetch the Sources now and every refresh interval, switching Apps
 	// the Official Source has promoted over to it.
 	go shop.Run(ctx, cfg.SourcesRefreshInterval, func(ctx context.Context) {

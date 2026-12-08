@@ -57,6 +57,8 @@ services:
       OLLINONE_BACKUP_STAGING_DIR: /var/lib/ollinone/backup
       OLLINONE_BACKUP_AT: ${OLLINONE_BACKUP_AT:-02:30}
       OLLINONE_BACKUP_MAX_AGE: ${OLLINONE_BACKUP_MAX_AGE:-24h}
+      OLLINONE_USER_DELETION_GRACE: ${OLLINONE_USER_DELETION_GRACE:-24h}
+      OLLINONE_NOTICE_RETRY_MIN: ${OLLINONE_NOTICE_RETRY_MIN:-30s}
       TZ: ${TZ:-}
     # The Hub owns the Docker engine: it alone starts App containers.
     group_add: ["${OLLINONE_DOCKER_GID:-999}"]

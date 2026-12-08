@@ -71,6 +71,8 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `OLLINONE_TUNNEL_CHECK_TIMEOUT` | `30s` | How long a new Cloudflare Tunnel may take to connect before the Hub gives up and saves nothing. |
 | `OLLINONE_BACKUP_AT` | `02:30` | Time of day (HH:MM, in `TZ`) of the nightly backup. |
 | `OLLINONE_BACKUP_MAX_AGE` | `24h` | How long the Hub may go without a successful backup before it raises an Alert. |
+| `OLLINONE_USER_DELETION_GRACE` | `24h` | How long an Admin may undo a User Deletion before the User is erased and every App is told to erase their data. Keep it at 24h on a real Hub; tests shorten it. |
+| `OLLINONE_NOTICE_RETRY_MIN` | `30s` | How long the Hub waits before sending an App a notice it did not acknowledge again; the wait doubles at each failure, up to an hour. |
 | `TZ` | *(UTC)* | The Hub's time zone, such as `America/Chicago`, for the nightly backup's time. |
 | `OLLINONE_CORE_DIR` | *(empty volume)* | Folder the Core installer leaves files in for the Hub, mounted read-only. If it holds `disk-recovery-key`, first-run setup adds that key to the Recovery Kit. A Core sets it to `/var/lib/ollinone/core`. |
 

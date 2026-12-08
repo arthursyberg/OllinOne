@@ -111,6 +111,13 @@ type config struct {
 	// OLLINONE_BACKUP_MAX_AGE: how long the Hub may go without a
 	// successful backup before it raises an Alert.
 	BackupMaxAge time.Duration
+	// OLLINONE_USER_DELETION_GRACE: how long an Admin may undo a User
+	// Deletion before the User is erased (24h unless a test shortens it).
+	UserDeletionGrace time.Duration
+	// OLLINONE_NOTICE_RETRY_MIN: how long the Hub waits before sending an
+	// App a notice it did not acknowledge again; the wait doubles at each
+	// failure, up to an hour.
+	NoticeRetryMin time.Duration
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -185,6 +192,16 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return c, errors.New("OLLINONE_BACKUP_MAX_AGE is not a duration such as 24h")
 	}
 	c.BackupMaxAge = maxAge
+	grace, err := time.ParseDuration(get("OLLINONE_USER_DELETION_GRACE", "24h"))
+	if err != nil || grace <= 0 {
+		return c, errors.New("OLLINONE_USER_DELETION_GRACE is not a duration such as 24h")
+	}
+	c.UserDeletionGrace = grace
+	retry, err := time.ParseDuration(get("OLLINONE_NOTICE_RETRY_MIN", "30s"))
+	if err != nil || retry <= 0 {
+		return c, errors.New("OLLINONE_NOTICE_RETRY_MIN is not a duration such as 30s")
+	}
+	c.NoticeRetryMin = retry
 	for _, h := range c.HubHosts {
 		if net.ParseIP(h) == nil {
 			c.HubName = h

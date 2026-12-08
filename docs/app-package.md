@@ -41,6 +41,7 @@ Every container receives these environment variables. In them, `<NAME>` is a nam
 | `OLLINONE_OIDC_ISSUER` | The Hub's OpenID Connect issuer, such as `https://hub.home.arpa/oidc` |
 | `OLLINONE_OIDC_CLIENT_ID`, `OLLINONE_OIDC_CLIENT_SECRET` | The App's client, registered at install |
 | `OLLINONE_HUB_CA` | The Hub's root certificate (PEM), which the App's server must trust to reach the issuer over HTTPS |
+| `OLLINONE_NOTICE_KEY` | The public key (Ed25519, base64) the Hub signs notices with; see [Notices](#notices-and-user-deletion) |
 | `OLLINONE_REDIS_<NAME>_URL` | A `redis://user:password@redis:6379/<n>` URL for the `redis` database named `<name>` |
 | `OLLINONE_REDIS_<NAME>_HOST`, `_PORT`, `_DATABASE`, `_USER`, `_PASSWORD` | The same connection details, one by one; `_DATABASE` is the database's number |
 | `OLLINONE_SECRET_<NAME>` | The secret named `<name>` in `needs.secrets`: 64 random hexadecimal digits |
@@ -111,6 +112,30 @@ An App may ship a phone app, its Sister App, declared under `sisterApp` with its
 5. To sign out, the Sister App revokes its refresh token at the issuer's revocation endpoint, which disconnects the phone.
 
 Restricting a User out of the App stops their phone's tokens at once, as it does the App's. The User sees their phones under "Your security", and they or an Admin may disconnect one; its tokens stop working at once. A User signing out of the App in a browser does not disconnect their phones. Uninstalling the App disconnects every phone connected to it.
+
+## Notices and User Deletion
+
+The Hub tells Apps about events in the Hub by notices, sent to the path the App declares as `notices.endpoint`. The only notice so far is User Deletion ([ADR 0007](adr/0007-user-deletion-is-broadcast-to-every-app.md)).
+
+When an Admin deletes a User, the User is signed out everywhere at once, including their phones, and the Hub stops vouching for them. An Admin may undo it for 24 hours. After that, the Hub sends every App a notice, and the App must erase everything of that User's, except items they shared with others, which stay, credited to "deleted user". Nothing in the notice is needed before then: the User simply cannot sign in.
+
+A notice is `POST https://<the App's address><notices.endpoint>` with a JSON body:
+
+```json
+{"id": "user.deleted/42", "type": "user.deleted", "app": "org.example.notes", "subject": "42",
+ "deletedAt": "2026-12-08T04:49:37Z", "sentAt": "2026-12-09T04:49:40Z"}
+```
+
+`subject` is the deleted User's `sub`, as the App knows them from sign-in. Before acting on a notice, the App must check that:
+
+- the `OllinOne-Signature` header is a valid Ed25519 signature (base64) of the exact request body, under the public key the App receives at install in `OLLINONE_NOTICE_KEY` (base64); and
+- `app` is the App's own id (its `OLLINONE_OIDC_CLIENT_ID`).
+
+Answer `2xx` once the User is erased; anything else, or no answer, and the Hub tries again later, waiting longer each time, until the App confirms. Admins see which Apps have confirmed each deletion. Answer `2xx` to a notice `type` you do not know, so the Hub stops sending it.
+
+The same notice can arrive more than once: after a lost answer, and whenever the App's App Data is restored from a backup, which may predate the deletion. Erasing a User who is already gone must succeed. An App that is Uninstalled when a User is erased gets the notice when it is installed again, before the Hub marks it running.
+
+The fixture App's [`notices.go`](../test/fixtures/apps/notes/notices.go) is a complete example.
 
 ## Address and sandbox
 

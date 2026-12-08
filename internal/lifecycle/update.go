@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"gopkg.in/yaml.v3"
 
+	"github.com/arthursyberg/OllinOne/internal/notices"
 	"github.com/arthursyberg/OllinOne/pkg/apppackage"
 )
 
@@ -134,6 +135,10 @@ func (l *Lifecycle) Replace(ctx context.Context, appID string, m *apppackage.Man
 		errs = append(errs, err)
 	}
 	errs = append(errs, l.setStopped(ctx, appID, a.stopped))
+	if while != nil {
+		// A restore may bring back data of Users deleted since.
+		errs = append(errs, l.replay(ctx, appID))
+	}
 	return true, errors.Join(errs...)
 }
 
@@ -163,14 +168,17 @@ func (l *Lifecycle) swap(ctx context.Context, a installedApp, m *apppackage.Mani
 		"OLLINONE_OIDC_CLIENT_SECRET="+creds.ClientSecret,
 		"OLLINONE_HUB_CA="+l.rootCAPEM(),
 	)
+	if l.cfg.Notices != nil {
+		env = append(env, notices.KeyEnv+"="+l.cfg.Notices.PublicKey())
+	}
 
 	if err := l.docker.removeApp(ctx, m.ID); err != nil {
 		return err
 	}
 	upstream := net.JoinHostPort(l.docker.containerName(m.ID, webImage(m).Name), fmt.Sprint(m.Web.Port))
 	if _, err := l.db.Exec(ctx, `UPDATE apps SET version = $2, name = $3, host = $4, upstream = $5,
-		health_check = $6, sister_app = $7, manifest = $8 WHERE id = $1`,
-		m.ID, m.Version, m.Name, host, upstream, m.Web.HealthCheck, m.SisterApp, manifest); err != nil {
+		health_check = $6, sister_app = $7, notice_endpoint = $8, manifest = $9 WHERE id = $1`,
+		m.ID, m.Version, m.Name, host, upstream, m.Web.HealthCheck, m.SisterApp, m.Notices.Endpoint, manifest); err != nil {
 		return err
 	}
 	createErr := l.docker.createApp(ctx, m, env, data.Volumes, l.caddyAliases())

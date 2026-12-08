@@ -30,6 +30,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/secrets"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/store"
+	"github.com/arthursyberg/OllinOne/internal/trust"
 	"github.com/arthursyberg/OllinOne/internal/updates"
 	"github.com/arthursyberg/OllinOne/web"
 )
@@ -125,11 +126,16 @@ func run(log *slog.Logger) error {
 	}
 	defer apps.Close()
 
+	trustGuide, err := trust.Handler(ca.CertPEM)
+	if err != nil {
+		return err
+	}
 	problems := alerts.New(db)
 	var caddyConfigured atomic.Bool
 	updateStatus := updates.Reader{Path: cfg.UpdateStatusFile}
 	handler := api.New(api.Deps{
 		Web:                 web.Dist(),
+		Trust:               trustGuide,
 		Identity:            identity.New(db),
 		Shop:                shop,
 		Lifecycle:           apps,

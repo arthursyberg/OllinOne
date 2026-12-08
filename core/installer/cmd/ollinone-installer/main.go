@@ -97,8 +97,10 @@ func install(console *installer.Console, answersPath string) (unattended bool, e
 	if err != nil {
 		return unattended, err
 	}
-	done(out, a, res)
+	// The marker goes out before the closing screen: the serial console
+	// is slow, and output still queued when the machine powers off is lost.
 	fmt.Fprintf(serial(), "OLLINONE-INSTALL-OK %s\n", res.URL)
+	done(out, a, res)
 
 	if unattended {
 		exec.Command("systemctl", string(a.Finish)).Run()
@@ -112,9 +114,15 @@ func install(console *installer.Console, answersPath string) (unattended bool, e
 
 func done(out io.Writer, a installer.Answers, res installer.Result) {
 	fmt.Fprintf(out, "\nOllinOne is installed.\n\n")
-	fmt.Fprintf(out, "After the restart, open the Hub from a phone or laptop on your home network:\n\n")
+	// The guide is served over plain HTTP, so a device can trust the Hub's
+	// certificate authority before its first HTTPS visit warns about it.
+	guide := "http://" + res.Address + "/trust"
+	fmt.Fprintf(out, "After the restart, the Hub is at:\n\n")
 	fmt.Fprintf(out, "    %s\n    https://%s.local\n\n", res.URL, a.Hostname)
-	if qr, err := installer.QRText(res.URL); err == nil {
+	fmt.Fprintf(out, "On each phone or laptop, first open this page (or scan the code). It sets the\n")
+	fmt.Fprintf(out, "device up to trust the Hub, so browsers show no warning, then takes you to it:\n\n")
+	fmt.Fprintf(out, "    %s\n\n", guide)
+	if qr, err := installer.QRText(guide); err == nil {
 		fmt.Fprint(out, indent(qr, "    "))
 	}
 	fmt.Fprintf(out, "\nThe Hub's first-run setup will give you a Recovery Kit holding the disk's\n")

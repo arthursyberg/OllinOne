@@ -1,0 +1,148 @@
+// Command ollinone-installer runs on the OllinOne thumbstick and turns the
+// machine it booted into an OllinOne Core.
+//
+// It asks its questions on the terminal, unless it finds an answer file: one
+// given with -answers, or one passed by QEMU as the firmware config item
+// opt/ollinone/answers (used by the end-to-end test).
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+
+	"github.com/arthursyberg/ollinone/core/installer"
+)
+
+const (
+	fwCfgAnswers = "/sys/firmware/qemu_fw_cfg/by_name/opt/ollinone/answers/raw"
+	logPath      = "/run/ollinone-install.log"
+)
+
+func main() {
+	answersPath := flag.String("answers", "", "install unattended from this answer file")
+	flag.Parse()
+
+	console := installer.TerminalConsole(os.Stdin)
+	for {
+		unattended, err := install(console, *answersPath)
+		if err == nil {
+			return
+		}
+		console.Printf("\nThe installation did not finish: %s\n", err)
+		if errors.Is(err, installer.ErrCancelled) {
+			console.Printf("Nothing has been changed.\n")
+		} else {
+			console.Printf("The details are in %s (open a shell on the second screen with Ctrl+Alt+F2).\n", logPath)
+		}
+		if unattended {
+			// The test harness watches the serial port for this line.
+			fmt.Fprintf(serial(), "OLLINONE-INSTALL-FAILED: %s\n", err)
+			exec.Command("systemctl", "poweroff").Run()
+			return
+		}
+		console.Printf("Press Enter to start again.")
+		fmt.Scanln()
+	}
+}
+
+func install(console *installer.Console, answersPath string) (unattended bool, err error) {
+	m, err := installer.Probe()
+	if err != nil {
+		return false, err
+	}
+	var a installer.Answers
+	if answers := findAnswerFile(answersPath); answers != "" {
+		unattended = true
+		f, err := os.Open(answers)
+		if err != nil {
+			return true, err
+		}
+		a, err = installer.ParseAnswerFile(f, m)
+		f.Close()
+		if err != nil {
+			return true, err
+		}
+		console.Printf("Installing unattended from %s.\n", answers)
+	} else if a, err = installer.Ask(console, m); err != nil {
+		return false, err
+	}
+
+	out := io.Writer(os.Stdout)
+	if a.SerialLog {
+		out = io.MultiWriter(os.Stdout, serial())
+	}
+	log, err := os.Create(logPath)
+	if err != nil {
+		return unattended, err
+	}
+	defer log.Close()
+	in := &installer.Installer{
+		Answers: a,
+		Machine: m,
+		Say:     func(format string, args ...any) { fmt.Fprintf(out, format, args...) },
+		Log:     log,
+	}
+	fmt.Fprintf(out, "\nInstalling OllinOne. Do not turn the machine off.\n\n")
+	res, err := in.Run()
+	if err != nil {
+		return unattended, err
+	}
+	done(out, a, res)
+	fmt.Fprintf(serial(), "OLLINONE-INSTALL-OK %s\n", res.URL)
+
+	if unattended {
+		exec.Command("systemctl", string(a.Finish)).Run()
+		return true, nil
+	}
+	console.Printf("\nRemove the thumbstick, then press Enter to restart into OllinOne.")
+	fmt.Scanln()
+	exec.Command("systemctl", "reboot").Run()
+	return false, nil
+}
+
+func done(out io.Writer, a installer.Answers, res installer.Result) {
+	fmt.Fprintf(out, "\nOllinOne is installed.\n\n")
+	fmt.Fprintf(out, "After the restart, open the Hub from a phone or laptop on your home network:\n\n")
+	fmt.Fprintf(out, "    %s\n    https://%s.local\n\n", res.URL, a.Hostname)
+	if qr, err := installer.QRText(res.URL); err == nil {
+		fmt.Fprint(out, indent(qr, "    "))
+	}
+	fmt.Fprintf(out, "\nThe Hub's first-run setup will give you a Recovery Kit holding the disk's\n")
+	fmt.Fprintf(out, "recovery key. Keep it somewhere safe, outside this machine.\n")
+}
+
+func findAnswerFile(flagPath string) string {
+	if flagPath != "" {
+		return flagPath
+	}
+	exec.Command("modprobe", "qemu_fw_cfg").Run()
+	if _, err := os.Stat(fwCfgAnswers); err == nil {
+		return fwCfgAnswers
+	}
+	return ""
+}
+
+// serial is the first serial port, or io.Discard when there is none.
+func serial() io.Writer {
+	f, err := os.OpenFile("/dev/ttyS0", os.O_WRONLY|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return io.Discard
+	}
+	return f
+}
+
+func indent(s, prefix string) string {
+	lines := strings.SplitAfter(s, "\n")
+	for i, l := range lines {
+		if l != "" {
+			lines[i] = prefix + l
+		}
+	}
+	return strings.Join(lines, "")
+}

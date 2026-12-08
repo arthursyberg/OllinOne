@@ -1,0 +1,24 @@
+# The live system on the thumbstick that runs the installer.
+linux-image-amd64
+firmware-linux-free
+live-boot
+initramfs-tools
+systemd-sysv
+systemd-resolved
+udev
+kmod
+iproute2
+cryptsetup
+systemd-cryptsetup
+tpm2-tools
+gdisk
+parted
+dosfstools
+e2fsprogs
+util-linux
+tar
+zstd
+ca-certificates
+docker.io
+docker-compose
+less

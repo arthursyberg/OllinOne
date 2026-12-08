@@ -1,0 +1,97 @@
+name: Core installer
+
+on:
+  pull_request:
+    paths:
+      - "core/**"
+      - ".github/workflows/core-installer.yml"
+  push:
+    branches: [main]
+    paths:
+      - "core/**"
+      - ".github/workflows/core-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: Installer tests
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: core/installer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/installer/go.mod
+          cache-dependency-path: core/installer/go.sum
+      - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test ./...
+
+  image:
+    name: Build image (${{ matrix.build }})
+    needs: installer
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        # Two independent builds, compared below, prove the build is reproducible.
+        build: [a, b]
+    outputs:
+      sha-a: ${{ steps.sha.outputs.sha-a }}
+      sha-b: ${{ steps.sha.outputs.sha-b }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: core/image/build-in-docker.sh "$PWD/out" core/test/e2e/platform-fixture/compose.yaml
+      - id: sha
+        run: echo "sha-${{ matrix.build }}=$(cut -d' ' -f1 out/ollinone-installer.iso.sha256)" >>"$GITHUB_OUTPUT"
+      - if: matrix.build == 'a'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollinone-installer
+          path: out/
+          retention-days: 7
+
+  reproducible:
+    name: Image is reproducible
+    needs: image
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo "a: ${{ needs.image.outputs.sha-a }}"
+          echo "b: ${{ needs.image.outputs.sha-b }}"
+          test -n "${{ needs.image.outputs.sha-a }}"
+          test "${{ needs.image.outputs.sha-a }}" = "${{ needs.image.outputs.sha-b }}"
+
+  e2e:
+    name: End-to-end install in QEMU with a virtual TPM
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ollinone-installer
+          path: out/
+      - name: Install QEMU, OVMF and swtpm
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools cryptsetup-bin e2fsprogs curl
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install, boot and reboot
+        run: sudo WORK="$RUNNER_TEMP/e2e" core/test/e2e/run.sh out/ollinone-installer.iso
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs
+          path: ${{ runner.temp }}/e2e/*.log
+          if-no-files-found: ignore

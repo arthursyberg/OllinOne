@@ -358,3 +358,27 @@ func TestAPairingCodeWorksOnlyWhileFresh(t *testing.T) {
 	// A new code works.
 	wantStatus(t, "refreshing", pair(t, hub, bo, notesID, "Bo's phone").refresh(), http.StatusOK)
 }
+
+func TestAUserRestrictedOutOfAnAppCannotUseItOnTheirPhone(t *testing.T) {
+	t.Parallel()
+	hub, admin := pairingHub(t, nil)
+	bo := invite(t, hub, admin, "bo", "bo's long password")
+	phone := pair(t, hub, bo, notesID, "Bo's phone")
+	wantStatus(t, "refreshing", phone.refresh(), http.StatusOK)
+	shown := connectPhone(t, bo, notesID)
+
+	// Restricted out, Bo's phone stops working at once, the code already
+	// shown no longer pairs, and no new one is given.
+	restrict(t, admin, restriction{Restricted: true, Users: []string{"ana"}})
+	if r := phone.callApp("https://notes." + harness.DefaultHost); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("the App accepts a restricted User's phone: %s %s", r.Status, r.Body)
+	}
+	if r := phone.refresh(); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a restricted User's phone refreshing: %s %s", r.Status, r.Body)
+	}
+	if _, r := scan(t, hub, shown.URI, "Bo's other phone"); r.StatusCode != http.StatusForbidden || errorCode(t, r) != "app_not_allowed" {
+		t.Fatalf("pairing with a code shown before the restriction: %s %s", r.Status, r.Body)
+	}
+	wantError(t, "connecting a phone while restricted", bo.Post("/api/v1/apps/"+notesID+"/pairing", nil),
+		http.StatusForbidden, "app_not_allowed")
+}

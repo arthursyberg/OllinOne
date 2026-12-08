@@ -128,6 +128,8 @@ func (s *server) pairingError(w http.ResponseWriter, r *http.Request, err error)
 		writeError(w, http.StatusNotFound, "no_sister_app", "this App is not installed or has no phone app")
 	case errors.Is(err, pairing.ErrCodeInvalid):
 		writeError(w, http.StatusGone, "pairing_code_invalid", err.Error())
+	case errors.Is(err, pairing.ErrNotAllowed):
+		writeError(w, http.StatusForbidden, "app_not_allowed", err.Error())
 	case errors.Is(err, pairing.ErrBadDeviceName):
 		writeError(w, http.StatusUnprocessableEntity, "bad_device_name", err.Error())
 	case errors.Is(err, pairing.ErrNotFound):

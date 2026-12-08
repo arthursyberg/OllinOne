@@ -36,6 +36,8 @@ var (
 	ErrCodeInvalid = errors.New("this pairing code has expired or was already used; make a new one on the Hub")
 	// ErrBadDeviceName means the Sister App gave no usable device name.
 	ErrBadDeviceName = errors.New("the phone must give a name of 1 to 100 characters")
+	// ErrNotAllowed means the User is restricted out of the App.
+	ErrNotAllowed = errors.New("you may not use this App; ask an Admin")
 	// ErrNotFound means no such User or device.
 	ErrNotFound = errors.New("pairing: no such User or device")
 )
@@ -55,18 +57,35 @@ type Tokens interface {
 	IssuePhoneToken(ctx context.Context, tx pgx.Tx, appID string, userID, deviceID int64) (string, error)
 }
 
+// Restrictions say whether a User may use an App (see
+// internal/restrictions).
+type Restrictions interface {
+	Allowed(ctx context.Context, appID string, userID int64) (bool, error)
+}
+
 // Pairing issues Pairing codes, trades them for tokens and keeps the list
 // of connected devices.
 type Pairing struct {
 	db           *pgxpool.Pool
 	tokens       Tokens
+	restrictions Restrictions
 	codeLifetime time.Duration
 }
 
 // New returns Pairing over the Hub's database, whose codes work for
-// codeLifetime (five minutes on a real Hub).
-func New(db *pgxpool.Pool, tokens Tokens, codeLifetime time.Duration) *Pairing {
-	return &Pairing{db: db, tokens: tokens, codeLifetime: codeLifetime}
+// codeLifetime (five minutes on a real Hub). A User restricted out of an
+// App cannot pair a phone with it; one restricted out later keeps the
+// device listed, but the Provider refuses its tokens.
+func New(db *pgxpool.Pool, tokens Tokens, restrictions Restrictions, codeLifetime time.Duration) *Pairing {
+	return &Pairing{db: db, tokens: tokens, restrictions: restrictions, codeLifetime: codeLifetime}
+}
+
+func (p *Pairing) allowed(ctx context.Context, appID string, userID int64) error {
+	ok, err := p.restrictions.Allowed(ctx, appID, userID)
+	if err == nil && !ok {
+		return ErrNotAllowed
+	}
+	return err
 }
 
 // Code is a one-time Pairing code for the QR code the Hub shows.
@@ -88,6 +107,9 @@ func (c Code) URI() string {
 // Start issues a Pairing code for userID and appID, replacing any code the
 // User still had for the App.
 func (p *Pairing) Start(ctx context.Context, userID int64, appID string) (Code, error) {
+	if err := p.allowed(ctx, appID, userID); err != nil {
+		return Code{}, err
+	}
 	code := newSecret()
 	c := Code{Code: code, AppID: appID, Hub: p.tokens.HubURL()}
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
@@ -139,15 +161,29 @@ func (p *Pairing) Exchange(ctx context.Context, code, deviceName string) (Paired
 	var c Paired
 	var userID int64
 	var live bool
+	var refused error
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
-		// The code is used up whether it still works or not: an expired
-		// one commits its own removal.
+		// The code is used up whether it works or not: a refused one
+		// commits its own removal.
 		err := tx.QueryRow(ctx, `DELETE FROM pairing_codes WHERE code_hash = $1
 			RETURNING user_id, app_id, expires_at > now()`, hash(code)).Scan(&userID, &c.AppID, &live)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrCodeInvalid
 		}
-		if err != nil || !live {
+		if err != nil {
+			return err
+		}
+		if !live {
+			refused = ErrCodeInvalid
+			return nil
+		}
+		// An Admin may have restricted the User out since the code was
+		// shown.
+		if err := p.allowed(ctx, c.AppID, userID); err != nil {
+			if errors.Is(err, ErrNotAllowed) {
+				refused = err
+				return nil
+			}
 			return err
 		}
 		err = tx.QueryRow(ctx, `INSERT INTO devices (user_id, app_id, name)
@@ -166,8 +202,8 @@ func (p *Pairing) Exchange(ctx context.Context, code, deviceName string) (Paired
 	if err != nil {
 		return Paired{}, err
 	}
-	if !live {
-		return Paired{}, ErrCodeInvalid
+	if refused != nil {
+		return Paired{}, refused
 	}
 	c.Issuer = p.tokens.Issuer()
 	c.ClientID = p.tokens.PhoneClientID(c.AppID)

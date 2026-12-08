@@ -3,6 +3,48 @@
 export interface User {
   username: string;
   role: "admin" | "user";
+  secondFactor: boolean;
+}
+
+export interface UserInfo extends User {
+  createdAt: string;
+  lastSignInAt: string | null;
+}
+
+export interface Link {
+  id?: number;
+  token: string;
+  url: string;
+  expiresAt: string;
+}
+
+export interface Invite {
+  id: number;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface SessionInfo {
+  id: number;
+  current: boolean;
+  device: string;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+export interface SignInRequest {
+  username: string;
+  password: string;
+  code?: string;
+  recoveryCode?: string;
+}
+
+export interface SignedIn {
+  user: User;
+  // Present when the Recovery Kit's emergency code was used: its
+  // replacement, shown only once.
+  recoveryKit?: { recoveryCode: string };
 }
 
 export interface SetupStatus {
@@ -43,12 +85,33 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   setupStatus: () => call<SetupStatus>("GET", "/setup"),
-  startSetup: (username: string, password: string) =>
-    call<SetupStarted>("POST", "/setup", { username, password }),
+  startSetup: (username: string, password: string) => call<SetupStarted>("POST", "/setup", { username, password }),
   completeSetup: (setupToken: string, recoveryCode: string) =>
     call<{ user: User }>("POST", "/setup/complete", { setupToken, recoveryCode }),
   session: () => call<{ user: User }>("GET", "/session"),
-  signIn: (username: string, password: string) =>
-    call<{ user: User }>("POST", "/session", { username, password }),
+  signIn: (req: SignInRequest) => call<SignedIn>("POST", "/session", req),
   signOut: () => call<void>("DELETE", "/session"),
+
+  join: (token: string, username: string, password: string) =>
+    call<{ user: User }>("POST", "/join", { token, username, password }),
+  completePasswordReset: (token: string, password: string) =>
+    call<void>("POST", "/password-reset", { token, password }),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    call<void>("PUT", "/me/password", { currentPassword, newPassword }),
+  startSecondFactor: () => call<{ secret: string; uri: string }>("POST", "/me/second-factor"),
+  confirmSecondFactor: (code: string) => call<void>("POST", "/me/second-factor/confirm", { code }),
+  turnOffSecondFactor: (code: string) => call<void>("DELETE", "/me/second-factor", { code }),
+  sessions: () => call<{ sessions: SessionInfo[] }>("GET", "/me/sessions"),
+  revokeSession: (id: number) => call<void>("DELETE", `/me/sessions/${id}`),
+
+  users: () => call<{ users: UserInfo[] }>("GET", "/users"),
+  setRole: (username: string, role: "admin" | "user") =>
+    call<UserInfo>("PUT", `/users/${encodeURIComponent(username)}/role`, { role }),
+  createPasswordReset: (username: string) =>
+    call<Link>("POST", `/users/${encodeURIComponent(username)}/password-reset`),
+  resetSecondFactor: (username: string) => call<void>("DELETE", `/users/${encodeURIComponent(username)}/second-factor`),
+  invites: () => call<{ invites: Invite[] }>("GET", "/invites"),
+  createInvite: () => call<Link>("POST", "/invites"),
+  revokeInvite: (id: number) => call<void>("DELETE", `/invites/${id}`),
 };

@@ -102,8 +102,9 @@ func TestFirstRunSetupCreatesTheFirstAdminAndRecoveryKit(t *testing.T) {
 
 type sessionInfo struct {
 	User struct {
-		Username string `json:"username"`
-		Role     string `json:"role"`
+		Username     string `json:"username"`
+		Role         string `json:"role"`
+		SecondFactor bool   `json:"secondFactor"`
 	} `json:"user"`
 }
 

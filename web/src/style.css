@@ -16,3 +16,15 @@ button { font: inherit; padding: 0.5rem 1rem; cursor: pointer; }
   .kit, .kit * { visibility: visible; }
   .kit { position: absolute; top: 0; left: 0; right: 0; }
 }
+nav { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+nav .current { font-weight: bold; }
+main:has(table) { max-width: 56rem; }
+table { border-collapse: collapse; width: 100%; margin-bottom: 1rem; }
+th, td { text-align: left; padding: 0.4rem; border-bottom: 1px solid #d5d8de; vertical-align: top; }
+td button { margin: 0 0.25rem 0.25rem 0; padding: 0.25rem 0.5rem; }
+.list { list-style: none; padding: 0; }
+.list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.4rem 0; border-bottom: 1px solid #d5d8de; }
+.notice { background: #fff8e1; border: 1px solid #e0c46c; padding: 0.75rem; margin: 1rem 0; }
+.notice input { margin-bottom: 0.5rem; }
+.qr { width: 12rem; height: 12rem; display: block; margin: 1rem 0; }
+button.link { background: none; border: none; padding: 0; color: #1a55b0; text-decoration: underline; }

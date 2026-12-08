@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -68,10 +69,25 @@ func (c *Client) DoURL(method, url string, body any) *Response {
 	return c.do(method, url, body, nil)
 }
 
+// DoURLWithHeaders is DoURL with extra request headers.
+func (c *Client) DoURLWithHeaders(method, url string, body any, header http.Header) *Response {
+	c.t.Helper()
+	return c.do(method, url, body, header)
+}
+
 // DoWithHeaders is Do with extra request headers.
 func (c *Client) DoWithHeaders(method, path string, body any, header http.Header) *Response {
 	c.t.Helper()
 	return c.do(method, c.hub.URL+path, body, header)
+}
+
+// PostForm posts form to an absolute URL as
+// application/x-www-form-urlencoded, the way OAuth clients call a token
+// endpoint.
+func (c *Client) PostForm(rawURL string, form url.Values) *Response {
+	c.t.Helper()
+	header := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}
+	return c.send(http.MethodPost, rawURL, strings.NewReader(form.Encode()), header)
 }
 
 func (c *Client) do(method, url string, body any, header http.Header) *Response {
@@ -83,16 +99,23 @@ func (c *Client) do(method, url string, body any, header http.Header) *Response 
 			c.t.Fatalf("encoding body: %v", err)
 		}
 		reader = bytes.NewReader(b)
+		header = header.Clone()
+		if header == nil {
+			header = http.Header{}
+		}
+		header.Set("Content-Type", "application/json")
 	}
+	return c.send(method, url, reader, header)
+}
+
+func (c *Client) send(method, url string, reader io.Reader, header http.Header) *Response {
+	c.t.Helper()
 	req, err := http.NewRequest(method, url, reader)
 	if err != nil {
 		c.t.Fatalf("new request: %v", err)
 	}
 	for k, v := range header {
 		req.Header[k] = v
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

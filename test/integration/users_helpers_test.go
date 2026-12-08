@@ -37,8 +37,16 @@ func newAuthenticator(t *testing.T, secret string) *authenticator {
 }
 
 func (a *authenticator) code() string {
-	now := time.Now().Unix() / totpPeriod
-	step := max(a.last+1, now-1)
+	t := time.Now().Unix()
+	now := t / totpPeriod
+	// The Hub accepts the previous step too, so start there to have codes
+	// to spare; but not in a step's last seconds, when the previous step
+	// may have expired by the time the Hub checks the code.
+	oldest := now - 1
+	if t%totpPeriod >= totpPeriod-5 {
+		oldest = now
+	}
+	step := max(a.last+1, oldest)
 	for step > now+1 {
 		time.Sleep(time.Second)
 		now = time.Now().Unix() / totpPeriod

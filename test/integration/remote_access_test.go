@@ -102,7 +102,7 @@ func signInAppRemotely(t *testing.T, hub *harness.Hub, username, password string
 
 func TestAdminTurnsRemoteAccessOnAndOff(t *testing.T) {
 	t.Parallel()
-	source := harness.FixtureSource(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK})
+	source := harness.FixtureSource(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: withSisterApp})
 	hub := harness.Start(t, harness.WithOfficialSource(source),
 		harness.WithEnv("OLLINONE_CLOUDFLARED_IMAGE", harness.CloudflaredStub(t)),
 		harness.WithEnv("OLLINONE_TUNNEL_CHECK_TIMEOUT", "5s"))
@@ -208,6 +208,10 @@ func wantRemoteOn(t *testing.T, hub *harness.Hub, admin, app *harness.Client) {
 	if apps := installedAppsWithRemote(t, admin); len(apps) != 1 || apps[0].RemoteURL != remoteNotesURL {
 		t.Fatalf("installed Apps with remote access on = %+v", apps)
 	}
+	// A phone connected now gets the address that works away from home.
+	if c := connectPhone(t, admin, notesID); c.Hub != remoteHubURL {
+		t.Fatalf("Pairing with remote access on hands phones %q, want %q", c.Hub, remoteHubURL)
+	}
 	var discovery struct{ Issuer string }
 	app.DoURL(http.MethodGet, remoteHubURL+"/oidc/.well-known/openid-configuration", nil).JSON(t, &discovery)
 	if discovery.Issuer != remoteHubURL+"/oidc" {
@@ -238,6 +242,9 @@ func wantRemoteOff(t *testing.T, hub *harness.Hub, admin, app *harness.Client) {
 	}
 	if apps := installedAppsWithRemote(t, admin); len(apps) != 1 || apps[0].RemoteURL != "" {
 		t.Fatalf("installed Apps with remote access off = %+v", apps)
+	}
+	if c := connectPhone(t, admin, notesID); c.Hub != hub.URL {
+		t.Fatalf("Pairing with remote access off hands phones %q, want %q", c.Hub, hub.URL)
 	}
 	if throughTunnel(t, hub, "notes."+remoteDomain, "/healthz") != "" {
 		t.Fatal("Caddy still serves the tunnel after remote access went off")

@@ -88,6 +88,9 @@ type App struct {
 	Source  sources.Name
 	// URL is the App's own address.
 	URL string
+	// SisterApp is the phone app its package declares, connected by
+	// Pairing, or nil.
+	SisterApp *apppackage.SisterApp
 	// RemoteURL is the App's address under the Admin's own domain while
 	// remote access is on, and empty otherwise.
 	RemoteURL string
@@ -254,8 +257,9 @@ func (in *install) run(ctx context.Context) (App, error) {
 	web := webImage(m)
 	upstream := net.JoinHostPort(l.docker.containerName(m.ID, web.Name), fmt.Sprint(m.Web.Port))
 
-	_, err := l.db.Exec(ctx, `INSERT INTO apps (id, source, version, name, host, upstream, health_check, state)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, 'installing')`, m.ID, in.source, m.Version, m.Name, host, upstream, m.Web.HealthCheck)
+	_, err := l.db.Exec(ctx, `INSERT INTO apps (id, source, version, name, host, upstream, health_check, sister_app, state)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'installing')`,
+		m.ID, in.source, m.Version, m.Name, host, upstream, m.Web.HealthCheck, m.SisterApp)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -336,7 +340,7 @@ func (in *install) run(ctx context.Context) (App, error) {
 	if err != nil {
 		return App{}, err
 	}
-	return l.withRemoteURL(App{ID: m.ID, Name: m.Name, Version: m.Version, Source: in.source, URL: "https://" + host}, host), nil
+	return l.withRemoteURL(App{ID: m.ID, Name: m.Name, Version: m.Version, Source: in.source, URL: "https://" + host, SisterApp: m.SisterApp}, host), nil
 }
 
 // saveSettings records the App's settings, sealing those of type secret.

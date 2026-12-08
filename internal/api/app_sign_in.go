@@ -13,6 +13,9 @@ import (
 // User in at the Hub if need be, then calls this endpoint, whose answer
 // says where to send the browser: back through the Provider to the App.
 //
+// Only the browser that started the sign-in may approve it: the Provider
+// gave that browser a cookie, sent only to this endpoint.
+//
 // The step runs as a same-origin API call, not as a cookie read on the
 // redirect itself, because the Hub's session cookie is SameSite=Strict and
 // browsers withhold it on a redirect chain that an App's page started.
@@ -27,7 +30,11 @@ func (s *server) appSignIn(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	next, err := s.OIDC.Approve(r.Context(), in.Request, currentUser(r))
+	var binding string
+	if c, err := r.Cookie(oidcprovider.BindingCookie(in.Request)); err == nil {
+		binding = c.Value
+	}
+	next, err := s.OIDC.Approve(r.Context(), in.Request, binding, currentUser(r))
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, map[string]string{"redirect": next})

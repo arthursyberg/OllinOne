@@ -29,16 +29,15 @@ func (c *client) ResponseTypes() []oidc.ResponseType {
 func (c *client) GrantTypes() []oidc.GrantType {
 	return []oidc.GrantType{oidc.GrantTypeCode, oidc.GrantTypeRefreshToken}
 }
-func (c *client) LoginURL(id string) string           { return c.loginURL + url.QueryEscape(id) }
-func (c *client) AccessTokenType() op.AccessTokenType { return op.AccessTokenTypeBearer }
-func (c *client) IDTokenLifetime() time.Duration      { return idTokenLifetime }
-func (c *client) DevMode() bool                       { return false }
-func (c *client) RestrictAdditionalIdTokenScopes() func([]string) []string {
-	return func(s []string) []string { return s }
-}
-func (c *client) RestrictAdditionalAccessTokenScopes() func([]string) []string {
-	return func(s []string) []string { return s }
-}
+func (c *client) LoginURL(id string) string                                    { return c.loginURL + url.QueryEscape(id) }
+func (c *client) AccessTokenType() op.AccessTokenType                          { return op.AccessTokenTypeBearer }
+func (c *client) IDTokenLifetime() time.Duration                               { return idTokenLifetime }
+func (c *client) DevMode() bool                                                { return false }
+func (c *client) RestrictAdditionalIdTokenScopes() func([]string) []string     { return allScopes }
+func (c *client) RestrictAdditionalAccessTokenScopes() func([]string) []string { return allScopes }
+
+// allScopes keeps every scope: clients get only the standard ones anyway.
+func allScopes(s []string) []string          { return s }
 func (c *client) IsScopeAllowed(string) bool { return false }
 
 // IDTokenUserinfoClaimsAssertion puts the profile claims (the username)

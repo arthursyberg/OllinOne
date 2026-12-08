@@ -13,21 +13,21 @@ CREATE TABLE oidc_keys (
     created_at       timestamptz NOT NULL DEFAULT now()
 );
 
--- One client per installed App, registered at install. It belongs to the
--- App's installation, not its App Data: removing the App's record removes
--- the client and every token issued to it. Secrets are kept only as
--- SHA-256 hashes.
+-- One client per installed App, registered at install; its id is the
+-- App's id. It belongs to the App's installation, not its App Data:
+-- removing the App's record removes the client and every token issued to
+-- it. Secrets are kept only as SHA-256 hashes.
 CREATE TABLE oidc_clients (
-    id             text PRIMARY KEY,
-    app_id         text NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+    id             text PRIMARY KEY REFERENCES apps (id) ON DELETE CASCADE,
     secret_hash    bytea NOT NULL,
     redirect_uris  text[] NOT NULL,
     created_at     timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX oidc_clients_app_id ON oidc_clients (app_id);
 
 -- A sign-in an App asked for, waiting for the User to be known (user_id)
 -- and then for the App to exchange its code (stored as a hash).
+-- browser_hash binds it to the browser that started it: only that browser
+-- may approve it, so a sign-in link cannot be handed to someone else.
 CREATE TABLE oidc_auth_requests (
     id              text PRIMARY KEY,
     client_id       text NOT NULL REFERENCES oidc_clients (id) ON DELETE CASCADE,
@@ -37,6 +37,7 @@ CREATE TABLE oidc_auth_requests (
     nonce           text NOT NULL,
     response_mode   text NOT NULL,
     code_challenge  text NOT NULL,
+    browser_hash    bytea,
     user_id         bigint REFERENCES users (id) ON DELETE CASCADE,
     auth_time       timestamptz,
     code_hash       bytea UNIQUE,

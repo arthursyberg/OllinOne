@@ -29,11 +29,11 @@ const postgresAlias = "postgres"
 type engine struct {
 	cli      *client.Client
 	instance string
-	// hubHost is the Hub's name, given to Caddy on every App's network.
-	hubHost string
+	// hubName is the Hub's name, given to Caddy on every App's network.
+	hubName string
 }
 
-func newEngine(instance, hubHost string) (*engine, error) {
+func newEngine(instance, hubName string) (*engine, error) {
 	if instance == "" {
 		return nil, errors.New("lifecycle: the platform's instance name is not set")
 	}
@@ -41,7 +41,7 @@ func newEngine(instance, hubHost string) (*engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("lifecycle: docker: %w", err)
 	}
-	return &engine{cli: cli, instance: instance, hubHost: hubHost}, nil
+	return &engine{cli: cli, instance: instance, hubName: hubName}, nil
 }
 
 func (e *engine) Close() error { return e.cli.Close() }
@@ -119,8 +119,8 @@ func (e *engine) createApp(ctx context.Context, m *apppackage.Manifest, env []st
 	// On the App's network Caddy answers to the Hub's name, so the App's
 	// server reaches the Hub's OIDC endpoints the way browsers do.
 	var caddyAliases []string
-	if e.hubHost != "" && net.ParseIP(e.hubHost) == nil {
-		caddyAliases = []string{e.hubHost}
+	if e.hubName != "" && net.ParseIP(e.hubName) == nil {
+		caddyAliases = []string{e.hubName}
 	}
 	if _, err := e.cli.NetworkConnect(ctx, nw.ID, client.NetworkConnectOptions{
 		Container:      caddy,

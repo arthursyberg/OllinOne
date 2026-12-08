@@ -56,17 +56,17 @@ type Config struct {
 	// StartTimeout bounds how long a new App may take to answer its
 	// health check.
 	StartTimeout time.Duration
-	// HubHost is the name Apps reach the Hub by, the host of the OIDC
+	// HubName is the name Apps reach the Hub by, the host of the OIDC
 	// issuer. On each App's network it names Caddy, so an App's server
 	// reaches the Hub through the front door like a browser does.
-	HubHost string
+	HubName string
 }
 
 // Clients registers Apps with the Hub's OpenID Connect Provider. A client
 // belongs to the App's record and goes when it does.
 type Clients interface {
 	Register(ctx context.Context, appID string, redirectURIs []string) (oidcprovider.Credentials, error)
-	Remove(ctx context.Context, appID string) error
+	Unregister(ctx context.Context, appID string) error
 }
 
 // App is an installed App.
@@ -113,7 +113,7 @@ type Lifecycle struct {
 // New returns a Lifecycle. It talks to the Docker engine named by the
 // usual DOCKER_* environment variables.
 func New(cfg Config, db *pgxpool.Pool, shop *sources.Shop, data *provisioner.Provisioner, rt *router.Router, clients Clients, log *slog.Logger) (*Lifecycle, error) {
-	docker, err := newEngine(cfg.Instance, cfg.HubHost)
+	docker, err := newEngine(cfg.Instance, cfg.HubName)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ func (in *install) run(ctx context.Context) (App, error) {
 
 	// The App signs Users in through the Hub. Its client goes with its
 	// record if the install fails; removing it first keeps undo explicit.
-	in.onUndo(func(ctx context.Context) error { return l.clients.Remove(ctx, m.ID) })
+	in.onUndo(func(ctx context.Context) error { return l.clients.Unregister(ctx, m.ID) })
 	redirects := make([]string, 0, len(m.OIDC.RedirectPaths))
 	for _, p := range m.OIDC.RedirectPaths {
 		redirects = append(redirects, "https://"+host+p)

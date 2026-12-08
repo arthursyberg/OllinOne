@@ -107,8 +107,81 @@ func New(ctx context.Context, db *pgxpool.Pool, users Users, hubURL string, log 
 	if err != nil {
 		return nil, fmt.Errorf("oidcprovider: %w", err)
 	}
-	p.handler = http.StripPrefix(Path, p.op)
+	p.handler = http.StripPrefix(Path, p.bindBrowser(p.op))
 	return p, nil
+}
+
+// BindingCookie names the cookie that ties sign-in request id to the
+// browser that started it. Its path is the API endpoint that approves.
+func BindingCookie(id string) string { return "ollinone_app_sign_in_" + id }
+
+// BindingCookiePath is the only path the binding cookie is sent to.
+const BindingCookiePath = "/api/v1/app-sign-in"
+
+// bindBrowser gives the browser that starts a sign-in a cookie with a
+// secret only it holds, and stores the secret's hash with the request.
+// Approve asks for it back.
+func (p *Provider) bindBrowser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/authorize" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(&bindingWriter{ResponseWriter: w, r: r, p: p}, r)
+	})
+}
+
+type bindingWriter struct {
+	http.ResponseWriter
+	r    *http.Request
+	p    *Provider
+	done bool
+}
+
+func (b *bindingWriter) WriteHeader(status int) {
+	if !b.done {
+		b.done = true
+		b.bind(status)
+	}
+	b.ResponseWriter.WriteHeader(status)
+}
+
+func (b *bindingWriter) Write(data []byte) (int, error) {
+	if !b.done {
+		b.WriteHeader(http.StatusOK)
+	}
+	return b.ResponseWriter.Write(data)
+}
+
+// bind runs as the authorization endpoint answers. When it sends the
+// browser to the sign-in page, the request gets its binding; if that
+// fails the browser is sent nowhere.
+func (b *bindingWriter) bind(status int) {
+	loc := b.Header().Get("Location")
+	prefix := b.p.store.loginURL
+	if status != http.StatusFound || !strings.HasPrefix(loc, prefix) {
+		return
+	}
+	id, err := url.QueryUnescape(strings.TrimPrefix(loc, prefix))
+	if err != nil {
+		return
+	}
+	secret := newSecret()
+	tag, err := b.p.store.db.Exec(b.r.Context(), `UPDATE oidc_auth_requests SET browser_hash = $2
+		WHERE id = $1 AND browser_hash IS NULL`, id, hash(secret))
+	if err != nil || tag.RowsAffected() != 1 {
+		b.Header().Del("Location")
+		return
+	}
+	http.SetCookie(b.ResponseWriter, &http.Cookie{
+		Name:     BindingCookie(id),
+		Value:    secret,
+		Path:     BindingCookiePath,
+		MaxAge:   int(authRequestLifetime.Seconds()),
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 // Issuer is the Provider's issuer URL, which Apps discover it from.
@@ -131,8 +204,8 @@ func (p *Provider) Register(ctx context.Context, appID string, redirectURIs []st
 		}
 	}
 	secret := newSecret()
-	_, err := p.store.db.Exec(ctx, `INSERT INTO oidc_clients (id, app_id, secret_hash, redirect_uris)
-		VALUES ($1, $1, $2, $3)
+	_, err := p.store.db.Exec(ctx, `INSERT INTO oidc_clients (id, secret_hash, redirect_uris)
+		VALUES ($1, $2, $3)
 		ON CONFLICT (id) DO UPDATE SET secret_hash = EXCLUDED.secret_hash,
 			redirect_uris = EXCLUDED.redirect_uris, created_at = now()`,
 		appID, hash(secret), redirectURIs)
@@ -142,19 +215,25 @@ func (p *Provider) Register(ctx context.Context, appID string, redirectURIs []st
 	return Credentials{Issuer: p.issuer, ClientID: appID, ClientSecret: secret}, nil
 }
 
-// Remove removes appID's client and every token issued to it. Removing an
-// unknown client is not an error.
-func (p *Provider) Remove(ctx context.Context, appID string) error {
-	_, err := p.store.db.Exec(ctx, `DELETE FROM oidc_clients WHERE app_id = $1`, appID)
+// Unregister removes appID's client and every token issued to it.
+// Unregistering an unknown client is not an error.
+func (p *Provider) Unregister(ctx context.Context, appID string) error {
+	_, err := p.store.db.Exec(ctx, `DELETE FROM oidc_clients WHERE id = $1`, appID)
 	return err
 }
 
 // Approve records that the sign-in request id is for u, who is signed in
 // at the Hub, and returns the address to send their browser to next: the
 // Provider's callback, which sends them on to the App with a code.
-func (p *Provider) Approve(ctx context.Context, id string, u identity.User) (string, error) {
+// binding is the value of the browser's BindingCookie(id): only the
+// browser that started the sign-in may approve it, so a link to the
+// sign-in page passed to someone else signs nobody in for the sender.
+func (p *Provider) Approve(ctx context.Context, id, binding string, u identity.User) (string, error) {
+	if binding == "" {
+		return "", ErrRequestInvalid
+	}
 	tag, err := p.store.db.Exec(ctx, `UPDATE oidc_auth_requests SET user_id = $2, auth_time = now()
-		WHERE id = $1 AND expires_at > now() AND code_hash IS NULL`, id, u.ID)
+		WHERE id = $1 AND browser_hash = $3 AND expires_at > now() AND user_id IS NULL`, id, u.ID, hash(binding))
 	if err != nil {
 		return "", err
 	}
@@ -174,21 +253,16 @@ func parseSubject(sub string) (int64, error) {
 	return id, nil
 }
 
-// newSecret returns a random 256-bit secret for clients and refresh tokens.
-func newSecret() string {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
-}
+// newSecret returns a random 256-bit secret for clients, refresh tokens
+// and browser bindings.
+func newSecret() string { return randomString(32) }
 
 // newID returns a random 128-bit id.
-func newID() string {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
+func newID() string { return randomString(16) }
+
+func randomString(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b) // never fails: crypto/rand panics itself on failure
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 

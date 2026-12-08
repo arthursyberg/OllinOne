@@ -91,7 +91,7 @@ func run(log *slog.Logger) error {
 		CaddyHTTPS:   cfg.CaddyHTTPS,
 		RootCA:       rootCA,
 		StartTimeout: cfg.AppStartTimeout,
-		HubHost:      cfg.HubName,
+		HubName:      cfg.HubName,
 	}, db, shop, provisioner.New(db, "postgres", 5432), rt, oidc, log)
 	if err != nil {
 		return err

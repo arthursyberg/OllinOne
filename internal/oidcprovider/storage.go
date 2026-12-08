@@ -114,9 +114,12 @@ func (s *storage) AuthRequestByID(ctx context.Context, id string) (op.AuthReques
 		WHERE id = $1 AND expires_at > now()`, id))
 }
 
+// AuthRequestByCode looks a code up and uses it up at once, so two
+// exchanges of one code cannot both succeed.
 func (s *storage) AuthRequestByCode(ctx context.Context, code string) (op.AuthRequest, error) {
-	a, err := scanAuthRequest(s.db.QueryRow(ctx, `SELECT `+authRequestColumns+` FROM oidc_auth_requests
-		WHERE code_hash = $1 AND expires_at > now() AND user_id IS NOT NULL`, hash(code)))
+	a, err := scanAuthRequest(s.db.QueryRow(ctx, `DELETE FROM oidc_auth_requests
+		WHERE code_hash = $1 AND expires_at > now() AND user_id IS NOT NULL
+		RETURNING `+authRequestColumns, hash(code)))
 	if err != nil {
 		return nil, oidc.ErrInvalidGrant().WithDescription("the code is invalid, expired or was already used")
 	}
@@ -134,7 +137,8 @@ func (s *storage) SaveAuthCode(ctx context.Context, id, code string) error {
 	return err
 }
 
-// DeleteAuthRequest is called once a code is exchanged, so it works once.
+// DeleteAuthRequest is called once a code is exchanged; AuthRequestByCode
+// has already used the request up.
 func (s *storage) DeleteAuthRequest(ctx context.Context, id string) error {
 	_, err := s.db.Exec(ctx, `DELETE FROM oidc_auth_requests WHERE id = $1`, id)
 	return err
@@ -324,47 +328,59 @@ func (s *storage) SetUserinfoFromScopes(ctx context.Context, info *oidc.UserInfo
 	return s.setUserinfo(ctx, info, userID, scopes)
 }
 
+// accessToken is a live access token, as stored.
+type accessToken struct {
+	clientID string
+	scopes   []string
+	audience []string
+	expires  time.Time
+}
+
+// accessToken returns the access token tokenID of User sub, if it still
+// exists and has not expired.
+func (s *storage) accessToken(ctx context.Context, tokenID, sub string) (accessToken, error) {
+	var t accessToken
+	userID, err := parseSubject(sub)
+	if err != nil {
+		return t, err
+	}
+	err = s.db.QueryRow(ctx, `SELECT client_id, scopes, audience, expires_at FROM oidc_access_tokens
+		WHERE id = $1 AND user_id = $2 AND expires_at > now()`, tokenID, userID).
+		Scan(&t.clientID, &t.scopes, &t.audience, &t.expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return t, errors.New("oidcprovider: the access token is invalid or expired")
+	}
+	return t, err
+}
+
 // SetUserinfoFromToken fills in the userinfo endpoint's answer, for an
 // access token that still exists.
 func (s *storage) SetUserinfoFromToken(ctx context.Context, info *oidc.UserInfo, tokenID, sub, _ string) error {
-	var scopes []string
-	err := s.db.QueryRow(ctx, `SELECT scopes FROM oidc_access_tokens
-		WHERE id = $1 AND user_id::text = $2 AND expires_at > now()`, tokenID, sub).Scan(&scopes)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errors.New("oidcprovider: the access token is invalid or expired")
-	}
+	t, err := s.accessToken(ctx, tokenID, sub)
 	if err != nil {
 		return err
 	}
-	return s.setUserinfo(ctx, info, sub, scopes)
+	return s.setUserinfo(ctx, info, sub, t.scopes)
 }
 
 func (s *storage) SetIntrospectionFromToken(ctx context.Context, in *oidc.IntrospectionResponse, tokenID, sub, clientID string) error {
-	var scopes, audience []string
-	var tokenClient string
-	var exp time.Time
-	err := s.db.QueryRow(ctx, `SELECT client_id, scopes, audience, expires_at FROM oidc_access_tokens
-		WHERE id = $1 AND user_id::text = $2 AND expires_at > now()`, tokenID, sub).
-		Scan(&tokenClient, &scopes, &audience, &exp)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errors.New("oidcprovider: the access token is invalid or expired")
-	}
+	t, err := s.accessToken(ctx, tokenID, sub)
 	if err != nil {
 		return err
 	}
-	if tokenClient != clientID {
+	if t.clientID != clientID {
 		return errors.New("oidcprovider: the token was not issued to this client")
 	}
 	var info oidc.UserInfo
-	if err := s.setUserinfo(ctx, &info, sub, scopes); err != nil {
+	if err := s.setUserinfo(ctx, &info, sub, t.scopes); err != nil {
 		return err
 	}
 	in.SetUserInfo(&info)
 	in.Active = true
-	in.Scope = scopes
-	in.ClientID = tokenClient
-	in.Audience = audience
-	in.Expiration = oidc.FromTime(exp)
+	in.Scope = t.scopes
+	in.ClientID = t.clientID
+	in.Audience = t.audience
+	in.Expiration = oidc.FromTime(t.expires)
 	return nil
 }
 

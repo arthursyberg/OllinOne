@@ -26,6 +26,11 @@ var (
 	ErrNoKeptData = errors.New("lifecycle: no App Data is kept for this App")
 )
 
+// ErrUninstallIncomplete means the App is Uninstalled (its record is
+// gone), but some of it could not be removed yet; the Hub finishes when it
+// next starts. A Purge asked for with it was not attempted.
+var ErrUninstallIncomplete = errors.New("lifecycle: the App was Uninstalled, but removing it fully failed; the Hub finishes when it next starts")
+
 // PurgeFailedError means an Uninstall succeeded but the Purge asked for
 // with it did not: the App Data is still kept and can be Purged later.
 type PurgeFailedError struct{ Err error }
@@ -45,7 +50,7 @@ type KeptData struct {
 	Name string
 	// UninstalledAt is when, or zero when the Hub does not know.
 	UninstalledAt time.Time
-	// Bytes is the disk it takes.
+	// Bytes is the disk it takes, or -1 when it could not be measured.
 	Bytes int64
 }
 
@@ -82,7 +87,9 @@ func (l *Lifecycle) Uninstall(ctx context.Context, appID string, purge bool) err
 		l.data.Release(ctx, appID),
 	}
 	if err := errors.Join(errs...); err != nil {
-		return fmt.Errorf("lifecycle: the App was Uninstalled, but removing it fully failed (the Hub retries when it next starts): %w", err)
+		// Purging now could fail halfway on volumes its containers still
+		// use: the App Data stays kept, and can be Purged once it is.
+		return fmt.Errorf("%w: %w", ErrUninstallIncomplete, err)
 	}
 	if purge {
 		if err := l.purge(ctx, appID); err != nil {
@@ -145,7 +152,9 @@ func (l *Lifecycle) KeptData(ctx context.Context) ([]KeptData, error) {
 			k.UninstalledAt = *at
 		}
 		if k.Bytes, err = l.data.DataBytes(ctx, id); err != nil {
-			return nil, err
+			// One unmeasured size must not hide the list, and its Purge.
+			l.log.Warn("measuring kept App Data", "app", id, "err", err)
+			k.Bytes = -1
 		}
 		out = append(out, k)
 	}

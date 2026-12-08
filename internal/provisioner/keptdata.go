@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -21,7 +20,7 @@ import (
 // created, and forgets it. Kept App Data is left alone. It is safe to
 // repeat.
 func (p *Provisioner) DropPending(ctx context.Context, appID string) error {
-	errs := p.drop(ctx, appID, true)
+	errs := p.drop(ctx, appID, pendingRows)
 	return errors.Join(append(errs, p.cfg.Secrets.DropPending(ctx, appID))...)
 }
 
@@ -30,7 +29,7 @@ func (p *Provisioner) DropPending(ctx context.Context, appID string) error {
 // volumes and its secrets. It is safe to repeat. The caller makes sure
 // the App is not installed.
 func (p *Provisioner) Purge(ctx context.Context, appID string) error {
-	errs := p.drop(ctx, appID, false)
+	errs := p.drop(ctx, appID, allRows)
 	if len(errs) > 0 {
 		// Keep the secrets while anything they open is left, so a retried
 		// Purge, or a reinstall, still finds them.
@@ -39,15 +38,14 @@ func (p *Provisioner) Purge(ctx context.Context, appID string) error {
 	return p.cfg.Secrets.Purge(ctx, appID)
 }
 
-// drop removes the App's databases and storage areas, only the pending
-// ones when pendingOnly is set.
-func (p *Provisioner) drop(ctx context.Context, appID string, pendingOnly bool) []error {
-	errs := []error{p.dropPostgres(ctx, appID, pendingOnly)}
+// drop removes the App's databases and storage areas that rows picks.
+func (p *Provisioner) drop(ctx context.Context, appID string, rows rowsOf) []error {
+	errs := []error{p.dropPostgres(ctx, appID, rows)}
 	if p.cfg.Valkey != nil {
-		errs = append(errs, p.dropRedis(ctx, appID, pendingOnly))
+		errs = append(errs, p.dropRedis(ctx, appID, rows))
 	}
 	if p.cfg.Volumes != nil {
-		errs = append(errs, p.dropStorage(ctx, appID, pendingOnly))
+		errs = append(errs, p.dropStorage(ctx, appID, rows))
 	}
 	var out []error
 	for _, err := range errs {
@@ -58,17 +56,39 @@ func (p *Provisioner) drop(ctx context.Context, appID string, pendingOnly bool) 
 	return out
 }
 
-// which is the SQL that picks the App's rows: all of them, or only the
-// pending ones.
-func which(pendingOnly bool) string {
-	if pendingOnly {
-		return `app_id = $1 AND pending`
+// rowsOf picks which of an App's App Data rows an operation works on: a
+// WHERE clause whose $1 is the App's id.
+type rowsOf string
+
+const (
+	allRows     rowsOf = `app_id = $1`
+	pendingRows rowsOf = `app_id = $1 AND pending`
+	keptRows    rowsOf = `app_id = $1 AND NOT pending`
+)
+
+// redisDBs returns the App's Redis databases that rows picks.
+func (p *Provisioner) redisDBs(ctx context.Context, appID string, rows rowsOf) ([]redisDB, error) {
+	r, err := p.db.Query(ctx, `SELECT db_index, acl_user FROM app_redis_databases WHERE `+string(rows), appID)
+	if err != nil {
+		return nil, err
 	}
-	return `app_id = $1`
+	return pgx.CollectRows(r, func(r pgx.CollectableRow) (redisDB, error) {
+		var x redisDB
+		return x, r.Scan(&x.index, &x.user)
+	})
 }
 
-func (p *Provisioner) dropPostgres(ctx context.Context, appID string, pendingOnly bool) error {
-	rows, err := p.db.Query(ctx, `SELECT database, role FROM app_databases WHERE `+which(pendingOnly), appID)
+// volumes returns the App's storage volumes that rows picks.
+func (p *Provisioner) volumes(ctx context.Context, appID string, rows rowsOf) ([]string, error) {
+	r, err := p.db.Query(ctx, `SELECT volume FROM app_storage WHERE `+string(rows), appID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(r, pgx.RowTo[string])
+}
+
+func (p *Provisioner) dropPostgres(ctx context.Context, appID string, which rowsOf) error {
+	rows, err := p.db.Query(ctx, `SELECT database, role FROM app_databases WHERE `+string(which), appID)
 	if err != nil {
 		return err
 	}
@@ -96,12 +116,8 @@ func (p *Provisioner) dropPostgres(ctx context.Context, appID string, pendingOnl
 	return errors.Join(errs...)
 }
 
-func (p *Provisioner) dropRedis(ctx context.Context, appID string, pendingOnly bool) error {
-	rows, err := p.db.Query(ctx, `SELECT db_index, acl_user FROM app_redis_databases WHERE `+which(pendingOnly), appID)
-	if err != nil {
-		return err
-	}
-	dbs, err := pgx.CollectRows(rows, scanRedis)
+func (p *Provisioner) dropRedis(ctx context.Context, appID string, rows rowsOf) error {
+	dbs, err := p.redisDBs(ctx, appID, rows)
 	if err != nil {
 		return err
 	}
@@ -130,17 +146,8 @@ type redisDB struct {
 	user  string
 }
 
-func scanRedis(r pgx.CollectableRow) (redisDB, error) {
-	var x redisDB
-	return x, r.Scan(&x.index, &x.user)
-}
-
-func (p *Provisioner) dropStorage(ctx context.Context, appID string, pendingOnly bool) error {
-	rows, err := p.db.Query(ctx, `SELECT volume FROM app_storage WHERE `+which(pendingOnly), appID)
-	if err != nil {
-		return err
-	}
-	volumes, err := pgx.CollectRows(rows, pgx.RowTo[string])
+func (p *Provisioner) dropStorage(ctx context.Context, appID string, rows rowsOf) error {
+	volumes, err := p.volumes(ctx, appID, rows)
 	if err != nil {
 		return err
 	}
@@ -184,11 +191,7 @@ func (p *Provisioner) Release(ctx context.Context, appID string) error {
 	if p.cfg.Valkey == nil {
 		return errors.Join(errs...)
 	}
-	rows, err = p.db.Query(ctx, `SELECT db_index, acl_user FROM app_redis_databases WHERE app_id = $1`, appID)
-	if err != nil {
-		return errors.Join(append(errs, err)...)
-	}
-	dbs, err := pgx.CollectRows(rows, scanRedis)
+	dbs, err := p.redisDBs(ctx, appID, allRows)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -221,11 +224,7 @@ func (p *Provisioner) DataBytes(ctx context.Context, appID string) (int64, error
 		return 0, err
 	}
 	if p.cfg.Valkey != nil {
-		rows, err := p.db.Query(ctx, `SELECT db_index, acl_user FROM app_redis_databases WHERE app_id = $1 AND NOT pending`, appID)
-		if err != nil {
-			return 0, err
-		}
-		dbs, err := pgx.CollectRows(rows, scanRedis)
+		dbs, err := p.redisDBs(ctx, appID, keptRows)
 		if err != nil {
 			return 0, err
 		}
@@ -238,11 +237,7 @@ func (p *Provisioner) DataBytes(ctx context.Context, appID string) (int64, error
 		}
 	}
 	if p.cfg.Volumes != nil {
-		rows, err := p.db.Query(ctx, `SELECT volume FROM app_storage WHERE app_id = $1 AND NOT pending`, appID)
-		if err != nil {
-			return 0, err
-		}
-		volumes, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		volumes, err := p.volumes(ctx, appID, keptRows)
 		if err != nil {
 			return 0, err
 		}

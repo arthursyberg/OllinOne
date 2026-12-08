@@ -427,9 +427,7 @@ func (l *Lifecycle) Recover(ctx context.Context) error {
 	// Finish Uninstalls a stopped Hub left halfway: kept App Data stays
 	// shut while its App is not installed.
 	uninstalled, err := l.uninstalledWithData(ctx)
-	if err != nil {
-		return errors.Join(append(errs, err)...)
-	}
+	errs = append(errs, err)
 	for _, id := range uninstalled {
 		errs = append(errs, l.data.Release(ctx, id))
 	}

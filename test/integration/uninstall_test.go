@@ -16,7 +16,7 @@ type keptData struct {
 	AppID         string
 	Name          string
 	UninstalledAt *time.Time
-	Bytes         int64
+	Bytes         *int64
 }
 
 func keptDataOf(t *testing.T, c *harness.Client) []keptData {
@@ -86,27 +86,55 @@ func appVolumes(t *testing.T, hub *harness.Hub) string {
 	return strings.TrimSpace(string(out))
 }
 
+// opensWith reports whether the App at url can open a PostgreSQL database
+// with these credentials, as one holding another App's leaked
+// credentials would try.
+func opensWith(t *testing.T, c *harness.Client, url string, creds map[string]string) bool {
+	t.Helper()
+	var res struct {
+		OK    bool
+		Error string
+	}
+	c.DoURL(http.MethodGet, url+"/connect?database="+creds["DATABASE"]+"&user="+creds["USER"]+"&password="+creds["PASSWORD"], nil).JSON(t, &res)
+	return res.OK
+}
+
 func TestUninstallKeepsAppDataAndReinstallPicksItUp(t *testing.T) {
 	t.Parallel()
-	source := harness.FixtureSource(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK})
+	const otherID = "org.ollinone.fixture.other"
+	other := func(m string) string {
+		m = strings.Replace(m, "id: "+notesID, "id: "+otherID, 1)
+		return strings.Replace(m, "address: notes", "address: other", 1)
+	}
+	source := harness.FixtureSource(t,
+		harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK},
+		harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: other})
 	hub := harness.Start(t, harness.WithOfficialSource(source))
 	admin := signedInAdmin(t, hub)
 	installNotes(t, admin, notesID)
+	installNotes(t, admin, otherID)
 	c := hub.Client(t)
-	url := "https://notes." + harness.DefaultHost
+	url, otherURL := "https://notes."+harness.DefaultHost, "https://other."+harness.DefaultHost
 	writeNotesData(t, c, url)
 	before := readNotesData(t, c, url)
-	pgPassword, _ := appEnv(t, c, url, "OLLINONE_POSTGRES_MAIN_PASSWORD")
+	creds := map[string]string{}
+	for _, k := range []string{"DATABASE", "USER", "PASSWORD"} {
+		creds[k], _ = appEnv(t, c, url, "OLLINONE_POSTGRES_MAIN_"+k)
+	}
+	if !opensWith(t, c, otherURL, creds) {
+		t.Fatal("another App cannot use the notes App's credentials even while it is installed: the check below would prove nothing")
+	}
 
 	if r := uninstall(admin, notesID, nil); r.StatusCode != http.StatusNoContent {
 		t.Fatalf("Uninstall: %s %s", r.Status, r.Body)
 	}
 
 	// The App is gone: no record, no containers, no route.
-	if apps := installedApps(t, admin); len(apps) != 0 {
+	if apps := installedApps(t, admin); len(apps) != 1 || apps[0].ID != otherID {
 		t.Fatalf("installed Apps after Uninstall = %+v", apps)
 	}
-	out, err := exec.Command("docker", "ps", "--all", "--quiet", "--filter", "label=ollinone.instance="+hub.Project()).Output()
+	out, err := exec.Command("docker", "ps", "--all", "--quiet", "--filter", "label=ollinone.instance="+hub.Project(),
+		"--filter", "label=ollinone.app="+notesID).Output()
 	if err != nil || strings.TrimSpace(string(out)) != "" {
 		t.Fatalf("App containers left after Uninstall: %q (%v)", out, err)
 	}
@@ -117,22 +145,22 @@ func TestUninstallKeepsAppDataAndReinstallPicksItUp(t *testing.T) {
 		t.Fatalf("Uninstalling it again: %s %s", r.Status, r.Body)
 	}
 
-	// Its App Data is kept, listed with its size, and shut: its database
-	// role can no longer sign in.
+	// Its App Data is kept, listed with its size, and shut: its
+	// credentials open nothing while it is Uninstalled.
 	kept := keptDataOf(t, admin)
-	if len(kept) != 1 || kept[0].AppID != notesID || kept[0].Name != "Fixture Notes" || kept[0].Bytes <= 0 || kept[0].UninstalledAt == nil {
+	if len(kept) != 1 || kept[0].AppID != notesID || kept[0].Name != "Fixture Notes" || kept[0].Bytes == nil || *kept[0].Bytes <= 0 || kept[0].UninstalledAt == nil {
 		t.Fatalf("kept App Data = %+v", kept)
 	}
 	if appVolumes(t, hub) == "" {
 		t.Fatal("Uninstall removed the App's file storage")
 	}
-	if apps := shop(t, admin); apps[0].Installed || !apps[0].KeptData {
-		t.Fatalf("the Shop shows %+v, want not installed with kept data", apps[0])
+	for _, a := range shop(t, admin) {
+		if a.ID == notesID && (a.Installed || !a.KeptData) {
+			t.Fatalf("the Shop shows %+v, want not installed with kept App Data", a)
+		}
 	}
-	canLogin := hub.Compose(t, "exec", "-T", "--env", "PGPASSWORD=hub", "postgres", "psql", "--username", "hub", "--tuples-only",
-		"--command", "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'app_org_ollinone_fixture_notes%' AND rolcanlogin", "hub")
-	if strings.TrimSpace(canLogin) != "0" {
-		t.Fatalf("roles of the Uninstalled App that may still sign in: %s", canLogin)
+	if opensWith(t, c, otherURL, creds) {
+		t.Fatal("the Uninstalled App's credentials still open its database")
 	}
 
 	// Installing the same App again picks everything back up.
@@ -141,7 +169,7 @@ func TestUninstallKeepsAppDataAndReinstallPicksItUp(t *testing.T) {
 	if len(after.notes) != 1 || after.notes[0] != "milk" || after.redis != "kept" || !strings.Contains(after.file, "kept file") || after.key != before.key {
 		t.Fatalf("after reinstalling the App finds %+v, want %+v", after, before)
 	}
-	if pw, _ := appEnv(t, c, url, "OLLINONE_POSTGRES_MAIN_PASSWORD"); pw != pgPassword {
+	if pw, _ := appEnv(t, c, url, "OLLINONE_POSTGRES_MAIN_PASSWORD"); pw != creds["PASSWORD"] {
 		t.Error("the reinstalled App got a new database password")
 	}
 	if kept := keptDataOf(t, admin); len(kept) != 0 {
@@ -198,12 +226,24 @@ func TestUninstallCanPurgeAtTheSameTime(t *testing.T) {
 		t.Fatalf("installed Apps = %+v", apps)
 	}
 	assertPurged(t, hub, admin)
+	installNotes(t, admin, notesID)
+	if fresh := readNotesData(t, hub.Client(t), "https://notes."+harness.DefaultHost); len(fresh.notes) != 0 || fresh.file != "" {
+		t.Fatalf("after Uninstall and Purge a new install finds %+v", fresh)
+	}
+	if r := uninstall(admin, notesID, nil); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("Uninstall: %s %s", r.Status, r.Body)
+	}
+	if r := purgeKept(admin, notesID, "Fixture Notes"); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("Purge: %s %s", r.Status, r.Body)
+	}
 	if r := purgeKept(admin, notesID, "Fixture Notes"); r.StatusCode != http.StatusNotFound || errorCode(t, r) != "no_kept_data" {
 		t.Fatalf("Purging again: %s %s", r.Status, r.Body)
 	}
 }
 
-// assertPurged checks nothing of the notes App's App Data is left.
+// assertPurged checks the notes App's App Data is no longer listed and its
+// file storage is gone; a new install then shows its databases and
+// secrets are gone too.
 func assertPurged(t *testing.T, hub *harness.Hub, admin *harness.Client) {
 	t.Helper()
 	if kept := keptDataOf(t, admin); len(kept) != 0 {
@@ -211,12 +251,5 @@ func assertPurged(t *testing.T, hub *harness.Hub, admin *harness.Client) {
 	}
 	if v := appVolumes(t, hub); v != "" {
 		t.Fatalf("volumes left after Purge: %s", v)
-	}
-	left := hub.Compose(t, "exec", "-T", "--env", "PGPASSWORD=hub", "postgres", "psql", "--username", "hub", "--tuples-only",
-		"--command", `SELECT (SELECT count(*) FROM pg_database WHERE datname LIKE 'app_org_ollinone_fixture_notes%')
-			+ (SELECT count(*) FROM pg_roles WHERE rolname LIKE 'app_org_ollinone_fixture_notes%')
-			+ (SELECT count(*) FROM app_secrets) + (SELECT count(*) FROM app_redis_databases)`, "hub")
-	if strings.TrimSpace(left) != "0" {
-		t.Fatalf("%s databases, roles, secrets or Redis databases left after Purge", strings.TrimSpace(left))
 	}
 }

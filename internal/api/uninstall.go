@@ -21,7 +21,8 @@ type keptDataJSON struct {
 	AppID         string     `json:"appId"`
 	Name          string     `json:"name"`
 	UninstalledAt *time.Time `json:"uninstalledAt"`
-	Bytes         int64      `json:"bytes"`
+	// Bytes is null when the size could not be measured.
+	Bytes *int64 `json:"bytes"`
 }
 
 // uninstallApp Uninstalls an App and keeps its App Data, or Purges it too
@@ -36,19 +37,9 @@ func (s *server) uninstallApp(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	if in.Purge {
-		apps, err := s.Lifecycle.List(r.Context())
+		name, err := s.installedName(r, id)
 		if err != nil {
-			s.internalError(w, r, err)
-			return
-		}
-		name := ""
-		for _, a := range apps {
-			if a.ID == id {
-				name = a.Name
-			}
-		}
-		if name == "" {
-			s.runningError(w, r, lifecycle.ErrNotInstalled)
+			s.runningError(w, r, err)
 			return
 		}
 		if !confirmed(w, in.Confirm, name) {
@@ -63,6 +54,13 @@ func (s *server) uninstallApp(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &purgeFailed):
 		s.logError("purge at Uninstall failed", id, err)
 		writeError(w, http.StatusBadGateway, "purge_failed", err.Error())
+	case errors.Is(err, lifecycle.ErrUninstallIncomplete):
+		s.logError("Uninstall incomplete", id, err)
+		msg := "the App was Uninstalled and its data kept, but removing it fully failed; the Hub finishes when it next starts"
+		if in.Purge {
+			msg += ". Its data was not Purged: Purge it from the kept data list"
+		}
+		writeError(w, http.StatusBadGateway, "uninstall_incomplete", msg)
 	default:
 		s.runningError(w, r, err)
 	}
@@ -76,7 +74,10 @@ func (s *server) listKeptData(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]keptDataJSON, 0, len(kept))
 	for _, k := range kept {
-		j := keptDataJSON{AppID: k.AppID, Name: k.Name, Bytes: k.Bytes}
+		j := keptDataJSON{AppID: k.AppID, Name: k.Name}
+		if k.Bytes >= 0 {
+			j.Bytes = &k.Bytes
+		}
 		if !k.UninstalledAt.IsZero() {
 			j.UninstalledAt = &k.UninstalledAt
 		}
@@ -104,13 +105,23 @@ func (s *server) purgeKeptData(w http.ResponseWriter, r *http.Request) {
 	for _, k := range kept {
 		if k.AppID == id {
 			name = k.Name
+			break
 		}
 	}
-	// With nothing kept, or the App installed, Purge refuses and says why.
-	if name != "" && !confirmed(w, in.Confirm, name) {
+	switch {
+	case name == "":
+		// Nothing kept, or the App is installed: say which, and never
+		// Purge what the Admin did not confirm.
+		if _, ierr := s.installedName(r, id); ierr == nil {
+			err = lifecycle.ErrInstalled
+		} else {
+			err = lifecycle.ErrNoKeptData
+		}
+	case !confirmed(w, in.Confirm, name):
 		return
+	default:
+		err = s.Lifecycle.Purge(r.Context(), id)
 	}
-	err = s.Lifecycle.Purge(r.Context(), id)
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
@@ -122,6 +133,21 @@ func (s *server) purgeKeptData(w http.ResponseWriter, r *http.Request) {
 		s.logError("purge failed", id, err)
 		writeError(w, http.StatusBadGateway, "purge_failed", "Purging failed; what is left is still listed and can be Purged again: "+err.Error())
 	}
+}
+
+// installedName returns the installed App's name, or
+// lifecycle.ErrNotInstalled.
+func (s *server) installedName(r *http.Request, id string) (string, error) {
+	apps, err := s.Lifecycle.List(r.Context())
+	if err != nil {
+		return "", err
+	}
+	for _, a := range apps {
+		if a.ID == id {
+			return a.Name, nil
+		}
+	}
+	return "", lifecycle.ErrNotInstalled
 }
 
 // confirmed checks the Admin typed the App's name to confirm a Purge, and

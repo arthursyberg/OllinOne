@@ -131,7 +131,8 @@ export interface KeptData {
   appId: string;
   name: string;
   uninstalledAt: string | null;
-  bytes: number;
+  // bytes is null when its size could not be measured.
+  bytes: number | null;
 }
 
 export interface Alert {

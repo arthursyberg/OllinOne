@@ -473,10 +473,13 @@ function manageEntry(installed: InstalledApp, user: User): HTMLElement {
   );
 }
 
-async function showManageApps(user: User) {
+// showManageApps shows the installed Apps and kept App Data, with notice
+// (an error) above them when one is given.
+async function showManageApps(user: User, notice = "") {
   const list = h("ul", { class: "shop" });
-  const kept = h("section", {}, h("h2", {}, "Kept data of Uninstalled Apps"));
-  show(nav(user, "manage"), h("h2", {}, "Manage Apps"), list, kept);
+  const kept = h("section", {}, h("h2", {}, "Kept App Data of Uninstalled Apps"));
+  const top = notice ? h("p", { class: "error", role: "alert" }, notice) : h("span", {});
+  show(nav(user, "manage"), h("h2", {}, "Manage Apps"), top, list, kept);
   showKeptData(kept, user);
   try {
     const { apps } = await api.apps();
@@ -490,7 +493,7 @@ async function showManageApps(user: User) {
 // purgeField asks the Admin to type the App's name to confirm a Purge.
 function purgeField(name: string): HTMLElement {
   const input = h("input", { name: "confirm", autocomplete: "off", required: "" });
-  return h("label", {}, `Type "${name}" to confirm. Purged data cannot be brought back.`, input);
+  return h("label", {}, `Type "${name}" to confirm. Purged App Data cannot be brought back.`, input);
 }
 
 // uninstallForm confirms an Uninstall, which keeps the App's data unless
@@ -509,14 +512,23 @@ function uninstallForm(installed: InstalledApp, user: User): HTMLElement {
       h(
         "p",
         {},
-        `Uninstalling ${installed.name} removes it and its settings. Its data is kept: installing it again from the Shop picks it back up.`,
+        `Uninstalling ${installed.name} removes it and its settings. Its App Data is kept: installing it again from the Shop picks it back up.`,
       ),
-      h("label", { class: "check" }, purge, " Also Purge its data: delete its databases and files for good"),
+      h("label", { class: "check" }, purge, " Also Purge its App Data: destroy its databases, files and secrets for good"),
       confirm,
     ],
     "Uninstall",
     async (d) => {
-      await api.uninstall(installed.id, purge.checked, String(d.get("confirm") ?? ""));
+      try {
+        await api.uninstall(installed.id, purge.checked, String(d.get("confirm") ?? ""));
+      } catch (err) {
+        // The App is Uninstalled all the same: show where it now stands.
+        if (err instanceof ApiError && (err.code === "purge_failed" || err.code === "uninstall_incomplete")) {
+          showManageApps(user, err.message);
+          return;
+        }
+        throw err;
+      }
       showManageApps(user);
     },
   );
@@ -529,7 +541,7 @@ async function showKeptData(section: HTMLElement, user: User) {
   try {
     const { keptData } = await api.keptData();
     if (keptData.length === 0) {
-      section.append(h("p", {}, "None. Data an App kept when it was Uninstalled shows here."));
+      section.append(h("p", {}, "None. App Data an App kept when it was Uninstalled shows here."));
       return;
     }
     section.append(h("ul", { class: "shop" }, ...keptData.map((k) => keptEntry(k, user))));
@@ -547,9 +559,9 @@ function keptEntry(k: KeptData, user: User): HTMLElement {
     h(
       "p",
       { class: "meta" },
-      `${size(k.bytes)}` + (k.uninstalledAt ? ` · Uninstalled ${when(k.uninstalledAt)}` : ""),
+      (k.bytes === null ? "Size unknown" : size(k.bytes)) + (k.uninstalledAt ? ` · Uninstalled ${when(k.uninstalledAt)}` : ""),
     ),
-    h("p", {}, "Installing it again from the Shop picks this data back up."),
+    h("p", {}, "Installing it again from the Shop picks this App Data back up."),
     actions,
   );
   actions.append(
@@ -673,7 +685,7 @@ function shopEntry(app: ShopApp, user: User): HTMLElement {
     app.source === "community" ? h("span", { class: "unreviewed" }, " unreviewed") : "",
     h("p", {}, app.description),
     h("p", { class: "meta" }, `${app.author} · ${app.license} · ${app.category}`),
-    app.keptData && !app.installed ? h("p", {}, "Its data was kept when it was Uninstalled: installing it picks it back up.") : "",
+    app.keptData && !app.installed ? h("p", {}, "Its App Data was kept when it was Uninstalled: installing it picks it back up.") : "",
     install,
     status,
   );

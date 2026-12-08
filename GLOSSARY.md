@@ -2,11 +2,17 @@
 
 OllinOne is a self-hosted hub for an all-in-one app suite. It holds no apps of its own: it installs, secures and stores data for the apps a household chooses.
 
-## People
+## Platform
+
+**Core**:
+The OllinOne operating system, installed from a thumbstick onto a machine that then runs only OllinOne. Hosts the **Hub** and decides what an **App** may use.
+_Avoid_: OS, base image, host
 
 **Hub**:
-One running install of OllinOne, serving one household or small team.
-_Avoid_: Server, instance, tenant
+The web app a **Core** serves, where **Users** sign in and an **Admin** manages **Apps**. One **Hub** serves one household or small team.
+_Avoid_: Dashboard, server, instance, tenant
+
+## People
 
 **User**:
 A person with an account on a **Hub**. Signs in once at the **Hub** to reach every **App** they may use.
@@ -16,22 +22,34 @@ _Avoid_: Account, member
 A **User** who may install and remove **Apps** and reach the **Hub**'s other restricted screens. Every **Hub** has at least one.
 _Avoid_: Owner, superuser
 
+**App Author**:
+Someone who builds or forks an **App** so it is fully compatible with OllinOne and publishes it to a **Source**. Not necessarily a **User** of any **Hub**.
+_Avoid_: Developer, publisher, maintainer
+
 ## Apps and the Shop
 
 **App**:
-A piece of software a **Hub** runs on behalf of its **Users**, reachable only through the **Hub**. Never part of the OllinOne repo itself.
+A piece of software a **Hub** runs on behalf of its **Users**, reachable only through the **Hub**, using only the sign-in and databases the **Core** provides. Never part of the OllinOne repo itself.
 _Avoid_: Plugin, service, module
+
+**App Package**:
+What an **App Author** publishes so a **Hub** can install an **App**: a manifest declaring what the **App** needs from the **Core**, plus its container images.
+_Avoid_: Bundle, manifest, recipe
 
 **Shop**:
 The **Hub** screen where an **Admin** browses and installs **Apps** from the **Official Source** and the **Community Source**.
 _Avoid_: Store, marketplace, catalog
+
+**Source**:
+A list of **App Packages** the **Shop** draws from. There are exactly two: the **Official Source** and the **Community Source**.
+_Avoid_: Repo, registry, store
 
 **Official Source**:
 The list of **Apps** that OllinOne has reviewed and approved.
 _Avoid_: Approved shop, verified store
 
 **Community Source**:
-The list of **Apps** that others publish without OllinOne's review, shown in the **Shop** marked as unreviewed.
+The list of **Apps** that any **App Author** may publish to, gated by automated checks but not reviewed by OllinOne, shown in the **Shop** marked as unreviewed.
 _Avoid_: Public shop, third-party store
 
 ## Data

@@ -84,8 +84,8 @@ function showSetup() {
   );
 }
 
-function recoveryKitText(code: string): string {
-  return [
+function recoveryKitText(code: string, diskKey?: string): string {
+  const lines = [
     "OllinOne Recovery Kit",
     "",
     `Hub: ${location.host}`,
@@ -93,18 +93,20 @@ function recoveryKitText(code: string): string {
     "",
     "Emergency Admin recovery code:",
     code,
-    "",
-    "Keep this outside the Hub, somewhere safe. It lets you regain Admin access.",
-  ].join("\n");
+  ];
+  if (diskKey) lines.push("", "Disk recovery key (unlocks the data disk if the machine cannot):", diskKey);
+  lines.push("", "Keep this outside the Hub, somewhere safe. Anyone holding it can take over your Hub.");
+  return lines.join("\n");
 }
 
 function showRecoveryKit(started: SetupStarted) {
   const code = started.recoveryKit.recoveryCode;
+  const diskKey = started.recoveryKit.diskRecoveryKey;
   const print = h("button", { type: "button" }, "Print");
   print.addEventListener("click", () => window.print());
   const download = h("button", { type: "button" }, "Download");
   download.addEventListener("click", () => {
-    const url = URL.createObjectURL(new Blob([recoveryKitText(code)], { type: "text/plain" }));
+    const url = URL.createObjectURL(new Blob([recoveryKitText(code, diskKey)], { type: "text/plain" }));
     const a = h("a", { href: url, download: "ollinone-recovery-kit.txt" });
     a.click();
     URL.revokeObjectURL(url);
@@ -116,6 +118,9 @@ function showRecoveryKit(started: SetupStarted) {
       { class: "kit" },
       h("p", {}, "Emergency Admin recovery code"),
       h("pre", { class: "code" }, code),
+      ...(diskKey
+        ? [h("p", {}, "Disk recovery key"), h("pre", { class: "code" }, diskKey)]
+        : []),
       h("p", {}, "Keep this outside the Hub. It lets you regain Admin access if you lose your password."),
     ),
     h("p", { class: "actions" }, print, " ", download),

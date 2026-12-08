@@ -26,7 +26,11 @@ type Deps struct {
 	// to believe when telling where a request comes from.
 	Home    *homenet.Policy
 	Proxies homenet.Proxies
-	Log     *slog.Logger
+	// DiskRecoveryKeyFile is where the Core installer leaves the data
+	// disk's recovery key. When the file exists, first-run setup adds the
+	// key to the Recovery Kit.
+	DiskRecoveryKeyFile string
+	Log                 *slog.Logger
 }
 
 // New returns the Hub's HTTP handler: the API plus the front end.

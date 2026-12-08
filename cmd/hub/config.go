@@ -26,6 +26,9 @@ type config struct {
 	// OLLINONE_TRUSTED_PROXIES: comma-separated host names or IPs whose
 	// X-Forwarded-For header is believed (Caddy).
 	TrustedProxies []string
+	// OLLINONE_DISK_RECOVERY_KEY_FILE: the data disk's recovery key, left by
+	// the Core installer for the Recovery Kit; absent off a Core.
+	DiskRecoveryKeyFile string
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -36,14 +39,15 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return def
 	}
 	c := config{
-		DatabaseURL:    get("OLLINONE_DATABASE_URL", ""),
-		Listen:         get("OLLINONE_LISTEN", ":8080"),
-		HubHosts:       splitList(get("OLLINONE_HUB_HOSTS", "hub.home.arpa")),
-		CaddyAdmin:     strings.TrimRight(get("OLLINONE_CADDY_ADMIN", "http://caddy:2019"), "/"),
-		HubUpstream:    get("OLLINONE_HUB_UPSTREAM", "hub:8080"),
-		PKIDir:         get("OLLINONE_PKI_DIR", "/pki"),
-		HomeNetworks:   get("OLLINONE_HOME_NETWORKS", ""),
-		TrustedProxies: splitList(get("OLLINONE_TRUSTED_PROXIES", "caddy")),
+		DatabaseURL:         get("OLLINONE_DATABASE_URL", ""),
+		Listen:              get("OLLINONE_LISTEN", ":8080"),
+		HubHosts:            splitList(get("OLLINONE_HUB_HOSTS", "hub.home.arpa")),
+		CaddyAdmin:          strings.TrimRight(get("OLLINONE_CADDY_ADMIN", "http://caddy:2019"), "/"),
+		HubUpstream:         get("OLLINONE_HUB_UPSTREAM", "hub:8080"),
+		PKIDir:              get("OLLINONE_PKI_DIR", "/pki"),
+		HomeNetworks:        get("OLLINONE_HOME_NETWORKS", ""),
+		TrustedProxies:      splitList(get("OLLINONE_TRUSTED_PROXIES", "caddy")),
+		DiskRecoveryKeyFile: get("OLLINONE_DISK_RECOVERY_KEY_FILE", "/run/ollinone/core/disk-recovery-key"),
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("OLLINONE_DATABASE_URL is required")

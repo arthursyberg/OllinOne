@@ -58,11 +58,12 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	handler := api.New(api.Deps{
-		Web:      web.Dist(),
-		Identity: identity.New(db),
-		Home:     home,
-		Proxies:  homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
-		Log:      log,
+		Web:                 web.Dist(),
+		Identity:            identity.New(db),
+		Home:                home,
+		Proxies:             homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
+		DiskRecoveryKeyFile: cfg.DiskRecoveryKeyFile,
+		Log:                 log,
 	})
 	srv := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)

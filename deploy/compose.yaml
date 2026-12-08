@@ -23,8 +23,13 @@ services:
       OLLINONE_HUB_UPSTREAM: hub:8080
       OLLINONE_TRUSTED_PROXIES: caddy
       OLLINONE_PKI_DIR: /pki
+      OLLINONE_DISK_RECOVERY_KEY_FILE: /run/ollinone/core/disk-recovery-key
     volumes:
       - pki:/pki
+      # Files the Core installer leaves for the Hub, such as the disk
+      # recovery key. A Core sets OLLINONE_CORE_DIR to /var/lib/ollinone/core;
+      # elsewhere it is an empty volume.
+      - ${OLLINONE_CORE_DIR:-core}:/run/ollinone/core:ro
     networks: [hub]
     depends_on:
       postgres:
@@ -67,6 +72,7 @@ networks:
   hub: {}
 
 volumes:
+  core: {}
   pki: {}
   postgres: {}
   caddy-data: {}

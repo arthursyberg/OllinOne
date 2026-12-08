@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/arthursyberg/OllinOne/internal/identity"
@@ -104,10 +106,31 @@ func (s *server) startSetup(w http.ResponseWriter, r *http.Request) {
 		s.identityError(w, r, err)
 		return
 	}
+	kit := map[string]string{"recoveryCode": p.RecoveryKit.RecoveryCode}
+	if key := s.diskRecoveryKey(r); key != "" {
+		kit["diskRecoveryKey"] = key
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"setupToken":  p.Token,
-		"recoveryKit": map[string]string{"recoveryCode": p.RecoveryKit.RecoveryCode},
+		"recoveryKit": kit,
 	})
+}
+
+// diskRecoveryKey is the data disk's recovery key the Core installer left
+// for the Recovery Kit, or "" when there is none (no encrypted disk, or the
+// Hub is not running on a Core).
+func (s *server) diskRecoveryKey(r *http.Request) string {
+	if s.DiskRecoveryKeyFile == "" {
+		return ""
+	}
+	b, err := os.ReadFile(s.DiskRecoveryKeyFile)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) && s.Log != nil {
+			s.Log.Error("reading the disk recovery key", "path", s.DiskRecoveryKeyFile, "err", err)
+		}
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func (s *server) completeSetup(w http.ResponseWriter, r *http.Request) {

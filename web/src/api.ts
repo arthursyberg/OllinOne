@@ -12,7 +12,7 @@ export interface SetupStatus {
 
 export interface SetupStarted {
   setupToken: string;
-  recoveryKit: { recoveryCode: string };
+  recoveryKit: { recoveryCode: string; diskRecoveryKey?: string };
 }
 
 export class ApiError extends Error {

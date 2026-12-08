@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/arthursyberg/OllinOne/internal/alerts"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
@@ -31,6 +32,8 @@ type Deps struct {
 	// Shop lists the Sources' App Packages; Lifecycle installs Apps.
 	Shop      *sources.Shop
 	Lifecycle *lifecycle.Lifecycle
+	// Alerts is the list of Hub problems Admins see.
+	Alerts *alerts.Alerts
 	// Home defines the home network; Proxies says whose X-Forwarded-For
 	// to believe when telling where a request comes from.
 	Home    *homenet.Policy
@@ -51,6 +54,7 @@ func New(d Deps) http.Handler {
 	s.routesApps(mux)
 	mux.Handle("GET "+trust.GuidePath, d.Trust)
 	mux.Handle("GET "+trust.GuidePath+"/", d.Trust)
+	s.routesRunning(mux)
 	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")
 	}))

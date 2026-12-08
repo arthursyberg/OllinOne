@@ -1,6 +1,6 @@
 # OllinOne
 
-OllinOne is a self-hosted hub for an all-in-one app suite. This repo holds only the hub, with no apps. The hub provides an app shop, both OllinOne-approved and public, and handles security and every app's database. Removing an app keeps its data so the user can reinstall it later.
+OllinOne is a self-hosted hub for an all-in-one app suite. This repo holds only the Core (the OllinOne operating system) and the Hub (its web app), with no apps. The hub provides an app shop, both OllinOne-approved and public, and handles security and every app's database. Removing an app keeps its data so the user can reinstall it later.
 
 ## Agent skills
 

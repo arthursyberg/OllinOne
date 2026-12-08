@@ -18,7 +18,10 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/api"
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/identity"
+	"github.com/arthursyberg/OllinOne/internal/lifecycle"
+	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/internal/router"
+	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/store"
 	"github.com/arthursyberg/OllinOne/web"
 )
@@ -57,9 +60,42 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	rootCA, err := ca.Certificate()
+	if err != nil {
+		return err
+	}
+
+	rt := router.New(router.Config{
+		CaddyAdmin:  cfg.CaddyAdmin,
+		HubHosts:    cfg.HubHosts,
+		HubUpstream: cfg.HubUpstream,
+		CaddyPKIDir: cfg.PKIDir,
+	})
+	var srcs []sources.Source
+	if cfg.OfficialSource != "" {
+		srcs = append(srcs, sources.Source{Name: sources.Official, URL: cfg.OfficialSource})
+	}
+	if cfg.CommunitySource != "" {
+		srcs = append(srcs, sources.Source{Name: sources.Community, URL: cfg.CommunitySource})
+	}
+	shop := sources.New(srcs, cfg.SourcesCache, log)
+	apps, err := lifecycle.New(lifecycle.Config{
+		Instance:     cfg.Instance,
+		AppDomain:    cfg.AppDomain,
+		CaddyHTTPS:   cfg.CaddyHTTPS,
+		RootCA:       rootCA,
+		StartTimeout: cfg.AppStartTimeout,
+	}, db, shop, provisioner.New(db, "postgres", 5432), rt, log)
+	if err != nil {
+		return err
+	}
+	defer apps.Close()
+
 	handler := api.New(api.Deps{
 		Web:                 web.Dist(),
 		Identity:            identity.New(db),
+		Shop:                shop,
+		Lifecycle:           apps,
 		Home:                home,
 		Proxies:             homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
 		DiskRecoveryKeyFile: cfg.DiskRecoveryKeyFile,
@@ -70,19 +106,20 @@ func run(log *slog.Logger) error {
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("hub listening", "addr", cfg.Listen, "hosts", cfg.HubHosts)
 
-	rt := router.New(router.Config{
-		CaddyAdmin:  cfg.CaddyAdmin,
-		HubHosts:    cfg.HubHosts,
-		HubUpstream: cfg.HubUpstream,
-		CaddyPKIDir: cfg.PKIDir,
-	})
+	// Recover rolls back installs a stopped Hub left unfinished and pushes
+	// every installed App's route to Caddy with the Hub's own.
 	syncCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	err = rt.Sync(syncCtx)
+	err = apps.Recover(syncCtx)
 	cancel()
 	if err != nil {
 		return err
 	}
 	log.Info("caddy configured")
+	go func() {
+		if err := shop.Refresh(ctx); err != nil {
+			log.Warn("fetching Sources", "err", err)
+		}
+	}()
 
 	select {
 	case err := <-errc:

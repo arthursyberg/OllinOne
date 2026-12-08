@@ -113,3 +113,12 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	}
 	return os.Rename(tmp, path)
 }
+
+// Certificate parses the root certificate.
+func (ca *CA) Certificate() (*x509.Certificate, error) {
+	block, _ := pem.Decode(ca.CertPEM)
+	if block == nil {
+		return nil, errors.New("router: the CA certificate is not PEM")
+	}
+	return x509.ParseCertificate(block.Bytes)
+}

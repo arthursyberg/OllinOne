@@ -14,15 +14,26 @@ or `/etc/hosts`). On a fresh Hub, first-run setup creates the first Admin.
 
 - **Caddy** is the only container with published ports (443, and 80, which
   redirects to HTTPS). It starts from `caddy/boot.json`, which only opens its
-  admin API on the private `hub` network. Everything else (routes, TLS, the
-  Hub's certificate authority) is pushed by the Hub through Caddy's admin API
-  (`POST /load` with the full config, built from Hub state) on every Hub start.
+  admin API on a Unix socket in the `caddy-admin` volume that only the Hub and
+  Caddy mount. (Caddy joins every App's network, and its admin API has no
+  authentication, so it must not listen on a network.) Everything else
+  (routes, TLS, the Hub's certificate authority) is pushed by the Hub through
+  Caddy's admin API (`POST /load` with the full config, built from Hub state)
+  on every Hub start and whenever an App is installed.
+- **Apps** are started by the Hub through the Docker socket, which is mounted
+  into the Hub. Each App gets its own network, joined by its containers,
+  Caddy and PostgreSQL, and is served at `https://<app>.<OLLINONE_APP_DOMAIN>`.
+  Docker objects the Hub creates are named after the Compose project and
+  labelled `ollinone.instance=<project>` and `ollinone.app=<App id>`.
 - **The Hub** creates its certificate authority on first start and keeps it
   in its PostgreSQL. On every start it writes the root certificate and key to
   the `pki` volume, which Caddy reads; losing that volume loses nothing.
   Caddy issues the Hub's HTTPS certificate from that root, so devices trust
   the Hub by trusting the root.
-- **PostgreSQL** holds the Hub's own state, separate from any App's data.
+- **PostgreSQL** holds the Hub's own state and, in databases of their own,
+  every App's. It joins every App's network so Apps reach their own
+  databases; only the Hub's role may open the Hub's database, and only over
+  the socket the two share.
   Migrations in `internal/store/migrations` run on Hub start.
 
 ## Settings
@@ -34,14 +45,21 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 |---|---|---|
 | `OLLINONE_HUB_HOSTS` | `hub.home.arpa` | Comma-separated names or IP addresses the Hub is served at. Each gets a certificate from the Hub's CA. |
 | `OLLINONE_HOME_NETWORKS` | *(see below)* | Comma-separated CIDRs counted as the home network. |
-| `OLLINONE_DB_PASSWORD` | `hub` | Password of the Hub's PostgreSQL user (only reachable on the private network). |
+| `OLLINONE_DB_PASSWORD` | `hub` | Password of the Hub's PostgreSQL user. The Hub signs in over a Unix socket only it shares with PostgreSQL; `postgres/pg_hba.conf` refuses this user over the network, which every App can reach. |
 | `OLLINONE_HTTPS_PUBLISH` / `OLLINONE_HTTP_PUBLISH` | `443:443` / `80:80` | Docker port publishing for Caddy. |
 | `OLLINONE_HUB_IMAGE` | `ollinone/hub:dev` | Hub image to run. |
+| `OLLINONE_APP_DOMAIN` | first name in `OLLINONE_HUB_HOSTS` | Apps are served at `<app>.<domain>`. The names must resolve to this machine (a wildcard DNS entry for `*.<domain>` is easiest). |
+| `OLLINONE_OFFICIAL_SOURCE` / `OLLINONE_COMMUNITY_SOURCE` | *(none)* | Git URLs of the Sources the Shop lists. A path on the Hub's disk must be a bare repository. |
+| `OLLINONE_APP_START_TIMEOUT` | `3m` | How long a new App may take to pass its health check before its install is rolled back. |
+| `OLLINONE_DOCKER_GID` | `999` | Group id that owns the Docker socket; the Hub joins it to start Apps. |
+| `OLLINONE_DOCKER_SOCKET` | `/var/run/docker.sock` | The Docker socket on the machine. |
 | `OLLINONE_CORE_DIR` | *(empty volume)* | Folder the Core installer leaves files in for the Hub, mounted read-only. If it holds `disk-recovery-key`, first-run setup adds that key to the Recovery Kit. A Core sets it to `/var/lib/ollinone/core`. |
 
 The Hub process itself also reads `OLLINONE_DATABASE_URL`, `OLLINONE_LISTEN`,
-`OLLINONE_CADDY_ADMIN`, `OLLINONE_HUB_UPSTREAM`, `OLLINONE_PKI_DIR` and
-`OLLINONE_TRUSTED_PROXIES` and `OLLINONE_DISK_RECOVERY_KEY_FILE`, which `compose.yaml` sets (see `cmd/hub/config.go`).
+`OLLINONE_CADDY_ADMIN`, `OLLINONE_CADDY_HTTPS`, `OLLINONE_INSTANCE`,
+`OLLINONE_HUB_UPSTREAM`, `OLLINONE_PKI_DIR`, `OLLINONE_TRUSTED_PROXIES`,
+`OLLINONE_SOURCES_CACHE` and `OLLINONE_DISK_RECOVERY_KEY_FILE`, which
+`compose.yaml` sets or defaults (see `cmd/hub/config.go`).
 
 ## The home network
 

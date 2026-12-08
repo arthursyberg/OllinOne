@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -39,6 +40,7 @@ type Hub struct {
 
 	project   string
 	env       []string
+	files     []string
 	httpsAddr string
 	httpAddr  string
 	root      *x509.Certificate
@@ -48,8 +50,15 @@ type Hub struct {
 type Option func(*config)
 
 type config struct {
-	host string
-	env  map[string]string
+	host     string
+	env      map[string]string
+	official string
+}
+
+// WithOfficialSource serves the Source Git repository in dir (see
+// FixtureSource) to the Hub as its Official Source.
+func WithOfficialSource(dir string) Option {
+	return func(c *config) { c.official = dir }
 }
 
 // WithEnv sets an environment variable for the Hub container (any
@@ -79,8 +88,13 @@ func Start(t testing.TB, opts ...Option) *Hub {
 		URL:     "https://" + cfg.host,
 		project: "ollinone-it-" + randomHex(6),
 	}
+	h.files = []string{filepath.Join(RepoRoot(), "deploy", "compose.yaml")}
+	if cfg.official != "" {
+		h.files = append(h.files, sourceOverride(t, cfg.official))
+	}
 	h.env = append(os.Environ(),
 		"OLLINONE_HUB_IMAGE="+image,
+		"OLLINONE_DOCKER_GID="+dockerGID(t),
 		"OLLINONE_HUB_HOSTS="+cfg.host,
 		"OLLINONE_HTTPS_PUBLISH=127.0.0.1::443",
 		"OLLINONE_HTTP_PUBLISH=127.0.0.1::80",
@@ -105,6 +119,10 @@ func Start(t testing.TB, opts ...Option) *Hub {
 	h.waitReady(t)
 	return h
 }
+
+// Project is the stack's Docker Compose project name, which the Hub also
+// labels the Docker objects it creates for Apps with.
+func (h *Hub) Project() string { return h.project }
 
 // RootCA is the Hub's root certificate, read from the Hub out of band the
 // way a person installs it on a device. Clients trust only this root.
@@ -156,8 +174,11 @@ func (h *Hub) Compose(t testing.TB, args ...string) string {
 }
 
 func (h *Hub) compose(args ...string) (string, error) {
-	full := append([]string{"compose", "--project-name", h.project,
-		"--file", filepath.Join(RepoRoot(), "deploy", "compose.yaml")}, args...)
+	full := []string{"compose", "--project-name", h.project}
+	for _, f := range h.files {
+		full = append(full, "--file", f)
+	}
+	full = append(full, args...)
 	cmd := exec.Command("docker", full...)
 	cmd.Env = h.env
 	out, err := cmd.CombinedOutput()
@@ -272,9 +293,10 @@ func buildImage(tag string) error {
 		"--file", "deploy/hub/Dockerfile", "--tag", tag, ".")
 }
 
-// Cleanup removes the image this test binary built. Call it from TestMain
-// after m.Run.
+// Cleanup removes the images and the fixture registry this test binary
+// made. Call it from TestMain after m.Run.
 func Cleanup() {
+	cleanupFixtures()
 	if builtHere {
 		_ = exec.Command("docker", "image", "rm", "--force", imageName).Run()
 	}
@@ -290,6 +312,35 @@ func run(dir string, env []string, name string, args ...string) error {
 		return fmt.Errorf("%s %v: %v\n%s", name, args, err, out.String())
 	}
 	return nil
+}
+
+// sourceOverride writes a Compose override that mounts the Source
+// repository in dir into the Hub and names it the Official Source.
+func sourceOverride(t testing.TB, dir string) string {
+	t.Helper()
+	const mounted = "/run/ollinone/test-sources/official"
+	f := filepath.Join(t.TempDir(), "sources.yaml")
+	yaml := fmt.Sprintf("services:\n  hub:\n    environment:\n      OLLINONE_OFFICIAL_SOURCE: %s\n    volumes:\n      - %q\n",
+		mounted, dir+":"+mounted+":ro")
+	if err := os.WriteFile(f, []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// dockerGID is the group owning the Docker socket, which the Hub joins to
+// start Apps.
+func dockerGID(t testing.TB) string {
+	t.Helper()
+	path := "/var/run/docker.sock"
+	if h := os.Getenv("DOCKER_HOST"); strings.HasPrefix(h, "unix://") {
+		path = strings.TrimPrefix(h, "unix://")
+	}
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		t.Fatalf("finding the Docker socket's group: %v", err)
+	}
+	return fmt.Sprint(st.Gid)
 }
 
 // RepoRoot is the repository root (the directory holding go.mod).

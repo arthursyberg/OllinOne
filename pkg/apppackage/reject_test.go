@@ -23,6 +23,8 @@ func TestCheckRejects(t *testing.T) {
 		{"host-mount", "images[0].mounts[1].hostPath", "host mounts are not allowed"},
 		{"unsupported-engine", "needs.databases[0].engine", `"mysql" is not supported`},
 		{"unpinned-image", "images[0].image", "pinned by digest"},
+		{"missing-fields", "web.address", "required"},
+		{"bad-address", "web.address", "lower-case letters, digits and hyphens"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.fixture+"/"+tc.field, func(t *testing.T) {

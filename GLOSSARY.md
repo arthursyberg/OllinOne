@@ -83,8 +83,8 @@ Removing an **App** from a **Hub**. By default its **App Data** is kept, and ins
 _Avoid_: Remove, delete
 
 **Recovery Kit**:
-The printed backup encryption key an **Admin** receives at setup. Without it, backups of **App Data** cannot be restored.
-_Avoid_: Backup key, recovery code
+The printed set of emergency keys an **Admin** keeps outside the **Hub**: a recovery code for regaining **Admin** access, the backup encryption key, and the disk's recovery key. Without it, backups of **App Data** cannot be restored.
+_Avoid_: Backup key, recovery code, recovery sheet
 
 **Purge**:
 Permanently destroying an **App**'s **App Data**, either while it is **Uninstalled** or later, for an **App** that was **Uninstalled** with its data kept.

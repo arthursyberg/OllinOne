@@ -81,7 +81,7 @@ An **App** the OllinOne team builds and maintains itself, when forking an existi
 _Avoid_: Native app, built-in app, core app
 
 **Help Wiki**:
-The **First-party App** that serves OllinOne's own help inside every **Hub**, written by OllinOne, and kept as small as possible so it doubles as the example for **App Authors**.
+The **First-party App** that serves OllinOne's own help for **Users** and **Admins** inside every **Hub**, written by OllinOne, and kept as small as possible so it doubles as the example for **App Authors**. Its pages are exactly those in its repo; nobody edits them in a **Hub**. Only a signed-in **User** may read them.
 _Avoid_: Docs app, manual, example app
 
 **App Package**:

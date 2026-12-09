@@ -1,4 +1,6 @@
-import "./style.css";
+// The old hand-built renderer, mounted by the React shell for every
+// screen not yet ported (see LegacyScreen.tsx). It goes once all are.
+import "./legacy.css";
 import qrcode from "qrcode-generator";
 import {
   api,
@@ -18,13 +20,27 @@ import {
   type SetupStatus,
   type ShopApp,
   type ShopQuery,
-  type SignInRequest,
   type SisterApp,
   type User,
   type UserDeletion,
-} from "./api";
+} from "../api";
+import { recoveryKitText } from "../lib/recovery-kit";
 
-const app = document.getElementById("app")!;
+// app is the element the current screen renders into, set by mountLegacy.
+let app: HTMLElement = document.createElement("div");
+
+// goTo moves to another screen of the front end without reloading it.
+let goTo: (path: string) => void = (path) => location.assign(path);
+
+// userChanged tells the shell the signed-in User changed (a second factor
+// turned on or off).
+let userChanged: (user: User) => void = () => {};
+
+// leave reloads the front end at path, for changes the shell must start
+// over from: signing in or out, and finishing setup.
+function leave(path: string) {
+  location.assign(path);
+}
 
 // h builds an element: h("p", { class: "x" }, "text", child).
 function h<K extends keyof HTMLElementTagNameMap>(
@@ -39,7 +55,7 @@ function h<K extends keyof HTMLElementTagNameMap>(
 }
 
 function show(...nodes: Node[]) {
-  app.replaceChildren(h("h1", {}, "OllinOne Hub"), ...nodes);
+  app.replaceChildren(...nodes);
 }
 
 // button builds a button whose click handler shows errors in errorEl.
@@ -96,16 +112,62 @@ function field(label: string, name: string, type = "text", autocomplete = ""): H
   return h("label", {}, label, input);
 }
 
-async function start() {
+/** The screens the old renderer still draws, by the shell's name for them. */
+export type LegacyScreenName =
+  | "setup"
+  | "join"
+  | "reset-password"
+  | "account"
+  | "pairing"
+  | "recovery-kit"
+  | "apps"
+  | "shop"
+  | "users"
+  | "backups"
+  | "updates"
+  | "tunnel"
+  | "alerts";
+
+export interface LegacyContext {
+  /** The signed-in User; null on the screens reached signed out. */
+  user: User | null;
+  /** The page's query parameters (pairing reads ?app=). */
+  params: URLSearchParams;
+  navigate: (path: string) => void;
+  userChanged: (user: User) => void;
+}
+
+/** mountLegacy draws one old screen into root. */
+export function mountLegacy(root: HTMLElement, screen: LegacyScreenName, ctx: LegacyContext): void {
+  app = root;
+  goTo = ctx.navigate;
+  userChanged = ctx.userChanged;
   // Links an Admin hands out carry their one-time token in the fragment,
   // which never reaches a server log.
   const token = location.hash.slice(1);
-  if (location.pathname === "/join") return showJoin(token);
-  if (location.pathname === "/reset-password") return showPasswordReset(token);
-  if (location.pathname === "/app-sign-in") {
-    appSignInRequest = new URLSearchParams(location.search).get("request");
-  }
-  // The setup link carried the browser here through the Tunnel.
+  if (screen === "setup") return void showSetupFlow();
+  if (screen === "join") return showJoin(token);
+  if (screen === "reset-password") return showPasswordReset(token);
+  const user = ctx.user;
+  if (!user) return leave("/sign-in");
+  const screens: Record<Exclude<LegacyScreenName, "setup" | "join" | "reset-password">, () => unknown> = {
+    account: () => showSecurity(user),
+    pairing: () => showPairing(user, ctx.params.get("app") ?? ""),
+    "recovery-kit": () => showRecoveryKitUpdate(),
+    apps: () => showManageApps(user),
+    shop: () => showShop(user),
+    users: () => showUsers(user),
+    backups: () => showBackups(user),
+    updates: () => showUpdates(user),
+    tunnel: () => showTunnel(user),
+    alerts: () => showAlerts(),
+  };
+  void screens[screen]();
+}
+
+// showSetupFlow is first-run setup, at the Core's own address or, once the
+// setup link carried the browser here through the Tunnel, at the Hub's.
+async function showSetupFlow() {
   const setupToken = location.pathname === "/setup" ? new URLSearchParams(location.search).get("token") : null;
   if (setupToken) {
     history.replaceState(null, "", "/");
@@ -115,15 +177,14 @@ async function start() {
       return show(h("p", { class: "error" }, errorText(err)));
     }
   }
+  let status: SetupStatus;
   try {
-    const { user } = await api.session();
-    return goHome(user);
+    status = await api.setupStatus();
   } catch (err) {
-    if (!(err instanceof ApiError && err.status === 401)) return show(h("p", { class: "error" }, errorText(err)));
+    return show(h("p", { class: "error" }, errorText(err)));
   }
-  const status = await api.setupStatus();
   if (status.restore?.state === "restoring") return showRestoring();
-  if (!status.open) return showSignIn();
+  if (!status.open) return leave("/sign-in");
   if (status.door === "core") return showTunnelSetup(status);
   if (status.step === "admin" && status.claimed) return showSetup(status);
   show(
@@ -228,34 +289,9 @@ function showRestoring() {
     }
     if (st.restore?.state === "failed" && st.open) return showSetup(st);
     const problems = st.restore?.problems ?? [];
-    showSignIn();
-    app.prepend(
-      h(
-        "p",
-        { role: "status" },
-        problems.length
-          ? `Your Hub is back, but some Apps could not be restored (see Alerts): ${problems.join("; ")}`
-          : "Your Hub is back. Sign in as before.",
-      ),
-    );
+    leave(problems.length ? "/sign-in?restored=partly" : "/sign-in?restored=1");
   };
   setTimeout(poll, 2000);
-}
-
-function recoveryKitText(code: string, diskKey?: string, backupKey?: string): string {
-  const lines = [
-    "OllinOne Recovery Kit",
-    "",
-    `Hub: ${location.host}`,
-    `Created: ${new Date().toISOString().slice(0, 10)}`,
-    "",
-  ];
-  if (code) lines.push("Emergency Admin recovery code:", code);
-  else lines.push("Emergency Admin recovery code: keep the one from your earlier Recovery Kit.");
-  if (backupKey) lines.push("", "Backup encryption key (opens your backups; type it exactly as printed):", backupKey);
-  if (diskKey) lines.push("", "Disk recovery key (unlocks the data disk if the machine cannot):", diskKey);
-  lines.push("", "Keep this outside the Hub, somewhere safe. Anyone holding it can take over your Hub.");
-  return lines.join("\n");
 }
 
 function showRecoveryKit(started: SetupStarted) {
@@ -289,122 +325,8 @@ function showRecoveryKit(started: SetupStarted) {
     h("p", { class: "actions" }, print, " ", download),
     h("p", {}, "To finish setup, type the recovery code back to confirm you saved it."),
     form([field("Recovery code", "recoveryCode", "text", "off")], "Finish setup", async (d) => {
-      const { user } = await api.completeSetup(started.setupToken, String(d.get("recoveryCode")));
-      history.replaceState(null, "", "/");
-      showHome(user);
-    }),
-  );
-}
-
-// appSignInRequest is an App's sign-in request this page was opened for:
-// once the User is signed in at the Hub, they go back to the App.
-let appSignInRequest: string | null = null;
-
-async function continueToApp(request: string) {
-  show(h("p", {}, "Signing you in to the App…"));
-  try {
-    const { redirect } = await api.appSignIn(request);
-    location.replace(redirect);
-  } catch (err) {
-    appSignInRequest = null;
-    show(
-      h("h2", {}, "Could not sign you in to the App"),
-      h("p", { class: "error" }, errorText(err)),
-      h("p", {}, h("a", { href: "/" }, "Go to the Hub")),
-    );
-  }
-}
-
-function goHome(user: User) {
-  if (appSignInRequest) return void continueToApp(appSignInRequest);
-  history.replaceState(null, "", "/");
-  showHome(user);
-}
-
-// trustLink points to the Hub's guide for trusting its certificate on
-// each device, which the Hub also serves over plain HTTP.
-function trustLink(): HTMLElement {
-  return h("p", { class: "meta" }, h("a", { href: "/trust" }, "Set up your other devices to trust this Hub"));
-}
-
-function showSignIn() {
-  show(
-    h("h2", {}, "Sign in"),
-    ...(appSignInRequest ? [h("p", {}, "Sign in to the Hub to continue to the App.")] : []),
-    form(
-      [
-        field("Username", "username", "text", "username"),
-        field("Password", "password", "password", "current-password"),
-      ],
-      "Sign in",
-      async (d) => {
-        const req = { username: String(d.get("username")), password: String(d.get("password")) };
-        try {
-          goHome((await api.signIn(req)).user);
-        } catch (err) {
-          if (err instanceof ApiError && err.code === "second_factor_required") return showSecondFactorSignIn(req);
-          throw err;
-        }
-      },
-    ),
-    trustLink(),
-  );
-}
-
-function showSecondFactorSignIn(req: SignInRequest) {
-  const lost = h(
-    "button",
-    { type: "button", class: "link" },
-    "Lost your authenticator? Admins can use the Recovery Kit",
-  );
-  lost.addEventListener("click", () => showRecoverySignIn(req));
-  show(
-    h("h2", {}, "Two-factor sign-in"),
-    form([field("Code from your authenticator app", "code", "text", "one-time-code")], "Sign in", async (d) => {
-      goHome((await api.signIn({ ...req, code: String(d.get("code")) })).user);
-    }),
-    h("p", {}, lost),
-  );
-}
-
-function showRecoverySignIn(req: SignInRequest) {
-  show(
-    h("h2", {}, "Sign in with your Recovery Kit"),
-    h(
-      "p",
-      {},
-      "Type the emergency Admin recovery code from your Recovery Kit. It works once: you get a new code to keep in its place, and you set up two-factor sign-in again.",
-    ),
-    form([field("Recovery code", "recoveryCode", "text", "off")], "Sign in", async (d) => {
-      const signed = await api.signIn({ ...req, recoveryCode: String(d.get("recoveryCode")) });
-      if (!signed.recoveryKit) return goHome(signed.user);
-      showNewRecoveryCode(signed.recoveryKit.recoveryCode, signed.user);
-    }),
-  );
-}
-
-function showNewRecoveryCode(code: string, user: User) {
-  const download = h("button", { type: "button" }, "Download");
-  download.addEventListener("click", () => {
-    const url = URL.createObjectURL(new Blob([recoveryKitText(code)], { type: "text/plain" }));
-    h("a", { href: url, download: "ollinone-recovery-code.txt" }).click();
-    URL.revokeObjectURL(url);
-  });
-  const print = h("button", { type: "button" }, "Print");
-  print.addEventListener("click", () => window.print());
-  show(
-    h("h2", {}, "Your new recovery code"),
-    h(
-      "p",
-      {},
-      "The code you used no longer works. Replace it in your Recovery Kit with this one, which is shown only now.",
-    ),
-    h("section", { class: "kit" }, h("p", {}, "Emergency Admin recovery code"), h("pre", { class: "code" }, code)),
-    h("p", { class: "actions" }, print, " ", download),
-    form([field("Type the new code to confirm you saved it", "confirm", "text", "off")], "Continue", async (d) => {
-      const typed = String(d.get("confirm")).toUpperCase().replace(/[\s-]/g, "");
-      if (typed !== code.replace(/-/g, "")) throw new Error("That is not the new code.");
-      goHome(user);
+      await api.completeSetup(started.setupToken, String(d.get("recoveryCode")));
+      leave("/");
     }),
   );
 }
@@ -420,7 +342,8 @@ function showJoin(token: string) {
       ],
       "Join",
       async (d) => {
-        goHome((await api.join(token, String(d.get("username")), String(d.get("password")))).user);
+        await api.join(token, String(d.get("username")), String(d.get("password")));
+        leave("/");
       },
     ),
   );
@@ -434,117 +357,61 @@ function showPasswordReset(token: string) {
       "Set password",
       async (d) => {
         await api.completePasswordReset(token, String(d.get("password")));
-        history.replaceState(null, "", "/");
-        showSignIn();
+        leave("/sign-in");
       },
     ),
   );
 }
 
-function nav(
-  user: User,
-  current: "home" | "security" | "users" | "shop" | "manage" | "updates" | "tunnel" | "backups",
-): HTMLElement {
-  const items: [string, typeof current, () => void][] = [
-    ["Home", "home", () => showHome(user)],
-    ["Your security", "security", () => showSecurity(user)],
-  ];
-  if (user.role === "admin") {
-    items.push(["Shop", "shop", () => showShop(user)]);
-    items.push(["Manage Apps", "manage", () => showManageApps(user)]);
-    items.push(["Users", "users", () => showUsers(user)]);
-    items.push(["Backups", "backups", () => showBackups(user)]);
-    items.push(["Updates", "updates", () => showUpdates(user)]);
-    items.push(["Tunnel", "tunnel", () => showTunnel(user)]);
+// showAlerts lists what the Hub has raised for Admins to look at.
+async function showAlerts() {
+  let list;
+  try {
+    list = (await api.alerts()).alerts;
+  } catch (err) {
+    return show(h("h2", {}, "Alerts"), h("p", { class: "error" }, errorText(err)));
   }
-  const signOut = button("Sign out", async () => {
-    await api.signOut();
-    showSignIn();
-  });
-  return h(
-    "nav",
-    {},
-    ...items.map(([label, key, go]) => {
-      const b = h("button", { type: "button", class: key === current ? "current" : "" }, label);
-      b.addEventListener("click", go);
-      return b;
-    }),
-    signOut,
+  show(
+    h("h2", {}, "Alerts"),
+    list.length === 0
+      ? h("p", {}, "Nothing needs a look.")
+      : h(
+          "ul",
+          { class: "alerts" },
+          ...list.map((a) => h("li", {}, h("p", {}, a.message), h("p", { class: "meta" }, `Since ${when(a.raisedAt)}`))),
+        ),
   );
 }
 
-function showHome(user: User) {
-  const notes: Node[] = [];
-  if (user.role === "admin" && !user.secondFactor) {
-    const go = h("button", { type: "button" }, "Turn on two-factor sign-in");
-    go.addEventListener("click", () => showSecurity(user));
-    notes.push(
-      h("p", { class: "notice" }, "Admins must use two-factor sign-in. Turn it on to reach the Admin screens. ", go),
-    );
+// showRecoveryKitUpdate asks an Admin to save the backup key in their
+// Recovery Kit, if they have not yet.
+async function showRecoveryKitUpdate() {
+  let k;
+  try {
+    k = await api.recoveryKit();
+  } catch (err) {
+    return show(h("p", { class: "error" }, errorText(err)));
   }
-  const apps = h("ul", { class: "apps" });
-  const alerts = h("div", {});
-  const kit = h("div", {});
-  show(
-    nav(user, "home"),
-    h("p", {}, `Signed in as ${user.username}${user.role === "admin" ? " (Admin)" : ""}.`),
-    ...notes,
-    kit,
-    alerts,
-    h("h2", {}, "Apps"),
-    apps,
-    trustLink(),
-  );
-  api
-    .apps()
-    .then(({ apps: list }) => {
-      if (list.length === 0) {
-        apps.replaceWith(
-          h("p", {}, user.role === "admin" ? "No Apps yet. Install some from the Shop." : "No Apps yet."),
-        );
-        return;
-      }
-      apps.append(
-        ...list.map((a) => {
-          const item = h("li", {}, h("a", { href: a.url }, a.name));
-          if (a.sisterApp) {
-            const connect = h("button", { type: "button" }, "Connect phone");
-            const sister = a.sisterApp;
-            connect.addEventListener("click", () => showConnectPhone(user, a, sister));
-            item.append(" ", connect);
-          }
-          return item;
-        }),
-      );
-    })
-    .catch((err) => apps.replaceWith(h("p", { class: "error" }, errorText(err))));
-  if (user.role === "admin" && user.secondFactor) {
-    api
-      .recoveryKit()
-      .then((k) => {
-        if (!k.backupKeySaved && k.backupKey) kit.replaceChildren(updatedKitPrompt(k.backupKey, user));
-      })
-      .catch((err) => kit.replaceChildren(h("p", { class: "error" }, errorText(err))));
-    api
-      .alerts()
-      .then(({ alerts: list }) => {
-        if (list.length === 0) return;
-        alerts.replaceChildren(
-          h("h2", {}, "Alerts"),
-          h(
-            "ul",
-            { class: "alerts" },
-            ...list.map((a) => h("li", {}, h("p", {}, a.message), h("p", { class: "meta" }, `Since ${when(a.raisedAt)}`))),
-          ),
-        );
-      })
-      .catch((err) => alerts.replaceChildren(h("p", { class: "error" }, errorText(err))));
+  if (k.backupKeySaved || !k.backupKey) return show(h("h2", {}, "Your Recovery Kit"), h("p", {}, "Your Recovery Kit is up to date."));
+  show(updatedKitPrompt(k.backupKey));
+}
+
+// showPairing connects a phone to the App with the given id.
+async function showPairing(user: User, appId: string) {
+  let apps;
+  try {
+    apps = (await api.apps()).apps;
+  } catch (err) {
+    return show(h("p", { class: "error" }, errorText(err)));
   }
+  const a = apps.find((x) => x.id === appId);
+  if (!a?.sisterApp) return show(h("p", { class: "error" }, "This App has no phone app to connect."));
+  return showConnectPhone(user, a, a.sisterApp);
 }
 
 // updatedKitPrompt asks an Admin to save the backup key in their Recovery
 // Kit, which a Hub set up before backups existed did not include.
-function updatedKitPrompt(backupKey: string, user: User): HTMLElement {
+function updatedKitPrompt(backupKey: string): HTMLElement {
   const download = h("button", { type: "button" }, "Download the updated Kit");
   download.addEventListener("click", () => {
     const url = URL.createObjectURL(new Blob([recoveryKitText("", undefined, backupKey)], { type: "text/plain" }));
@@ -568,14 +435,14 @@ function updatedKitPrompt(backupKey: string, user: User): HTMLElement {
     h("p", {}, "Type the backup encryption key back to confirm you saved it."),
     form([field("Backup encryption key", "backupKey", "text", "off")], "I saved it", async (d) => {
       await api.recoveryKitSaved(String(d.get("backupKey")));
-      showHome(user);
+      goTo("/");
     }),
   );
 }
 
 async function showBackups(user: User, notice = "") {
   const body = h("div", {}, h("p", {}, "Loading…"));
-  show(nav(user, "backups"), h("h2", {}, "Backups"), ...(notice ? [h("p", { class: "notice" }, notice)] : []), body);
+  show(h("h2", {}, "Backups"), ...(notice ? [h("p", { class: "notice" }, notice)] : []), body);
   let data;
   let installed: InstalledApp[] = [];
   let kept: KeptData[] = [];
@@ -1016,7 +883,7 @@ async function showManageApps(user: User, notice = "") {
   const list = h("ul", { class: "shop" });
   const kept = h("section", {}, h("h2", {}, "Kept App Data of Uninstalled Apps"));
   const top = notice ? h("p", { class: "error", role: "alert" }, notice) : h("span", {});
-  show(nav(user, "manage"), h("h2", {}, "Manage Apps"), top, list, kept);
+  show(h("h2", {}, "Manage Apps"), top, list, kept);
   showKeptData(kept, user);
   try {
     const [{ apps }, { users }] = await Promise.all([api.allApps(), api.users()]);
@@ -1164,15 +1031,14 @@ const outcomes: Record<string, string> = {
 };
 
 // The Tunnel, set up in first-run setup: how every device reaches the Hub.
-async function showTunnel(user: User) {
+async function showTunnel(_user: User) {
   let tun: Tunnel;
   try {
     tun = await api.tunnel();
   } catch (err) {
-    return show(nav(user, "tunnel"), h("p", { class: "error" }, errorText(err)));
+    return show(h("p", { class: "error" }, errorText(err)));
   }
   show(
-    nav(user, "tunnel"),
     h("h2", {}, "Tunnel"),
     h(
       "p",
@@ -1308,19 +1174,18 @@ function showTunnelSetup(status: SetupStatus) {
   );
 }
 
-async function showUpdates(user: User) {
+async function showUpdates(_user: User) {
   let u;
   try {
     u = await api.updates();
   } catch (err) {
-    return show(nav(user, "updates"), h("p", { class: "error" }, errorText(err)));
+    return show(h("p", { class: "error" }, errorText(err)));
   }
   const name = (v: string) => (v ? `OllinOne ${v}` : "as installed");
   const check = u.checkedAt
     ? `Last checked for updates ${when(u.checkedAt)}${u.checkError ? `: ${u.checkError}` : "."}`
     : "The Core has not checked for updates yet.";
   show(
-    nav(user, "updates"),
     h("h2", {}, "Updates"),
     h("p", {}, `This Hub runs ${u.release ? `OllinOne ${u.release}` : "the release it was installed with"}.`),
     h(
@@ -1370,14 +1235,14 @@ function appIcon(app: ShopApp): Node {
 
 // installControl is an App's Install button, which asks for the App's
 // settings first if it has any.
-function installControl(app: ShopApp, user: User): HTMLElement {
+function installControl(app: ShopApp, _user: User): HTMLElement {
   const status = h("p", { class: "error", role: "alert" });
   const install = h("button", { type: "button" }, app.installed ? "Installed" : "Install");
   install.disabled = app.installed;
   const box = h("div", {}, install, status);
   const run = async (settings: SettingValues) => {
     await api.install(app.id, settings);
-    showHome(user);
+    goTo("/");
   };
   install.addEventListener("click", async () => {
     // An App with settings asks for them first; the form's own button
@@ -1449,7 +1314,6 @@ async function showShop(user: User, query: ShopQuery = {}) {
   );
   const list = h("ul", { class: "shop" });
   show(
-    nav(user, "shop"),
     h("h2", {}, "Shop"),
     h(
       "p",
@@ -1504,7 +1368,7 @@ async function showShopApp(user: User, id: string, query: ShopQuery = {}) {
   try {
     ({ app } = await api.shopApp(id));
   } catch (err) {
-    show(nav(user, "shop"), back, h("p", { class: "error" }, errorText(err)));
+    show(back, h("p", { class: "error" }, errorText(err)));
     return;
   }
   const n = app.needs;
@@ -1518,7 +1382,6 @@ async function showShopApp(user: User, id: string, query: ShopQuery = {}) {
   if (app.sisterApp?.playStore) stores.push(storeLink("Google Play", app.sisterApp.playStore));
   const row = (label: string, ...value: (Node | string)[]) => h("tr", {}, h("th", {}, label), h("td", {}, ...value));
   show(
-    nav(user, "shop"),
     back,
     h("h2", { class: "title" }, appIcon(app), app.name, " ", sourceBadge(app)),
     app.unreviewed
@@ -1588,7 +1451,7 @@ function qrSvg(text: string, label: string): SVGSVGElement {
 // scans a QR code holding the Hub's address and a one-time code that works
 // for five minutes. The page watches the User's phones and says when the
 // new one has connected.
-async function showConnectPhone(user: User, installed: InstalledApp, sister: SisterApp) {
+async function showConnectPhone(_user: User, installed: InstalledApp, sister: SisterApp) {
   const error = h("p", { class: "error", role: "alert" });
   const area = h("div", {});
   const stores: (Node | string)[] = [];
@@ -1598,9 +1461,8 @@ async function showConnectPhone(user: User, installed: InstalledApp, sister: Sis
     stores.push(h("a", { href: sister.stores.playStore, rel: "noopener" }, "Google Play"));
   }
   const back = h("button", { type: "button" }, "Back to Apps");
-  back.addEventListener("click", () => showHome(user));
+  back.addEventListener("click", () => goTo("/"));
   show(
-    nav(user, "home"),
     h("h2", {}, `Connect your phone to ${installed.name}`),
     h(
       "ol",
@@ -1681,7 +1543,9 @@ function deviceList(devices: Device[], disconnect: (d: Device) => Promise<void>,
 }
 
 async function refreshUser(): Promise<User> {
-  return (await api.session()).user;
+  const { user } = await api.session();
+  userChanged(user);
+  return user;
 }
 
 async function showSecurity(user: User) {
@@ -1769,7 +1633,6 @@ async function showSecurity(user: User) {
   );
 
   show(
-    nav(user, "security"),
     h("h2", {}, "Two-factor sign-in"),
     secondFactor,
     h("h2", {}, "Where you are signed in"),
@@ -1870,7 +1733,7 @@ async function showUsers(user: User) {
   try {
     [{ users }, { invites }, { deletions }] = await Promise.all([api.users(), api.invites(), api.userDeletions()]);
   } catch (err) {
-    return show(nav(user, "users"), h("p", { class: "error" }, errorText(err)));
+    return show(h("p", { class: "error" }, errorText(err)));
   }
   const reload = () => showUsers(user);
 
@@ -1981,7 +1844,6 @@ async function showUsers(user: User) {
   });
 
   show(
-    nav(user, "users"),
     h("h2", {}, "Users"),
     h(
       "table",
@@ -2029,4 +1891,3 @@ async function showUsers(user: User) {
   );
 }
 
-start().catch((err) => show(h("p", { class: "error" }, errorText(err))));

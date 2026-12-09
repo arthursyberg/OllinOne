@@ -139,7 +139,7 @@ The fixture App's [`notices.go`](../test/fixtures/apps/notes/notices.go) is a co
 
 ## Address and sandbox
 
-The App picks its address with `web.address`, one DNS name such as `notes`, and is served at `https://<address>.<the Admin's domain>` through the Tunnel: on a Hub at `hub.example.com`, `notes` is served at `https://notes.example.com`. The address `hub` is kept for the Hub itself, which the Tunnel serves at `hub.<the Admin's domain>`. The Hub refuses to install an App whose address another installed App already has. Cloudflare's edge ends HTTPS, and Caddy forwards plain HTTP to the web image on `web.port`. The install succeeds once `web.healthCheck` answers 2xx through that address.
+The App picks its address with `web.address`, one DNS name such as `notes`, and is served at `https://<address>.<the Admin's domain>` through the Tunnel: on a Hub at `hub.example.com`, `notes` is served at `https://notes.example.com`. The address `hub` is kept for the Hub itself, which the Tunnel serves at `hub.<the Admin's domain>`. The Hub refuses to install an App whose address another installed App already has. Cloudflare's edge ends HTTPS, and Caddy forwards plain HTTP to the web image on `web.port`. The install succeeds once `web.healthCheck` answers 2xx at the App's home address inside the Core, where the Hub calls it over plain HTTP through Caddy.
 
 Containers run in a sandbox, so build images for it:
 

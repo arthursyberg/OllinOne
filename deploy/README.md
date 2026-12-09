@@ -14,12 +14,12 @@ setup asks for the tunnel token and domain, then carries you to
 
 - **Caddy** is the only container with a published port: 80, the Core's own
   address, for first-run setup. It serves plain HTTP only and ends HTTPS
-  nowhere: Cloudflare's edge ends it for every browser (ADR 0012). It starts from `caddy/boot.json`, which only opens its
-  admin API on a Unix socket in the `caddy-admin` volume that only the Hub and
-  Caddy mount. (Caddy joins every App's network, and its admin API has no
+  nowhere: Cloudflare's edge ends it for every browser (ADR 0012). It
+  starts from `caddy/boot.json`, which only opens its admin API on a Unix
+  socket in the `caddy-admin` volume that only the Hub and Caddy mount.
+  (Caddy joins every App's network, and its admin API has no
   authentication, so it must not listen on a network.) Everything else
-  (its servers and routes) is pushed by the Hub through
-  Caddy's admin API (`POST /load` with the full config, built from Hub state)
+  (its servers and routes) is pushed by the Hub through Caddy's admin API (`POST /load` with the full config, built from Hub state)
   on every Hub start and whenever an App is installed.
 - **Apps** are started by the Hub through the Docker socket, which is mounted
   into the Hub. Each App gets its own network, joined by its containers,

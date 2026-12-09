@@ -31,3 +31,48 @@ func TestTheHubServesNoCertificateToTrust(t *testing.T) {
 		}
 	}
 }
+
+// An App's server reaches the Hub's issuer inside the Core, over plain
+// HTTP at the address it is handed, and nothing else of the Hub there. The
+// document it discovers keeps the one issuer, and the pages a browser
+// opens, at https://hub.<domain>, but sends the server's own calls to the
+// Hub inside the Core.
+func TestAnAppsServerDiscoversTheIssuerInsideTheCore(t *testing.T) {
+	t.Parallel()
+	hub := harness.Start(t)
+	inside := "http://" + hub.HomeHost + ":8082"
+	app := hub.Inside(t)
+
+	var doc map[string]any
+	r := app.DoURL(http.MethodGet, inside+"/oidc/.well-known/openid-configuration", nil)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("discovery inside the Core: %s %s", r.Status, r.Body)
+	}
+	r.JSON(t, &doc)
+	if doc["issuer"] != hub.URL+"/oidc" {
+		t.Fatalf("issuer = %v, want %s/oidc", doc["issuer"], hub.URL)
+	}
+	for _, browser := range []string{"authorization_endpoint", "end_session_endpoint"} {
+		if v, _ := doc[browser].(string); !strings.HasPrefix(v, hub.URL+"/oidc/") {
+			t.Errorf("%s = %q, want it at the Hub's address", browser, v)
+		}
+	}
+	for _, server := range []string{"token_endpoint", "userinfo_endpoint", "introspection_endpoint", "revocation_endpoint", "jwks_uri"} {
+		v, _ := doc[server].(string)
+		if !strings.HasPrefix(v, inside+"/oidc/") {
+			t.Errorf("%s = %q, want it inside the Core at %s", server, v, inside)
+			continue
+		}
+		if server == "jwks_uri" {
+			if r := app.DoURL(http.MethodGet, v, nil); r.StatusCode != http.StatusOK || !bytes.Contains(r.Body, []byte(`"keys"`)) {
+				t.Errorf("the keys inside the Core: %s %s", r.Status, r.Body)
+			}
+		}
+	}
+
+	for _, path := range []string{"/", "/api/v1/session", "/api/v1/setup"} {
+		if r := app.DoURL(http.MethodGet, inside+path, nil); r.StatusCode != http.StatusNotFound {
+			t.Errorf("%s inside the Core: %s, want only the issuer served there", path, r.Status)
+		}
+	}
+}

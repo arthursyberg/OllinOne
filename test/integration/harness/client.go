@@ -50,6 +50,13 @@ func (h *Hub) Home(t testing.TB) *Client {
 	return h.newClient(t, "http://"+h.HomeHost, h.homeTransport())
 }
 
+// Inside returns a new client playing an App's server inside the Core: it
+// sends every request over plain HTTP to Caddy's listener there (8082),
+// which a Core never publishes, as an App reaches it at the Hub's own name.
+func (h *Hub) Inside(t testing.TB) *Client {
+	return h.newClient(t, "http://"+h.HomeHost+":8082", h.insideTransport())
+}
+
 func (h *Hub) newClient(t testing.TB, base string, tr http.RoundTripper) *Client {
 	jar, _ := cookiejar.New(nil)
 	return &Client{t: t, hub: h, base: base, http: &http.Client{

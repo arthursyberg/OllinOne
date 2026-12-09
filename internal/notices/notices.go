@@ -6,13 +6,12 @@
 // A notice is a signed POST to the notice endpoint the App's package
 // declares, sent over plain HTTP through Caddy to the App's home address
 // inside the Core (ADR 0012). The Hub signs the body with an Ed25519 key
-// it makes at first start; every App
-// receives the public half at install, in OLLINONE_NOTICE_KEY. The App
-// acknowledges by answering 2xx once it has acted; until then the Hub
-// retries with backoff. Notices for Uninstalled Apps wait, and are
-// delivered before the App is next marked running. Restoring an App from
-// a backup queues every deletion for it again, so a restore never brings
-// a deleted User back.
+// it makes at first start; every App receives the public half at install,
+// in OLLINONE_NOTICE_KEY. The App acknowledges by answering 2xx once it
+// has acted; until then the Hub retries with backoff. Notices for
+// Uninstalled Apps wait, and are delivered before the App is next marked
+// running. Restoring an App from a backup queues every deletion for it
+// again, so a restore never brings a deleted User back.
 package notices
 
 import (

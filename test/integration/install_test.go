@@ -90,7 +90,8 @@ func TestAdminInstallsAnAppFromTheShop(t *testing.T) {
 		t.Fatalf("shop after install = %+v, want it marked installed", apps)
 	}
 
-	// The App answers at its own address through the Tunnel, and keeps data in the database the Hub made for it.
+	// The App answers at its own address through the Tunnel, and keeps
+	// data in the database the Hub made for it.
 	app := hub.Client(t)
 	if r := app.DoURL(http.MethodPost, wantURL+"/notes", map[string]string{"text": "milk"}); r.StatusCode != http.StatusCreated {
 		t.Fatalf("adding a note: %s %s", r.Status, r.Body)

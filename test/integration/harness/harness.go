@@ -60,11 +60,12 @@ type Hub struct {
 	// HomeHost is the Hub's own name on the home network (OLLINONE_HUB_HOSTS).
 	HomeHost string
 
-	project    string
-	env        []string
-	files      []string
-	httpAddr   string
-	tunnelAddr string
+	project      string
+	env          []string
+	files        []string
+	httpAddr     string
+	tunnelAddr   string
+	internalAddr string
 	// tunnelSetUp says Start completed the Tunnel steps of setup; claim
 	// is the cookie the edge client that verified the Tunnel got.
 	tunnelSetUp bool
@@ -240,11 +241,13 @@ func (h *Hub) PublishTunnelPort(t testing.TB) {
 
 // tunnelPortOverride writes a Compose override that publishes Caddy's
 // Tunnel listener on a random local port, where edge clients play
-// Cloudflare's edge. A Core never publishes it: only cloudflared reaches it.
+// Cloudflare's edge, and its listener inside the Core, where Inside clients
+// play an App's server. A Core publishes neither: only cloudflared and
+// Apps reach them.
 func tunnelPortOverride(t testing.TB) string {
 	t.Helper()
 	f := filepath.Join(t.TempDir(), "tunnel-port.yaml")
-	yaml := "services:\n  caddy:\n    ports:\n      - \"127.0.0.1::8081\"\n"
+	yaml := "services:\n  caddy:\n    ports:\n      - \"127.0.0.1::8081\"\n      - \"127.0.0.1::8082\"\n"
 	if err := os.WriteFile(f, []byte(yaml), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -284,6 +287,12 @@ func (e edgeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		resp.Request = req
 	}
 	return resp, err
+}
+
+// insideTransport sends every request over plain HTTP to Caddy's
+// listener inside the Core, as an App's server reaches it on its network.
+func (h *Hub) insideTransport() http.RoundTripper {
+	return &http.Transport{Proxy: nil, DialContext: h.dial(&h.internalAddr)}
 }
 
 // homeTransport sends every request over plain HTTP to Caddy's port 80:
@@ -373,7 +382,7 @@ func (h *Hub) discoverPorts() error {
 	for _, p := range []struct {
 		container string
 		addr      *string
-	}{{"80", &h.httpAddr}, {"8081", &h.tunnelAddr}} {
+	}{{"80", &h.httpAddr}, {"8081", &h.tunnelAddr}, {"8082", &h.internalAddr}} {
 		out, err := h.compose("port", "caddy", p.container)
 		addr := strings.TrimSpace(out)
 		if err != nil || addr == "" || strings.HasSuffix(addr, ":0") {

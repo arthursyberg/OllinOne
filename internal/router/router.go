@@ -170,24 +170,24 @@ func (r *Router) caddyConfig(tunnelHub string, apps []AppRoute) obj {
 	}
 	// Caddy ends HTTPS nowhere: Cloudflare's edge ends it for every
 	// browser, and inside the Core everything is plain HTTP.
-	plainHTTP := obj{"disable": true}
+	noAutoHTTPS := obj{"disable": true}
 	servers := obj{
 		"internal": obj{
 			"listen":          []string{fmt.Sprintf(":%d", InternalPort)},
 			"routes":          append(routes, notFound("internal")),
-			"automatic_https": plainHTTP,
+			"automatic_https": noAutoHTTPS,
 		},
 		"plain": obj{
 			"listen":          []string{":80"},
 			"routes":          []obj{hubRoute("core", nil, r.cfg.HubUpstream, DoorCore)},
-			"automatic_https": plainHTTP,
+			"automatic_https": noAutoHTTPS,
 		},
 		// Always listening, so cloudflared reaches Caddy as soon as it
 		// runs; it serves nothing until the Tunnel's domain is set.
 		"tunnel": obj{
 			"listen":          []string{fmt.Sprintf(":%d", TunnelPort)},
 			"routes":          append(tunnelRoutes, notFound("tunnel")),
-			"automatic_https": plainHTTP,
+			"automatic_https": noAutoHTTPS,
 		},
 	}
 	return obj{

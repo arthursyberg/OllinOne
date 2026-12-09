@@ -108,8 +108,20 @@ func install(console *installer.Console, answersPath string) (unattended bool, e
 	}
 	console.Printf("\nRemove the thumbstick, then press Enter to restart into OllinOne.")
 	fmt.Scanln()
-	exec.Command("systemctl", "reboot").Run()
+	restart()
 	return false, nil
+}
+
+// restart restarts the machine once the thumbstick is out. systemctl lives
+// on the stick's live system, which is gone by then unless still cached,
+// so when it cannot run, the kernel restarts the machine directly: the
+// installed system is already written and unmounted.
+func restart() {
+	if exec.Command("systemctl", "reboot").Run() == nil {
+		return
+	}
+	syscall.Sync()
+	syscall.Reboot(syscall.LINUX_REBOOT_CMD_RESTART)
 }
 
 func done(out io.Writer, a installer.Answers, res installer.Result) {

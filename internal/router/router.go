@@ -171,13 +171,21 @@ func (r *Router) caddyConfig(remoteHub string, apps []AppRoute) obj {
 		routes = append(routes, proxyRoute(id, obj{"host": hosts}, a.Upstream))
 		subjects = append(subjects, hosts...)
 	}
+	hub := obj{
+		"listen": []string{":443"},
+		"routes": routes,
+		// The plain-HTTP server below makes its own redirects.
+		"automatic_https": obj{"disable_redirects": true},
+	}
+	// Browsers send no server name (SNI) when opened at an IP address, and
+	// Caddy, behind Docker's port mapping, then looks for a certificate for
+	// its container address instead and fails the handshake. Without a
+	// name, use the certificate of the Hub's IP address.
+	if ip := firstIP(r.cfg.HubHosts); ip != "" {
+		hub["tls_connection_policies"] = []obj{{"default_sni": ip}}
+	}
 	servers := obj{
-		"hub": obj{
-			"listen": []string{":443"},
-			"routes": routes,
-			// The plain-HTTP server below makes its own redirects.
-			"automatic_https": obj{"disable_redirects": true},
-		},
+		"hub": hub,
 		"plain": obj{
 			"listen": []string{":80"},
 			"routes": r.plainRoutes(),
@@ -274,4 +282,14 @@ func proxyRoute(id string, match obj, upstream string, setHeaders ...obj) obj {
 		"terminal": true,
 		"handle":   []obj{proxy},
 	}
+}
+
+// firstIP returns the first of hosts that is an IP address, or "".
+func firstIP(hosts []string) string {
+	for _, h := range hosts {
+		if net.ParseIP(h) != nil {
+			return h
+		}
+	}
+	return ""
 }

@@ -44,6 +44,12 @@ func WriteTargetConfig(root string, a Answers, l Layout, address string) error {
 	if err != nil {
 		return err
 	}
+	// The Hub reaches the Docker socket through the docker group, whose
+	// id Debian picks when it installs docker.io.
+	dockerGID := ""
+	if gid, ok := groupID(filepath.Join(root, "etc/group"), "docker"); ok {
+		dockerGID = "OLLINONE_DOCKER_GID=" + gid + "\n"
+	}
 	unlock := "discard"
 	if l.TPM {
 		unlock += ",tpm2-device=auto"
@@ -65,8 +71,8 @@ func WriteTargetConfig(root string, a Answers, l Layout, address string) error {
 		{"etc/crypttab", fmt.Sprintf("# <target name>\t<source device>\t<key file>\t<options>\n%s\tUUID=%s\tnone\tluks,%s\n", MapperName, l.LUKS, unlock), 0o644},
 		// Read by docker-compose for deploy/compose.yaml (the Hub's).
 		{strings.TrimPrefix(PlatformDir, "/") + "/.env", fmt.Sprintf(
-			"OLLINONE_HUB_HOSTS=%s.local,%s\nOLLINONE_CORE_DIR=%s\nOLLINONE_DB_PASSWORD=%s\n",
-			a.Hostname, address, filepath.Dir(RecoveryKeyFile), dbPassword), 0o600},
+			"OLLINONE_HUB_HOSTS=%s.local,%s\nOLLINONE_CORE_DIR=%s\nOLLINONE_DB_PASSWORD=%s\n%s",
+			a.Hostname, address, filepath.Dir(RecoveryKeyFile), dbPassword, dockerGID), 0o600},
 		{strings.TrimPrefix(RecoveryKeyFile, "/"), l.RecoveryKey + "\n", 0o640},
 	}
 	if a.SSHKey != "" {
@@ -133,4 +139,19 @@ func networkFile(n Network) (name, content string) {
 	}
 	b.WriteString("MulticastDNS=yes\n")
 	return "10-" + n.Interface + ".network", b.String()
+}
+
+// groupID returns the id of the named group in an /etc/group file.
+func groupID(path, name string) (string, bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Split(line, ":")
+		if len(f) >= 3 && f[0] == name && f[2] != "" {
+			return f[2], true
+		}
+	}
+	return "", false
 }

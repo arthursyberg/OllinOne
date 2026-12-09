@@ -39,6 +39,8 @@ func TestTargetWithDHCPAndTPM(t *testing.T) {
 	a := Answers{Disk: "/dev/sda", Network: Network{Mode: DHCP}, Hostname: "den"}
 	l := testLayout
 	l.TPM = true
+	os.MkdirAll(filepath.Join(root, "etc"), 0o755)
+	os.WriteFile(filepath.Join(root, "etc/group"), []byte("root:x:0:\ndocker:x:104:\n"), 0o644)
 	if err := WriteTargetConfig(root, a, l, "192.168.1.57"); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +57,8 @@ func TestTargetWithDHCPAndTPM(t *testing.T) {
 	contains(t, root, "etc/crypttab", "ollinone-data\tUUID=11111111-1111-1111-1111-111111111111\tnone\tluks,discard,tpm2-device=auto")
 	contains(t, root, "opt/ollinone/.env",
 		"OLLINONE_HUB_HOSTS=den.local,192.168.1.57\n",
-		"OLLINONE_CORE_DIR=/var/lib/ollinone/core\n")
+		"OLLINONE_CORE_DIR=/var/lib/ollinone/core\n",
+		"OLLINONE_DOCKER_GID=104\n")
 
 	key := filepath.Join(root, "var/lib/ollinone/core/disk-recovery-key")
 	if got := read(t, root, "var/lib/ollinone/core/disk-recovery-key"); got != testLayout.RecoveryKey+"\n" {

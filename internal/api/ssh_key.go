@@ -18,8 +18,8 @@ func (s *server) routesSSHKey(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+Prefix+"/ssh-key", s.adminOnly(s.getSSHKey))
 	mux.HandleFunc("PUT "+Prefix+"/ssh-key", s.adminOnly(s.putSSHKey))
 	mux.HandleFunc("DELETE "+Prefix+"/ssh-key", s.adminOnly(s.deleteSSHKey))
-	mux.HandleFunc("POST "+Prefix+"/setup/ssh-key", s.setupSSHStep(false))
-	mux.HandleFunc("POST "+Prefix+"/setup/ssh-key/skip", s.setupSSHStep(true))
+	mux.HandleFunc("POST "+Prefix+"/setup/ssh-key", s.firstAdmin(s.takeSetupSSHStep))
+	mux.HandleFunc("POST "+Prefix+"/setup/ssh-key/skip", s.firstAdmin(s.skipSetupSSHStep))
 }
 
 type sshKeyJSON struct {
@@ -59,31 +59,39 @@ func (s *server) deleteSSHKey(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// setupSSHStep sets the key (or skips it) for the first Admin, signed in
-// by finishing setup, while the step is open.
-func (s *server) setupSSHStep(skip bool) http.HandlerFunc {
+// firstAdmin lets in the first Admin, signed in by finishing setup and so
+// without a second factor yet; the setup step checks it is still open.
+func (s *server) firstAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return s.signedIn(func(w http.ResponseWriter, r *http.Request) {
 		if currentUser(r).Role != identity.RoleAdmin {
 			writeError(w, http.StatusForbidden, "admin_only", "only Admins can do this")
 			return
 		}
-		var in struct {
-			Key string `json:"key"`
-		}
-		if !skip && !readJSON(w, r, &in) {
-			return
-		}
-		k, err := s.SSHKey.TakeSetupStep(r.Context(), in.Key, skip)
-		if err != nil {
-			s.sshKeyError(w, r, err)
-			return
-		}
-		if k == nil {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		writeJSON(w, http.StatusOK, sshKeyJSON{Key: k})
+		next(w, r)
 	})
+}
+
+func (s *server) takeSetupSSHStep(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Key string `json:"key"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	k, err := s.SSHKey.TakeSetupStep(r.Context(), in.Key)
+	if err != nil {
+		s.sshKeyError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, sshKeyJSON{Key: &k})
+}
+
+func (s *server) skipSetupSSHStep(w http.ResponseWriter, r *http.Request) {
+	if err := s.SSHKey.SkipSetupStep(r.Context()); err != nil {
+		s.sshKeyError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) sshKeyError(w http.ResponseWriter, r *http.Request, err error) {

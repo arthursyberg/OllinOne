@@ -52,6 +52,8 @@ func invalid(format string, a ...any) error {
 	return &InvalidKeyError{Reason: fmt.Sprintf(format, a...)}
 }
 
+const oneKey = "paste exactly one SSH public key, on one line"
+
 const notAKey = "that is not an SSH public key: paste one whole line from a .pub file, such as ~/.ssh/id_ed25519.pub, starting with ssh-ed25519, ecdsa-sha2 or ssh-rsa"
 
 // Parse checks one pasted OpenSSH public key line, as in id_ed25519.pub.
@@ -63,7 +65,7 @@ func Parse(pasted string) (Key, error) {
 	case strings.Contains(line, "PRIVATE KEY"):
 		return Key{}, invalid("that is a private key, which must never leave your computer: paste the public key from the matching .pub file instead")
 	case strings.ContainsAny(line, "\r\n"):
-		return Key{}, invalid("paste exactly one SSH public key, on one line")
+		return Key{}, invalid(oneKey)
 	}
 	pub, comment, options, rest, err := ssh.ParseAuthorizedKey([]byte(line))
 	if err != nil {
@@ -73,7 +75,7 @@ func Parse(pasted string) (Key, error) {
 		return Key{}, invalid(`paste the key alone, without options such as command="..." before it`)
 	}
 	if len(rest) > 0 {
-		return Key{}, invalid("paste exactly one SSH public key, on one line")
+		return Key{}, invalid(oneKey)
 	}
 	// ParseAuthorizedKey takes the type from the key data, so a line
 	// labelled with another type would still parse.

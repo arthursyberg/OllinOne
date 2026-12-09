@@ -235,7 +235,7 @@ func run(log *slog.Logger) error {
 		Home:                home,
 		Proxies:             homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
 		DiskRecoveryKeyFile: cfg.DiskRecoveryKeyFile,
-		SSHKey:              sshkey.NewStore(cfg.SSHKeyFile, db),
+		SSHKey:              sshkey.NewStore(cfg.SSHKeyFile, db, cfg.SSHSetupWindow),
 		Updates:             updateStatus,
 		RemoteAccess:        remote,
 		Restart:             func() { restartOnce.Do(func() { close(restart) }) },

@@ -46,6 +46,7 @@ services:
       OLLINONE_PKI_DIR: /pki
       OLLINONE_DISK_RECOVERY_KEY_FILE: /run/ollinone/core/disk-recovery-key
       OLLINONE_SSH_KEY_FILE: /run/ollinone/ssh/authorized_keys
+      OLLINONE_SSH_SETUP_WINDOW: ${OLLINONE_SSH_SETUP_WINDOW:-1h}
       OLLINONE_VALKEY_SOCKET: /run/valkey-admin/valkey.sock
       OLLINONE_VALKEY_PASSWORD_FILE: /run/valkey-admin/hub-password
       OLLINONE_SECRETS_KEY_FILE: /var/lib/ollinone/hub/secrets.key

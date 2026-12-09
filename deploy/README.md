@@ -102,6 +102,7 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `TZ` | *(UTC)* | The Hub's time zone, such as `America/Chicago`, for the nightly backup's time. |
 | `OLLINONE_CORE_DIR` | *(empty volume)* | Folder the Core installer leaves files in for the Hub, mounted read-only. If it holds `disk-recovery-key`, first-run setup adds that key to the Recovery Kit. A Core sets it to `/var/lib/ollinone/core`. |
 | `OLLINONE_SSH_DIR` | *(empty volume)* | The one Core folder the Hub may write: it keeps the SSH key for repairs there as `authorized_keys`, which the Core's sshd reads. A Core sets it to `/var/lib/ollinone/ssh`; elsewhere nothing reads it. |
+| `OLLINONE_SSH_SETUP_WINDOW` | `1h` | How long after the first Admin is created first-run setup still offers its optional SSH key step, which needs no second factor. Afterwards the key is set in settings. |
 
 The Hub process itself also reads `OLLINONE_DATABASE_URL`, `OLLINONE_LISTEN`,
 `OLLINONE_CADDY_ADMIN`, `OLLINONE_CADDY_HTTPS`, `OLLINONE_INSTANCE`,

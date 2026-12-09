@@ -5,6 +5,7 @@ package integration
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/arthursyberg/OllinOne/test/integration/harness"
 )
@@ -79,9 +80,9 @@ func TestSetupOffersAnSSHKeyStepThatCanBeSkipped(t *testing.T) {
 		http.StatusConflict, "ssh_key_step_taken")
 
 	// Skipping leaves no key at all.
-	settings := setUpSecondFactorFor(t, admin)
+	turnOnSecondFactor(t, admin)
 	var state sshKeyState
-	settings.Get("/api/v1/ssh-key").JSON(t, &state)
+	admin.Get("/api/v1/ssh-key").JSON(t, &state)
 	if state.Key != nil {
 		t.Fatalf("a skipped SSH step left a key: %+v", state.Key)
 	}
@@ -113,9 +114,9 @@ func TestSetupRefusesAMalformedSSHKeyAndAcceptsAGoodOne(t *testing.T) {
 		t.Fatal("the SSH step is still offered after a key was set")
 	}
 
-	settings := setUpSecondFactorFor(t, admin)
+	turnOnSecondFactor(t, admin)
 	var state sshKeyState
-	settings.Get("/api/v1/ssh-key").JSON(t, &state)
+	admin.Get("/api/v1/ssh-key").JSON(t, &state)
 	if state.Key == nil || state.Key.Type != "ssh-ed25519" || state.Key.Fingerprint != repairFingerprint {
 		t.Fatalf("key after setup = %+v", state.Key)
 	}
@@ -206,10 +207,19 @@ func TestOnlyAdminsSeeOrChangeTheSSHKey(t *testing.T) {
 	}
 }
 
-// setUpSecondFactorFor turns on the second factor for the Admin signed in
-// on c, as the settings need.
-func setUpSecondFactorFor(t *testing.T, c *harness.Client) *harness.Client {
-	t.Helper()
-	turnOnSecondFactor(t, c)
-	return c
+// The setup step needs no second factor, so it does not wait forever for
+// an Admin who never turns one on.
+func TestTheSetupSSHStepClosesAfterItsWindow(t *testing.T) {
+	t.Parallel()
+	hub := harness.Start(t, harness.WithEnv("OLLINONE_SSH_SETUP_WINDOW", "3s"))
+	admin := finishSetup(t, hub, "ana")
+	if !sshStepOpen(t, admin) {
+		t.Fatal("the SSH step is not offered right after setup")
+	}
+	time.Sleep(4 * time.Second)
+	if sshStepOpen(t, admin) {
+		t.Fatal("the SSH step is still offered after its window")
+	}
+	wantError(t, "set a key after the window", admin.Post("/api/v1/setup/ssh-key", map[string]string{"key": repairKey}),
+		http.StatusConflict, "ssh_key_step_taken")
 }

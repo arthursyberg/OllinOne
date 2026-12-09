@@ -137,3 +137,19 @@ func TestAskLeavesTheSSHKeyToTheHub(t *testing.T) {
 		t.Errorf("the installer still talks about SSH, which is set in the Hub's setup:\n%s", out)
 	}
 }
+
+func TestAskRecommendsSecureBootWhenItIsOff(t *testing.T) {
+	m := testMachine(true)
+	m.SecureBoot = false
+	_, out, err := ask(t, m, "", "ERASE", "", "", "yes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Secure Boot is off") || !strings.Contains(out, "turn Secure Boot on") {
+		t.Errorf("output should recommend turning Secure Boot on:\n%s", out)
+	}
+	_, out, _ = ask(t, testMachine(true), "", "ERASE", "", "", "yes")
+	if strings.Contains(out, "Secure Boot is off") {
+		t.Errorf("Secure Boot is on, yet the output says it is off:\n%s", out)
+	}
+}

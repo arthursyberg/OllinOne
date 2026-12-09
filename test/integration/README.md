@@ -2,12 +2,17 @@
 
 These tests start a real Hub with real Docker, PostgreSQL and Caddy and drive
 it only the way the outside world can: through the Hub API (`/api/v1/...`),
-the OIDC endpoints, and App routes, all over HTTPS. They never reach
+the OIDC endpoints, and App routes, through the Tunnel as Cloudflare's edge
+would send them, or at the Core's own address for first-run setup. They never reach
 into a Hub module or assert on how Docker or Caddy were called.
 
 ## Running
 
-Needs Docker (with Compose v2), Go and Node.js on the host.
+Needs Docker (with Compose v2), Go and Node.js on the host. Where the Docker
+socket the Hub mounts belongs to another group than on the host (Docker
+Desktop's is root's), set `OLLINONE_DOCKER_GID` (`0` there). Tests that
+install fixture Apps need the Docker engine to reach a registry on the host's
+`127.0.0.1`, which Docker Desktop's does not: run those on Linux.
 
 ```sh
 go test -tags integration ./test/integration/...          # everything
@@ -32,8 +37,8 @@ package integration
 
 func TestSomething(t *testing.T) {
 	t.Parallel()
-	hub := harness.Start(t)                 // fresh Hub stack, torn down after the test
-	admin := hub.Client(t)                  // a browser: own cookie jar, trusts only the Hub's CA
+	hub := harness.Start(t)                 // fresh Hub stack with its Tunnel, torn down after the test
+	admin := hub.Client(t)                  // a browser through the Tunnel, with its own cookie jar
 	setUpFirstAdmin(t, hub, "ana")          // helper in session_test.go
 	r := admin.Post("/api/v1/session", map[string]string{"username": "ana", "password": "..."})
 	if r.StatusCode != http.StatusOK { t.Fatalf("%s %s", r.Status, r.Body) }
@@ -43,25 +48,40 @@ func TestSomething(t *testing.T) {
 What the harness gives you (`test/integration/harness`):
 
 - `harness.Start(t, opts...)` starts `deploy/compose.yaml` as its own Compose
-  project with a random name and random `127.0.0.1` ports, waits until the Hub
-  answers over HTTPS, and removes containers, networks and volumes when the
-  test ends. If the test failed, the stack's logs are printed first.
-  Options: `harness.WithEnv("OLLINONE_...", value)` sets a Hub setting (any
-  variable `deploy/compose.yaml` passes through), `harness.WithHost(name)`
-  changes the Hub's address (default `hub.home.arpa`).
-- `hub.Client(t)` is an HTTPS client that resolves the Hub's address to the
-  stack, trusts only the Hub's root CA, keeps cookies and does not follow
-  redirects. `Get`, `Post`, `Do`, `DoWithHeaders` and `DoURL` return a fully read
-  `*harness.Response`; `r.JSON(t, &v)` decodes it. `Cookies`/`SetCookies` move
-  a session between clients.
-- `harness.CloudflaredStub(t)` is a local image of a stand-in for cloudflared
-  (`test/fixtures/cloudflared`), for `WithEnv("OLLINONE_CLOUDFLARED_IMAGE", ...)`:
-  it answers `/ready` as cloudflared does, and never connects with a token
-  whose secret is `refused`. Tests cannot reach Cloudflare itself.
+  project with a random name and random `127.0.0.1` ports (Caddy's Tunnel
+  listener included, which a Core never publishes), waits until the Hub
+  answers, and completes the Tunnel steps of first-run setup with the
+  cloudflared stand-in at `harness.Domain`: the Hub then waits for its first
+  Admin at `https://hub.<harness.Domain>` (`hub.URL`). It removes containers,
+  networks and volumes when the test ends. If the test failed, the stack's
+  logs are printed first. Options: `harness.WithEnv("OLLINONE_...", value)`
+  sets a Hub setting (any variable `deploy/compose.yaml` passes through),
+  `harness.WithHost(name)` changes the Hub's own name on the home network
+  (default `hub.home.arpa`), and `harness.WithoutTunnel()` stops at the
+  first step of setup.
+- `hub.Client(t)` is an edge client: it plays Cloudflare's edge, sending every
+  request (for any name) over plain HTTP to Caddy's Tunnel listener with
+  `Cf-Connecting-Ip` set, while keeping `https://` addresses so cookies and
+  redirects look as a browser sees them. It keeps cookies and does not follow
+  redirects. `Get`, `Post`, `Do`, `DoWithHeaders` and `DoURL` return a fully
+  read `*harness.Response`; `r.JSON(t, &v)` decodes it. `Cookies`/`SetCookies`
+  move a session between clients.
+- `hub.SetupClient(t)` is an edge client holding the setup claim of the
+  browser that followed the setup link: only it may create the first Admin
+  or start a Hub Restore.
+- `hub.Home(t)` is a client at the Core's own address over plain HTTP, from
+  the home network. `hub.HTTPSClient(t)` reaches the Hub's own name over HTTPS
+  trusting only the Hub's root CA, for the certificate authority's tests
+  until it goes.
+- `harness.CloudflaredStub(t)` is the stand-in for cloudflared
+  (`test/fixtures/cloudflared`) every Hub runs: it answers `/ready` as
+  cloudflared does, and never connects with a token whose secret is
+  `refused` (`harness.TunnelToken("refused")`). Tests cannot reach Cloudflare
+  itself.
 - `hub.ComposeErr(args...)` runs a `docker compose` command and returns its
   error instead of failing the test.
 - `hub.RootCA()` is the Hub's root certificate, `hub.Restart(t, services...)`
-  restarts services (all by default) and waits for HTTPS again, and
+  restarts services (all by default) and waits for the Hub again, and
   `hub.Compose(t, args...)` runs any `docker compose` command on the stack.
 
 Rules, because several runs share one Docker host:
@@ -73,9 +93,7 @@ Rules, because several runs share one Docker host:
   them with the project's random name and remove them in `t.Cleanup`.
 - Assert only on what an Admin, User, App or Sister App could observe.
   `hub.Compose` is for setting up conditions (restarting, simulating a lost
-  volume), not for peeking at state. The one exception: remote access tests send
-  requests to Caddy's server for the tunnel from inside Caddy's container,
-  as cloudflared would, because nothing outside the stack can reach it.
+  volume), not for peeking at state.
 
 ## Fixture Apps and Sources
 
@@ -92,7 +110,7 @@ which writes a note and exits at start so its install fails late.
 source := harness.FixtureSource(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK})
 hub := harness.Start(t, harness.WithOfficialSource(source))
 // ... install it through POST /api/v1/apps, then:
-hub.Client(t).DoURL(http.MethodGet, "https://notes."+harness.DefaultHost+"/notes", nil)
+hub.Client(t).DoURL(http.MethodGet, "https://notes."+harness.Domain+"/notes", nil)
 ```
 
 - The first `FixtureSource` of a test binary builds every fixture image and
@@ -106,8 +124,8 @@ hub.Client(t).DoURL(http.MethodGet, "https://notes."+harness.DefaultHost+"/notes
   packages to it; the Hub sees them after `POST /api/v1/shop/refresh`.
 - `WithOfficialSource` mounts the repository into the Hub with a Compose
   override file and names it the Official Source.
-- The client's transport sends every host name to the stack's Caddy, so App
-  addresses need no extra setup in tests.
+- The edge client sends every host name to the stack's Tunnel listener, so
+  App addresses need no extra setup in tests.
 - To check what is left on the machine, filter Docker objects by the label
   `ollinone.instance=<hub.Project()>`; that is how an Admin would find them
   too.

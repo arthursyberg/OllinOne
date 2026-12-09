@@ -148,6 +148,9 @@ func (c *core) update(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ollinone-update: %v\n%s", err, out)
 	}
+	// The Core's updater recreates Caddy from compose.yaml alone, which
+	// does not publish the Tunnel listener the edge clients need.
+	c.hub.PublishTunnelPort(t)
 	c.hub.WaitReady(t)
 }
 

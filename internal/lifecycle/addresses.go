@@ -9,44 +9,44 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arthursyberg/OllinOne/internal/remoteaccess"
+	"github.com/arthursyberg/OllinOne/internal/tunnel"
 )
 
-// Addresses with remote access. While it is on, every App is also served
-// at <address>.<the Admin's domain>: its client may send Users back to
-// both addresses, the App is told its remote address (OLLINONE_APP_URL)
-// and the Hub's remote issuer (OLLINONE_OIDC_ISSUER), and on its network
-// Caddy also answers to the Hub's remote name, so the App's server reaches
-// the issuer without leaving the Core. Turning remote access on or off
-// changes all of that for every installed App, with no reinstall: the
-// App's containers are recreated with the new values and keep their App
-// Data.
+// Addresses under the Tunnel's domain. Once first-run setup has the
+// domain, every App is served at <address>.<domain> through the Tunnel as
+// well as at its home address inside the Core: its client may send Users
+// back to both addresses, the App is told its address under the domain
+// (OLLINONE_APP_URL) and the Hub's issuer (OLLINONE_OIDC_ISSUER), and on
+// its network Caddy also answers to hub.<domain>, so the App's server
+// reaches the issuer without leaving the Core. Setting the domain changes
+// all of that for every installed App, with no reinstall: the App's
+// containers are recreated with the new values and keep their App Data.
 
-// SetRemote turns remote access on for Apps under domain, or off when
-// domain is empty, and re-addresses every installed App. The issuer the
-// Apps are handed is the Provider's at the time of the call, so change it
-// first. A failure for one App does not stop the others; calling SetRemote
-// again finishes the job.
-func (l *Lifecycle) SetRemote(ctx context.Context, domain string) error {
+// SetTunnelDomain gives Apps addresses under the Tunnel's domain and
+// re-addresses every installed App. The issuer the Apps are handed is the
+// Provider's at the time of the call, so change it first. A failure for
+// one App does not stop the others; calling SetTunnelDomain again finishes
+// the job.
+func (l *Lifecycle) SetTunnelDomain(ctx context.Context, domain string) error {
 	ctx = context.WithoutCancel(ctx)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.remote.Store(&domain)
+	l.domain.Store(&domain)
 	return l.readdress(ctx)
 }
 
-// RemoteDomain is the Admin's domain while remote access is on, else "".
-func (l *Lifecycle) RemoteDomain() string {
-	if d := l.remote.Load(); d != nil {
+// TunnelDomain is the Tunnel's domain, or "" before setup has it.
+func (l *Lifecycle) TunnelDomain() string {
+	if d := l.domain.Load(); d != nil {
 		return *d
 	}
 	return ""
 }
 
-// remoteHub is the Hub's remote address, or "" while remote access is off.
-func (l *Lifecycle) remoteHub() string {
-	if d := l.RemoteDomain(); d != "" {
-		return remoteaccess.HubHost(d)
+// tunnelHub is the Hub's address under the Tunnel's domain, or "".
+func (l *Lifecycle) tunnelHub() string {
+	if d := l.TunnelDomain(); d != "" {
+		return tunnel.HubHost(d)
 	}
 	return ""
 }
@@ -56,29 +56,30 @@ func (l *Lifecycle) address(host string) string {
 	return strings.TrimSuffix(host, "."+l.cfg.AppDomain)
 }
 
-// remoteHost is the App's remote address, or "" while remote access is off.
-func (l *Lifecycle) remoteHost(host string) string {
-	if d := l.RemoteDomain(); d != "" {
-		return remoteaccess.AppHost(d, l.address(host))
+// tunnelHost is the App's address under the Tunnel's domain, or "".
+func (l *Lifecycle) tunnelHost(host string) string {
+	if d := l.TunnelDomain(); d != "" {
+		return tunnel.AppHost(d, l.address(host))
 	}
 	return ""
 }
 
-// appURL is the address the App is told it is served at: its remote one
-// while remote access is on, which works at home too.
+// appURL is the address the App is served at: under the Tunnel's domain,
+// the way every browser reaches it (its home address only before setup
+// has a domain, when no App can be installed yet).
 func (l *Lifecycle) appURL(host string) string {
-	if r := l.remoteHost(host); r != "" {
+	if r := l.tunnelHost(host); r != "" {
 		return "https://" + r
 	}
 	return "https://" + host
 }
 
 // redirectURIs are the addresses the App's client may send Users back to:
-// each path at the App's home address and, while remote access is on, at
-// its remote address.
+// each path at the App's home address and at its address under the
+// Tunnel's domain.
 func (l *Lifecycle) redirectURIs(host string, paths []string) []string {
 	hosts := []string{host}
-	if r := l.remoteHost(host); r != "" {
+	if r := l.tunnelHost(host); r != "" {
 		hosts = append(hosts, r)
 	}
 	var out []string
@@ -91,20 +92,20 @@ func (l *Lifecycle) redirectURIs(host string, paths []string) []string {
 }
 
 // caddyAliases are the names Caddy answers to on every App's network: the
-// Hub's own name and, while remote access is on, its remote name.
+// Hub's own name and its name under the Tunnel's domain.
 func (l *Lifecycle) caddyAliases() []string {
 	var out []string
 	if l.cfg.HubName != "" && net.ParseIP(l.cfg.HubName) == nil {
 		out = append(out, l.cfg.HubName)
 	}
-	if r := l.remoteHub(); r != "" {
+	if r := l.tunnelHub(); r != "" {
 		out = append(out, r)
 	}
 	return out
 }
 
 // readdress brings Caddy's routes and every installed App in line with
-// whether remote access is on. It changes only what differs, so running
+// the Tunnel's domain. It changes only what differs, so running
 // it again, or at every start, is cheap. The caller holds l.mu.
 func (l *Lifecycle) readdress(ctx context.Context) error {
 	if err := l.syncRoutes(ctx, ""); err != nil {

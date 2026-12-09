@@ -35,7 +35,7 @@ type setupSSHStep struct {
 // returned client without a second factor yet, as setup leaves them.
 func finishSetup(t *testing.T, hub *harness.Hub, username string) *harness.Client {
 	t.Helper()
-	c := hub.Client(t)
+	c := hub.SetupClient(t)
 	r := c.Post("/api/v1/setup", map[string]string{"username": username, "password": "a long admin password"})
 	wantStatus(t, "start setup", r, http.StatusCreated)
 	var started setupStarted

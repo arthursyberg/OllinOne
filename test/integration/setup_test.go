@@ -12,8 +12,7 @@ import (
 )
 
 type setupStatus struct {
-	Open        bool `json:"open"`
-	HomeNetwork bool `json:"homeNetwork"`
+	Open bool `json:"open"`
 }
 
 type setupStarted struct {
@@ -40,12 +39,13 @@ func errorCode(t *testing.T, r *harness.Response) string {
 func TestFirstRunSetupCreatesTheFirstAdminAndRecoveryKit(t *testing.T) {
 	t.Parallel()
 	hub := harness.Start(t)
-	c := hub.Client(t)
+	// The browser that arrived through the Tunnel with the setup link.
+	c := hub.SetupClient(t)
 
 	var status setupStatus
 	c.Get("/api/v1/setup").JSON(t, &status)
-	if !status.Open || !status.HomeNetwork {
-		t.Fatalf("fresh Hub setup status = %+v, want open from the home network", status)
+	if !status.Open {
+		t.Fatalf("fresh Hub setup status = %+v, want open", status)
 	}
 
 	resp := c.Post("/api/v1/setup", map[string]string{"username": "ana", "password": "correct horse battery"})
@@ -94,8 +94,7 @@ func TestFirstRunSetupCreatesTheFirstAdminAndRecoveryKit(t *testing.T) {
 	if status.Open {
 		t.Fatal("setup still open after the first Admin exists")
 	}
-	other := hub.Client(t)
-	r = other.Post("/api/v1/setup", map[string]string{"username": "mallory", "password": "another long password"})
+	r = hub.SetupClient(t).Post("/api/v1/setup", map[string]string{"username": "mallory", "password": "another long password"})
 	if r.StatusCode != http.StatusConflict || errorCode(t, r) != "setup_completed" {
 		t.Fatalf("second setup: %s %s", r.Status, r.Body)
 	}
@@ -107,39 +106,6 @@ type sessionInfo struct {
 		Role         string `json:"role"`
 		SecondFactor bool   `json:"secondFactor"`
 	} `json:"user"`
-}
-
-func TestFirstRunSetupIsOnlyReachableFromTheHomeNetwork(t *testing.T) {
-	t.Parallel()
-	// Count only a documentation range as home, so this test's own
-	// address (Docker's bridge gateway, a private address) is outside it.
-	hub := harness.Start(t, harness.WithEnv("OLLINONE_HOME_NETWORKS", "192.0.2.0/24"))
-	c := hub.Client(t)
-
-	var status setupStatus
-	c.Get("/api/v1/setup").JSON(t, &status)
-	if !status.Open || status.HomeNetwork {
-		t.Fatalf("setup status from outside = %+v, want open but not home network", status)
-	}
-	r := c.Post("/api/v1/setup", map[string]string{"username": "ana", "password": "correct horse battery"})
-	if r.StatusCode != http.StatusForbidden || errorCode(t, r) != "not_home_network" {
-		t.Fatalf("setup from outside the home network: %s %s", r.Status, r.Body)
-	}
-	r = c.Post("/api/v1/setup/complete", map[string]string{"setupToken": "x", "recoveryCode": "y"})
-	if r.StatusCode != http.StatusForbidden {
-		t.Fatalf("finishing setup from outside the home network: %s %s", r.Status, r.Body)
-	}
-}
-
-func TestClientCannotClaimAHomeAddress(t *testing.T) {
-	t.Parallel()
-	hub := harness.Start(t, harness.WithEnv("OLLINONE_HOME_NETWORKS", "192.0.2.0/24"))
-	c := hub.Client(t)
-	req := map[string]string{"username": "ana", "password": "correct horse battery"}
-	r := c.DoWithHeaders(http.MethodPost, "/api/v1/setup", req, http.Header{"X-Forwarded-For": {"192.0.2.10"}})
-	if r.StatusCode != http.StatusForbidden {
-		t.Fatalf("setup with a spoofed X-Forwarded-For: %s %s", r.Status, r.Body)
-	}
 }
 
 func TestRecoveryKitHoldsTheDiskRecoveryKeyOnACore(t *testing.T) {
@@ -154,7 +120,7 @@ func TestRecoveryKitHoldsTheDiskRecoveryKeyOnACore(t *testing.T) {
 		t.Fatal(err)
 	}
 	hub := harness.Start(t, harness.WithEnv("OLLINONE_CORE_DIR", coreDir))
-	c := hub.Client(t)
+	c := hub.SetupClient(t)
 
 	r := c.Post("/api/v1/setup", map[string]string{"username": "ana", "password": "correct horse battery"})
 	if r.StatusCode != http.StatusCreated {

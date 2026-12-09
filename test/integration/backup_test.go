@@ -78,7 +78,7 @@ func TestAdminRestoresOneAppToABackup(t *testing.T) {
 	installNotes(t, admin, notesID)
 	installNotes(t, admin, otherID)
 	c := hub.Client(t)
-	url, otherURL := notesURL, "https://other."+harness.DefaultHost
+	url, otherURL := notesURL, "https://other."+harness.Domain
 	writeNotesData(t, c, url)
 	writeNotesData(t, c, otherURL)
 	before := readNotesData(t, c, url)
@@ -210,7 +210,7 @@ func TestBackupProblemsAreAlerts(t *testing.T) {
 func TestRecoveryKitHoldsTheBackupKey(t *testing.T) {
 	t.Parallel()
 	hub := harness.Start(t)
-	c := hub.Client(t)
+	c := hub.SetupClient(t)
 	r := c.Post("/api/v1/setup", map[string]string{"username": "ana", "password": "a long admin password"})
 	var started setupStarted
 	r.JSON(t, &started)

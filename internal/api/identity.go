@@ -11,6 +11,8 @@ import (
 
 	"github.com/arthursyberg/OllinOne/internal/backup"
 	"github.com/arthursyberg/OllinOne/internal/identity"
+	"github.com/arthursyberg/OllinOne/internal/router"
+	"github.com/arthursyberg/OllinOne/internal/tunnel"
 )
 
 // sessionCookie holds the session token. It is Secure (the Hub is only
@@ -33,25 +35,14 @@ func toSessionJSON(u identity.User) sessionJSON {
 
 func (s *server) routesIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+Prefix+"/setup", s.getSetup)
-	mux.HandleFunc("POST "+Prefix+"/setup", s.homeOnly(s.startSetup))
-	mux.HandleFunc("POST "+Prefix+"/setup/complete", s.homeOnly(s.completeSetup))
-	mux.HandleFunc("POST "+Prefix+"/setup/restore", s.homeOnly(s.restoreHub))
+	mux.HandleFunc("POST "+Prefix+"/setup", s.claimedOnly(s.startSetup))
+	mux.HandleFunc("POST "+Prefix+"/setup/complete", s.claimedOnly(s.completeSetup))
+	mux.HandleFunc("POST "+Prefix+"/setup/restore", s.claimedOnly(s.restoreHub))
 	mux.HandleFunc("POST "+Prefix+"/session", s.signIn)
 	mux.HandleFunc("GET "+Prefix+"/session", s.signedIn(s.getSession))
 	mux.HandleFunc("DELETE "+Prefix+"/session", s.signOut)
 	s.routesUsers(mux)
 	s.routesMe(mux)
-}
-
-// homeOnly refuses requests that do not come from the home network.
-func (s *server) homeOnly(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.Home.FromHome(r, s.Proxies) {
-			writeError(w, http.StatusForbidden, "not_home_network", "first-run setup is only reachable from the home network")
-			return
-		}
-		next(w, r)
-	}
 }
 
 type userKey struct{}
@@ -103,15 +94,36 @@ func currentUser(r *http.Request) identity.User {
 	return u
 }
 
+// getSetup tells where first-run setup stands (see setupStep), and what
+// the browser asking needs for its step: the routes to add once the
+// domain is typed, and whether it holds the setup claim.
 func (s *server) getSetup(w http.ResponseWriter, r *http.Request) {
-	open, err := s.Identity.SetupOpen(r.Context())
+	step, st, err := s.setupStep(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
+	claimed, err := s.claimed(r)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	door := s.door(r)
 	out := map[string]any{
-		"open":        open,
+		"step":        step,
+		"open":        step != stepDone,
+		"door":        door,
 		"homeNetwork": s.Home.FromHome(r, s.Proxies),
+		"claimed":     claimed && door == router.DoorTunnel,
+		"connected":   st.Connected,
+	}
+	// Outside the home network the Core's address tells nothing of the
+	// Tunnel being set up.
+	private := door == router.DoorCore && !s.Home.FromHome(r, s.Proxies)
+	if st.Domain != "" && !private {
+		out["domain"] = st.Domain
+		out["hubUrl"] = tunnel.HubURL(st.Domain)
+		out["routes"] = tunnelRoutes(st.Domain)
 	}
 	// The optional last step: the first Admin may paste an SSH key.
 	if s.SSHKey != nil {

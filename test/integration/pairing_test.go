@@ -171,7 +171,7 @@ func TestAUserConnectsAPhoneByScanningAQRCode(t *testing.T) {
 	hub, admin := pairingHub(t, nil, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: otherWithoutSisterApp})
 	wantStatus(t, "install other", install(admin, otherID), http.StatusCreated)
 	bo := invite(t, hub, admin, "bo", "bo's long password")
-	notesURL, otherURL := "https://notes."+harness.DefaultHost, "https://other."+harness.DefaultHost
+	notesURL, otherURL := "https://notes."+harness.Domain, "https://other."+harness.Domain
 
 	// Only the App with a Sister App offers "Connect phone".
 	var apps struct {
@@ -312,7 +312,7 @@ func TestAnAdminDisconnectsAUsersPhone(t *testing.T) {
 
 	wantStatus(t, "the Admin disconnecting bo's old phone",
 		admin.Do(http.MethodDelete, "/api/v1/users/bo/devices/"+itoa(lostID), nil), http.StatusNoContent)
-	if r := lost.callApp("https://notes." + harness.DefaultHost); r.StatusCode != http.StatusUnauthorized {
+	if r := lost.callApp("https://notes." + harness.Domain); r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("the App still accepts the disconnected phone's token: %s %s", r.Status, r.Body)
 	}
 	if r := lost.refresh(); r.StatusCode != http.StatusBadRequest {
@@ -370,7 +370,7 @@ func TestAUserRestrictedOutOfAnAppCannotUseItOnTheirPhone(t *testing.T) {
 	// Restricted out, Bo's phone stops working at once, the code already
 	// shown no longer pairs, and no new one is given.
 	restrict(t, admin, restriction{Restricted: true, Users: []string{"ana"}})
-	if r := phone.callApp("https://notes." + harness.DefaultHost); r.StatusCode != http.StatusUnauthorized {
+	if r := phone.callApp("https://notes." + harness.Domain); r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("the App accepts a restricted User's phone: %s %s", r.Status, r.Body)
 	}
 	if r := phone.refresh(); r.StatusCode != http.StatusBadRequest {

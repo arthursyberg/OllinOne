@@ -41,11 +41,28 @@ type Config struct {
 	RootCA *x509.Certificate
 }
 
-// RemotePort is the port of Caddy's plain-HTTP server for Cloudflare
-// Tunnel: cloudflared sends it every request that came in through the
-// tunnel. Cloudflare has already ended HTTPS at its edge, and the hop from
+// TunnelPort is the port of Caddy's plain-HTTP server for the Tunnel:
+// cloudflared sends it every request that came in through the Tunnel.
+// Cloudflare has already ended HTTPS at its edge, and the hop from
 // cloudflared to Caddy stays inside the Core.
-const RemotePort = 8081
+const TunnelPort = 8081
+
+// DoorHeader names the door a request reached the Hub by. Caddy sets it on
+// every request it sends the Hub, replacing any a client sent:
+//
+//   - DoorCore: the Core's own address over plain HTTP, where first-run
+//     setup starts;
+//   - DoorTunnel: the Tunnel, the way every browser reaches the Hub;
+//   - DoorHTTPS: Caddy's HTTPS server, which only the Core itself and Apps'
+//     servers reach.
+const DoorHeader = "X-Ollinone-Door"
+
+// The doors a request can reach the Hub by (see DoorHeader).
+const (
+	DoorCore   = "core"
+	DoorTunnel = "tunnel"
+	DoorHTTPS  = "https"
+)
 
 // AppRoute sends one App's addresses to its web container.
 type AppRoute struct {
@@ -53,9 +70,9 @@ type AppRoute struct {
 	AppID string
 	// Host is the App's own address, such as notes.hub.home.arpa.
 	Host string
-	// RemoteHost is the App's address under the Admin's own domain, such
-	// as notes.example.com, while remote access is on; empty otherwise.
-	RemoteHost string
+	// TunnelHost is the App's address under the Admin's own domain, such
+	// as notes.example.com, once the Tunnel's domain is set; empty before.
+	TunnelHost string
 	// Upstream is where Caddy reaches the App's web container, host:port
 	// on the App's network.
 	Upstream string
@@ -93,15 +110,15 @@ func AdminListen(socketPath string) string {
 // unchanged config is a no-op in Caddy. Calls are serialised, so the last
 // call wins.
 //
-// remoteHub is the Hub's address under the Admin's own domain while
-// remote access is on, and empty otherwise. When set, Caddy also serves
-// the Hub and every App with a RemoteHost on RemotePort for cloudflared,
-// and on its HTTPS port too, so that Apps' servers reach the Hub's issuer
-// at its remote address without leaving the Core.
-func (r *Router) Sync(ctx context.Context, remoteHub string, apps []AppRoute) error {
+// tunnelHub is the Hub's address under the Admin's own domain once the
+// Tunnel's domain is set, and empty before. When set, Caddy serves the Hub
+// and every App with a TunnelHost on TunnelPort for cloudflared, and on its
+// HTTPS port too, so that Apps' servers reach the Hub's issuer at that
+// address without leaving the Core.
+func (r *Router) Sync(ctx context.Context, tunnelHub string, apps []AppRoute) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	body, err := json.Marshal(r.caddyConfig(remoteHub, apps))
+	body, err := json.Marshal(r.caddyConfig(tunnelHub, apps))
 	if err != nil {
 		return err
 	}
@@ -150,23 +167,23 @@ func (r *Router) caCaddyID() string {
 	return "ollinone-" + hex.EncodeToString(sum[:6])
 }
 
-func (r *Router) caddyConfig(remoteHub string, apps []AppRoute) obj {
+func (r *Router) caddyConfig(tunnelHub string, apps []AppRoute) obj {
 	hubHosts := append([]string(nil), r.cfg.HubHosts...)
-	if remoteHub != "" {
-		hubHosts = append(hubHosts, remoteHub)
+	if tunnelHub != "" {
+		hubHosts = append(hubHosts, tunnelHub)
 	}
-	routes := []obj{proxyRoute("hub", obj{"host": hubHosts}, r.cfg.HubUpstream)}
+	routes := []obj{hubRoute("hub", obj{"host": hubHosts}, r.cfg.HubUpstream, DoorHTTPS)}
 	subjects := append([]string(nil), hubHosts...)
-	var remoteRoutes []obj
-	if remoteHub != "" {
-		remoteRoutes = append(remoteRoutes, markRemote(), tunnelRoute("remote-hub", remoteHub, r.cfg.HubUpstream))
+	tunnelRoutes := []obj{markTunnel()}
+	if tunnelHub != "" {
+		tunnelRoutes = append(tunnelRoutes, hubRoute("tunnel-hub", obj{"host": []string{tunnelHub}}, r.cfg.HubUpstream, DoorTunnel))
 	}
 	for _, a := range apps {
 		id := "app-" + strings.ReplaceAll(a.AppID, ".", "-")
 		hosts := []string{a.Host}
-		if remoteHub != "" && a.RemoteHost != "" && a.RemoteHost != remoteHub {
-			hosts = append(hosts, a.RemoteHost)
-			remoteRoutes = append(remoteRoutes, tunnelRoute("remote-"+id, a.RemoteHost, a.Upstream))
+		if tunnelHub != "" && a.TunnelHost != "" && a.TunnelHost != tunnelHub {
+			hosts = append(hosts, a.TunnelHost)
+			tunnelRoutes = append(tunnelRoutes, tunnelRoute("tunnel-"+id, a.TunnelHost, a.Upstream))
 		}
 		routes = append(routes, proxyRoute(id, obj{"host": hosts}, a.Upstream))
 		subjects = append(subjects, hosts...)
@@ -174,7 +191,7 @@ func (r *Router) caddyConfig(remoteHub string, apps []AppRoute) obj {
 	hub := obj{
 		"listen": []string{":443"},
 		"routes": routes,
-		// The plain-HTTP server below makes its own redirects.
+		// The plain-HTTP server below makes no redirects of Caddy's own.
 		"automatic_https": obj{"disable_redirects": true},
 	}
 	// Browsers send no server name (SNI) when opened at an IP address, and
@@ -190,13 +207,13 @@ func (r *Router) caddyConfig(remoteHub string, apps []AppRoute) obj {
 			"listen": []string{":80"},
 			"routes": r.plainRoutes(),
 		},
-	}
-	if remoteHub != "" {
-		servers["remote"] = obj{
-			"listen":          []string{fmt.Sprintf(":%d", RemotePort)},
-			"routes":          append(remoteRoutes, notFound()),
+		// Always listening, so cloudflared reaches Caddy as soon as it
+		// runs; it serves nothing until the Tunnel's domain is set.
+		"tunnel": obj{
+			"listen":          []string{fmt.Sprintf(":%d", TunnelPort)},
+			"routes":          append(tunnelRoutes, notFound()),
 			"automatic_https": obj{"disable": true},
-		}
+		},
 	}
 	caID := r.caCaddyID()
 	return obj{
@@ -223,29 +240,24 @@ func (r *Router) caddyConfig(remoteHub string, apps []AppRoute) obj {
 	}
 }
 
-// plainRoutes serve plain HTTP. A device that does not trust the Hub yet
-// gets the guide to trusting it, and the root certificate, without a
-// certificate warning; every other request is sent to HTTPS.
+// plainRoutes serve plain HTTP at the Core's own address. A device that
+// does not trust the Hub yet gets the guide to trusting it, and the root
+// certificate, without a certificate warning; everything else goes to the
+// Hub, which serves first-run setup there and nothing once it is done.
 func (r *Router) plainRoutes() []obj {
 	guide := obj{"host": r.cfg.HubHosts, "path": []string{trust.GuidePath, trust.GuidePath + "/*"}}
-	return []obj{proxyRoute("trust-guide", guide, r.cfg.HubUpstream), {
-		"@id": "to-https",
-		"handle": []obj{{
-			"handler":     "static_response",
-			"status_code": http.StatusPermanentRedirect,
-			"headers":     obj{"Location": []string{"https://{http.request.host}{http.request.uri}"}},
-		}},
-	}}
+	core := hubRoute("core", nil, r.cfg.HubUpstream, DoorCore)
+	return []obj{hubRoute("trust-guide", guide, r.cfg.HubUpstream, DoorCore), core}
 }
 
-// markRemote makes sure every request on the tunnel's server carries
+// markTunnel makes sure every request on the tunnel's server carries
 // Cf-Connecting-Ip, which Cloudflare sets on every request through its
 // tunnel and by which the Hub knows a request is not from the home
 // network. A request that reached the server some other way (an App can
-// reach Caddy on its network) counts as remote too, never as home.
-func markRemote() obj {
+// reach Caddy on its network) counts as coming from away too, never home.
+func markTunnel() obj {
 	return obj{
-		"@id":   "mark-remote",
+		"@id":   "mark-tunnel",
 		"match": []obj{{"not": []obj{{"header": obj{"Cf-Connecting-Ip": []string{"*"}}}}}},
 		"handle": []obj{{
 			"handler": "headers",
@@ -259,6 +271,17 @@ func markRemote() obj {
 // so Apps build https addresses.
 func tunnelRoute(id, host, upstream string) obj {
 	return proxyRoute(id, obj{"host": []string{host}}, upstream, obj{"X-Forwarded-Proto": []string{"https"}})
+}
+
+// hubRoute sends requests that match (all, if match is nil) to the Hub,
+// telling it the door they came in by. Through the Tunnel the browser used
+// HTTPS, as for tunnelRoute.
+func hubRoute(id string, match obj, upstream, door string) obj {
+	set := obj{DoorHeader: []string{door}}
+	if door == DoorTunnel {
+		set["X-Forwarded-Proto"] = []string{"https"}
+	}
+	return proxyRoute(id, match, upstream, set)
 }
 
 // notFound answers what no route matched.
@@ -276,12 +299,15 @@ func proxyRoute(id string, match obj, upstream string, setHeaders ...obj) obj {
 	if len(setHeaders) > 0 {
 		proxy["headers"] = obj{"request": obj{"set": setHeaders[0]}}
 	}
-	return obj{
+	route := obj{
 		"@id":      id,
-		"match":    []obj{match},
 		"terminal": true,
 		"handle":   []obj{proxy},
 	}
+	if match != nil {
+		route["match"] = []obj{match}
+	}
+	return route
 }
 
 // firstIP returns the first of hosts that is an IP address, or "".

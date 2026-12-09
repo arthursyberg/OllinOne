@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arthursyberg/OllinOne/internal/remoteaccess"
 	"github.com/arthursyberg/OllinOne/internal/sources"
+	"github.com/arthursyberg/OllinOne/internal/tunnel"
 )
 
 // config is the Hub's configuration, read from OLLINONE_* environment
@@ -99,7 +99,7 @@ type config struct {
 	// ollinone-update; absent off a Core.
 	UpdateStatusFile string
 	// OLLINONE_CLOUDFLARED_IMAGE: the cloudflared image the Hub runs for
-	// remote access.
+	// the Tunnel.
 	CloudflaredImage string
 	// OLLINONE_PLATFORM_NETWORK: the Docker network the platform's
 	// containers share, which cloudflared joins to reach Caddy. Defaults
@@ -108,6 +108,10 @@ type config struct {
 	// OLLINONE_TUNNEL_CHECK_TIMEOUT: how long a new tunnel may take to
 	// connect to Cloudflare (a Go duration such as 30s).
 	TunnelCheckTimeout time.Duration
+	// OLLINONE_SETUP_TOKEN_LIFETIME: how long the link that carries the
+	// Admin's browser to the Hub through the Tunnel works during first-run
+	// setup (a Go duration; ten minutes unless a test shortens it).
+	SetupTokenLifetime time.Duration
 	// OLLINONE_BACKUP_KEY_FILE: the backup encryption key, made on first
 	// start next to the secrets key; it is in the Recovery Kit.
 	BackupKeyFile string
@@ -165,7 +169,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		DiskRecoveryKeyFile: get("OLLINONE_DISK_RECOVERY_KEY_FILE", "/run/ollinone/core/disk-recovery-key"),
 		SSHKeyFile:          get("OLLINONE_SSH_KEY_FILE", "/run/ollinone/ssh/authorized_keys"),
 		UpdateStatusFile:    get("OLLINONE_UPDATE_STATUS_FILE", "/run/ollinone/core/updates.json"),
-		CloudflaredImage:    get("OLLINONE_CLOUDFLARED_IMAGE", remoteaccess.DefaultImage),
+		CloudflaredImage:    get("OLLINONE_CLOUDFLARED_IMAGE", tunnel.DefaultImage),
 		PlatformNetwork:     get("OLLINONE_PLATFORM_NETWORK", ""),
 		BackupKeyFile:       get("OLLINONE_BACKUP_KEY_FILE", "/var/lib/ollinone/hub/backup.key"),
 		BackupStagingDir:    get("OLLINONE_BACKUP_STAGING_DIR", "/var/lib/ollinone/backup"),
@@ -179,6 +183,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return c, errors.New("OLLINONE_TUNNEL_CHECK_TIMEOUT is not a duration such as 30s")
 	}
 	c.TunnelCheckTimeout = tunnelTimeout
+	setupLifetime, err := time.ParseDuration(get("OLLINONE_SETUP_TOKEN_LIFETIME", "10m"))
+	if err != nil || setupLifetime <= 0 {
+		return c, errors.New("OLLINONE_SETUP_TOKEN_LIFETIME is not a duration such as 10m")
+	}
+	c.SetupTokenLifetime = setupLifetime
 	timeout, err := time.ParseDuration(get("OLLINONE_APP_START_TIMEOUT", "3m"))
 	if err != nil || timeout <= 0 {
 		return c, errors.New("OLLINONE_APP_START_TIMEOUT is not a duration such as 3m")

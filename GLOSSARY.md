@@ -21,16 +21,20 @@ A problem with a **Hub** that an **Admin** should know about, such as an **App**
 _Avoid_: Notification, warning, incident
 
 **Home Network**:
-The addresses a household's own devices use at home. First-run setup is reachable only from the **Home Network**, and the **Repair Key** only works from it. A connection that comes through Cloudflare is never from the **Home Network**, whatever address it shows.
+The addresses a household's own devices use at home. First-run setup starts only from the **Home Network**, **Tunnel Repair** is only offered on it, and the **Repair Key** only works from it. A connection that comes through the **Tunnel** is never from the **Home Network**, whatever address it shows.
 _Avoid_: LAN, local network, intranet
 
 **Repair Key**:
 The one SSH key that may log in to a **Core** as its superuser, from the **Home Network** only, to repair the machine by hand. An **Admin** may set it during first-run setup or later in the **Hub**'s settings, and may remove it. Without one, nobody can log in over SSH, and no password ever can.
 _Avoid_: SSH key, authorized key, root key, admin key
 
-**Remote Access**:
-Reaching a **Hub** and every **App** from outside the home, at the **Admin**'s own domain, through a Cloudflare Tunnel in the **Admin**'s own Cloudflare account. Optional, off until an **Admin** turns it on, and the same sign-in and **Restrictions** apply as at home. Cloudflare can see the traffic that passes through it.
-_Avoid_: Port forwarding, external access, cloud access
+**Tunnel**:
+How every device reaches a **Hub** and every **App**, at home and away alike: at the **Admin**'s own domain, through a Cloudflare Tunnel in the **Admin**'s own Cloudflare account. Set up as the first step of first-run setup and never turned off; without the internet the **Hub** cannot be reached. Cloudflare can see the traffic that passes through it.
+_Avoid_: Remote access, port forwarding, external access, cloud access
+
+**Tunnel Repair**:
+Giving a **Hub** a new tunnel token while its **Tunnel** is down and nobody can reach it, from a page at the **Core**'s own address that appears only then, only on the home network, and only for the recovery code from the **Recovery Kit**.
+_Avoid_: Recovery mode, reconnect, fallback access
 
 ## People
 
@@ -111,7 +115,7 @@ Removing an **App** from a **Hub**. By default its **App Data** is kept, and ins
 _Avoid_: Remove, delete
 
 **Recovery Kit**:
-The printed set of emergency keys an **Admin** keeps outside the **Hub**: a recovery code for regaining **Admin** access, the backup encryption key, and the disk's recovery key. Without it, backups of **App Data** cannot be restored.
+The printed set of emergency keys an **Admin** keeps outside the **Hub**: a recovery code for regaining **Admin** access and for **Tunnel Repair**, the backup encryption key, and the disk's recovery key. Without it, backups of **App Data** cannot be restored.
 _Avoid_: Backup key, recovery code, recovery sheet
 
 **Backup Destination**:
@@ -123,7 +127,7 @@ The weekly proof that a **Backup Destination**'s backups can be read back: the *
 _Avoid_: Restore test, backup verification, drill
 
 **Hub Restore**:
-Bringing a whole **Hub** back from a **Backup Destination** onto a freshly installed **Core**, after the machine it ran on died: an **Admin** chooses it in first-run setup instead of creating the first **Admin**, with the backup key from the **Recovery Kit**. **Users**, settings, installed **Apps** with their **App Data**, kept **App Data** of **Uninstalled** **Apps**, secrets and the **Hub**'s certificate authority all come back, and every **App** erases deleted **Users** again.
+Bringing a whole **Hub** back from a **Backup Destination** onto a freshly installed **Core**, after the machine it ran on died: an **Admin** chooses it in first-run setup instead of creating the first **Admin**, with the backup key from the **Recovery Kit**. **Users**, settings, installed **Apps** with their **App Data**, kept **App Data** of **Uninstalled** **Apps**, secrets and the Cloudflare Tunnel all come back, and every **App** erases deleted **Users** again.
 _Avoid_: Disaster recovery, full restore, migration
 
 **Purge**:

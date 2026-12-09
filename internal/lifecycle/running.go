@@ -98,8 +98,7 @@ func (l *Lifecycle) queryInstalled(ctx context.Context, where string, args ...an
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (installedApp, error) {
 		var a installedApp
 		err := r.Scan(&a.ID, &a.Name, &a.Version, &a.Source, &a.host, &a.healthCheck, &a.stopped, &a.SisterApp)
-		a.URL = "https://" + a.host
-		a.App = l.withRemoteURL(a.App, a.host)
+		a.URL = l.appURL(a.host)
 		return a, err
 	})
 }

@@ -88,8 +88,8 @@ type Credentials struct {
 
 // Provider is the Hub's OpenID Connect Provider.
 type Provider struct {
-	// hubURL is the Hub's address, such as https://hub.home.arpa. It
-	// changes when remote access is turned on or off (SetHubURL).
+	// hubURL is the Hub's address, such as https://hub.example.com. It
+	// changes when first-run setup sets the Tunnel's domain (SetHubURL).
 	hubURL  atomic.Pointer[string]
 	store   *storage
 	op      *op.Provider
@@ -213,9 +213,9 @@ func (b *bindingWriter) bind(status int) {
 func (p *Provider) Issuer() string { return *p.hubURL.Load() + Path }
 
 // SetHubURL changes the address the Hub is served at, and with it the
-// issuer, as remote access is turned on (the Hub's address under the
-// Admin's domain) or off (its home address). Apps must be handed the new
-// issuer; tokens issued under the old one stop being accepted by them.
+// issuer, as the Tunnel's domain is set (the Hub's address under the
+// Admin's domain). Apps must be handed the new issuer; tokens issued under
+// the old one stop being accepted by them.
 func (p *Provider) SetHubURL(hubURL string) error {
 	u, err := url.Parse(hubURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") {
@@ -254,7 +254,7 @@ func (p *Provider) Register(ctx context.Context, appID string, redirectURIs []st
 }
 
 // SetRedirectURIs changes where appID's client may send Users back to,
-// keeping its secret, as the App's addresses change with remote access.
+// keeping its secret, as the App's addresses change with the Tunnel's domain.
 func (p *Provider) SetRedirectURIs(ctx context.Context, appID string, redirectURIs []string) error {
 	if err := checkRedirectURIs(redirectURIs); err != nil {
 		return err

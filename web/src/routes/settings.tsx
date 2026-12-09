@@ -24,14 +24,14 @@ interface Section {
   label: string;
   detail: string;
   icon: LucideIcon;
-  /** The old screen that draws the section until it is ported. */
-  legacy: LegacyScreenName;
+  /** The old screen that draws the section until it is ported; ported sections have their own routes. */
+  legacy?: LegacyScreenName;
 }
 
 // The settings area's sections, in sidebar order.
 const sections: Section[] = [
-  { path: "apps", label: "Apps", detail: "Running Apps, Restrictions, updates and logs", icon: LayoutGrid, legacy: "apps" },
-  { path: "shop", label: "Shop", detail: "Find and install Apps", icon: Store, legacy: "shop" },
+  { path: "apps", label: "Apps", detail: "Running Apps, Restrictions, updates and logs", icon: LayoutGrid },
+  { path: "shop", label: "Shop", detail: "Find and install Apps", icon: Store },
   { path: "users", label: "Users", detail: "Invite, promote and remove Users", icon: Users, legacy: "users" },
   { path: "backups", label: "Backups", detail: "Where backups go, and test restores", icon: Archive, legacy: "backups" },
   { path: "updates", label: "Updates", detail: "The Release this Hub runs", icon: RefreshCw, legacy: "updates" },
@@ -107,7 +107,7 @@ export function SettingsOverview() {
 export function SettingsSection() {
   const { section } = useParams();
   const s = sections.find((x) => x.path === section);
-  if (!s) return <Navigate to="/settings" replace />;
+  if (!s?.legacy) return <Navigate to="/settings" replace />;
   return <LegacyScreen key={s.path} screen={s.legacy} />;
 }
 

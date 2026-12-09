@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build && touch dist/.gitkeep",
-    "dev": "vite"
+    "dev": "vite",
+    "test": "node --test 'src/**/*.test.ts'"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

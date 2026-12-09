@@ -5,9 +5,11 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
 
 import { AppShell } from "@/components/app-shell";
+import { AppPage, AppsPage } from "@/routes/apps";
 import { FlowLegacy, LegacyRoute, NotFound, SignedIn } from "@/routes/gates";
 import { Launcher } from "@/routes/launcher";
 import { SettingsLayout, SettingsOverview, SettingsSection } from "@/routes/settings";
+import { ShopAppPage, ShopPage } from "@/routes/shop";
 import { AppSignInPage, SignInPage } from "@/routes/sign-in";
 import { SessionProvider } from "@/session";
 
@@ -32,6 +34,10 @@ function App() {
         <Route index element={<Launcher />} />
         <Route path="settings" element={<SettingsLayout />}>
           <Route index element={<SettingsOverview />} />
+          <Route path="apps" element={<AppsPage />} />
+          <Route path="apps/:id" element={<AppPage />} />
+          <Route path="shop" element={<ShopPage />} />
+          <Route path="shop/:id" element={<ShopAppPage />} />
           <Route path=":section" element={<SettingsSection />} />
         </Route>
         <Route path="legacy/:screen" element={<LegacyRoute />} />

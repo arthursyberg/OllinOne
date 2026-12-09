@@ -99,10 +99,11 @@ check_hub() {
 # can. The platform fixture writes the test-only key repair-key.pub.
 check_ssh() {
 	local name=$1 deadline=$((SECONDS + 120)) out
-	local opts=(-p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o BatchMode=yes)
+	local opts=(-p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 -o BatchMode=yes)
 	install -m 600 "$here/repair-key" "$work/repair-key"
-	until out=$(ssh "${opts[@]}" -o IdentitiesOnly=yes -i "$work/repair-key" root@127.0.0.1 'id -un' 2>&1) && [ "$out" = root ]; do
-		[ $SECONDS -lt $deadline ] || fail "$name: the key the Hub wrote does not log in: $out"
+	# Only stdout is compared; ssh's own messages go to stderr.
+	until out=$(ssh "${opts[@]}" -o IdentitiesOnly=yes -i "$work/repair-key" root@127.0.0.1 'id -un' 2>"$work/ssh.err") && [ "$out" = root ]; do
+		[ $SECONDS -lt $deadline ] || fail "$name: the key the Hub wrote does not log in: $out $(cat "$work/ssh.err")"
 		sleep 5
 	done
 	echo "PASS $name: the key the Hub wrote logs in as root"

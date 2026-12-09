@@ -209,8 +209,8 @@ func TestAppsRunIsolatedAndOnlyBehindCaddy(t *testing.T) {
 
 	// No App container publishes a port on the machine: Caddy is the only
 	// way in.
-	out, err := exec.Command("docker", "container", "ls", "--all",
-		"--filter", "label=ollinone.instance="+hub.Project(), "--format", "{{.Names}} {{.Ports}}").Output()
+	out, err := exec.Command("docker", "container", "ls", "--all", "--filter", "label=ollinone.instance="+hub.Project(),
+		"--filter", "label=ollinone.app", "--format", "{{.Names}} {{.Ports}}").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,8 @@ func TestAFailedInstallLeavesNothingBehind(t *testing.T) {
 	if apps := shop(t, admin); apps[0].Installed {
 		t.Fatalf("the Shop shows the App installed after a failed install")
 	}
-	out, err := exec.Command("docker", "ps", "--all", "--quiet", "--filter", "label=ollinone.instance="+hub.Project()).Output()
+	out, err := exec.Command("docker", "ps", "--all", "--quiet", "--filter", "label=ollinone.instance="+hub.Project(),
+		"--filter", "label=ollinone.app").Output()
 	if err != nil || strings.TrimSpace(string(out)) != "" {
 		t.Fatalf("App containers left on the machine: %q (%v)", out, err)
 	}

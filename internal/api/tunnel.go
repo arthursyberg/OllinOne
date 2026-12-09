@@ -10,6 +10,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/router"
+	"github.com/arthursyberg/OllinOne/internal/trust"
 	"github.com/arthursyberg/OllinOne/internal/tunnel"
 )
 
@@ -85,10 +86,13 @@ func (s *server) door(r *http.Request) string {
 
 // coreDoor serves only first-run setup at the Core's own address, and
 // nothing once setup is done: browsers are sent to the Hub's address
-// through the Tunnel then. The health endpoint answers there always.
+// through the Tunnel then. The health endpoint and the guide to trusting
+// the Hub's certificate authority (until it goes) answer there always.
 func (s *server) coreDoor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.door(r) != router.DoorCore || r.URL.Path == Prefix+"/health" {
+		p := r.URL.Path
+		always := p == Prefix+"/health" || p == trust.GuidePath || strings.HasPrefix(p, trust.GuidePath+"/")
+		if s.door(r) != router.DoorCore || always {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -105,7 +109,6 @@ func (s *server) coreDoor(next http.Handler) http.Handler {
 			http.Redirect(w, r, tunnel.HubURL(st.Domain)+r.URL.RequestURI(), http.StatusPermanentRedirect)
 			return
 		}
-		p := r.URL.Path
 		setup := p == Prefix+"/setup" || strings.HasPrefix(p, Prefix+"/setup/")
 		frontEnd := !strings.HasPrefix(p, Prefix+"/") && !strings.HasPrefix(p, oidcprovider.Path+"/")
 		if !setup && !frontEnd {

@@ -45,9 +45,12 @@ func TestEveryAppIsReachedThroughTheTunnel(t *testing.T) {
 
 	// Nothing turns it off.
 	for _, method := range []string{http.MethodDelete, http.MethodPut} {
-		if r := admin.Do(method, "/api/v1/tunnel", map[string]string{}); r.StatusCode != http.StatusMethodNotAllowed {
+		if r := admin.Do(method, "/api/v1/tunnel", map[string]string{}); r.StatusCode != http.StatusNotFound && r.StatusCode != http.StatusMethodNotAllowed {
 			t.Fatalf("%s /api/v1/tunnel: %s %s", method, r.Status, r.Body)
 		}
+	}
+	if st := getTunnel(t, admin); !st.Connected {
+		t.Fatalf("the Tunnel after trying to turn it off = %+v", st)
 	}
 
 	// An App installed after setup is at its address under the domain,

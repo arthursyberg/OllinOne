@@ -234,6 +234,17 @@ func (h *Hub) SetupClient(t testing.TB) *Client {
 	return c
 }
 
+// PublishTunnelPort publishes Caddy's Tunnel listener again, as Start
+// does, after something else recreated Caddy from compose.yaml alone (the
+// Core's updater does). It sets up a condition; it changes nothing the
+// Hub sees.
+func (h *Hub) PublishTunnelPort(t testing.TB) {
+	t.Helper()
+	if out, err := h.compose("up", "--detach", "--no-deps", "--no-build", "caddy"); err != nil {
+		t.Fatalf("publishing the Tunnel listener again: %v\n%s", err, out)
+	}
+}
+
 // tunnelPortOverride writes a Compose override that publishes Caddy's
 // Tunnel listener on a random local port, where edge clients play
 // Cloudflare's edge. A Core never publishes it: only cloudflared reaches it.

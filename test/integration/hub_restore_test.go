@@ -103,7 +103,7 @@ func TestAWholeHubIsRestoredOntoAFreshCore(t *testing.T) {
 
 	// A fresh Core: first-run setup offers to restore instead.
 	fresh := harness.Start(t, opts...)
-	c := fresh.Client(t)
+	c := fresh.SetupClient(t)
 	if st := setupStatusOf(t, c); !st.Open || !st.CanRestore || st.Restore != nil {
 		t.Fatalf("a fresh Hub's setup = %+v, want it open and offering to restore", st)
 	}
@@ -175,7 +175,7 @@ func TestAWholeHubIsRestoredOntoAFreshCore(t *testing.T) {
 		t.Fatalf("destinations after the restore = %+v", list)
 	}
 	takeBackup(t, admin)
-	if r := fresh.Client(t).Post("/api/v1/setup/restore", map[string]string{"backupKey": ana.backupKey, "kind": "folder", "path": drive}); r.StatusCode != http.StatusConflict {
+	if r := fresh.SetupClient(t).Post("/api/v1/setup/restore", map[string]string{"backupKey": ana.backupKey, "kind": "folder", "path": drive}); r.StatusCode != http.StatusForbidden && r.StatusCode != http.StatusConflict {
 		t.Fatalf("restoring a Hub that is set up: %s %s", r.Status, r.Body)
 	}
 }

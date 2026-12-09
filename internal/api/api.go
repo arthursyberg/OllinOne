@@ -21,10 +21,10 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/notices"
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/pairing"
-	"github.com/arthursyberg/OllinOne/internal/remoteaccess"
 	"github.com/arthursyberg/OllinOne/internal/restrictions"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/trust"
+	"github.com/arthursyberg/OllinOne/internal/tunnel"
 	"github.com/arthursyberg/OllinOne/internal/updates"
 )
 
@@ -73,9 +73,9 @@ type Deps struct {
 	DiskRecoveryKeyFile string
 	// Updates is the Core's update status.
 	Updates updates.Reader
-	// RemoteAccess is remote access through Cloudflare Tunnel; nil means
-	// the Hub offers none.
-	RemoteAccess *remoteaccess.Service
+	// Tunnel is how every device reaches the Hub; first-run setup sets it
+	// up first.
+	Tunnel *tunnel.Service
 	// Restart ends the Hub so Docker starts it again, as a whole-Hub
 	// restore needs. Nil means the Hub cannot restore a backup of a whole
 	// Hub.
@@ -103,7 +103,7 @@ func New(d Deps) http.Handler {
 	s.routesRunning(mux)
 	s.routesUpdates(mux)
 	s.routesUninstall(mux)
-	s.routesRemoteAccess(mux)
+	s.routesTunnel(mux)
 	s.routesBackups(mux)
 	s.routesUserDeletion(mux)
 	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -119,7 +119,7 @@ func New(d Deps) http.Handler {
 		root.Handle(oidcprovider.Path+"/", d.OIDC)
 	}
 	root.Handle("/", sameOrigin(mux))
-	return securityHeaders(root)
+	return securityHeaders(s.coreDoor(root))
 }
 
 type server struct {

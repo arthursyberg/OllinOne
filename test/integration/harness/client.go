@@ -12,11 +12,14 @@ import (
 	"time"
 )
 
-// Client is a browser-like HTTPS client for one Hub: it trusts only the
-// Hub's root CA and keeps its own cookies, so two Clients are two devices.
+// Client is a browser-like client for one Hub. It keeps its own cookies,
+// so two Clients are two devices. Paths are relative to its base address:
+// the Hub's URL through the Tunnel for Client, the Core's own address for
+// Home.
 type Client struct {
 	t    testing.TB
 	hub  *Hub
+	base string
 	http *http.Client
 }
 
@@ -34,12 +37,30 @@ func (r *Response) JSON(t testing.TB, v any) {
 	}
 }
 
-// Client returns a new client with an empty cookie jar. It does not follow
-// redirects, so tests can observe them.
+// Client returns a new edge client with an empty cookie jar: a browser
+// anywhere, reaching the Hub and every App through the Tunnel (see
+// Transport). It does not follow redirects, so tests can observe them.
 func (h *Hub) Client(t testing.TB) *Client {
+	return h.newClient(t, h.URL, h.Transport())
+}
+
+// Home returns a new client at the Core's own address over plain HTTP,
+// from the home network, as an Admin opens first-run setup.
+func (h *Hub) Home(t testing.TB) *Client {
+	return h.newClient(t, "http://"+h.HomeHost, h.homeTransport())
+}
+
+// HTTPSClient returns a new client at the Hub's own name on the home
+// network over HTTPS, trusting only the Hub's root CA, for tests of the
+// Hub's certificate authority until it goes.
+func (h *Hub) HTTPSClient(t testing.TB) *Client {
+	return h.newClient(t, "https://"+h.HomeHost, h.HTTPSTransport())
+}
+
+func (h *Hub) newClient(t testing.TB, base string, tr http.RoundTripper) *Client {
 	jar, _ := cookiejar.New(nil)
-	return &Client{t: t, hub: h, http: &http.Client{
-		Transport: h.Transport(),
+	return &Client{t: t, hub: h, base: base, http: &http.Client{
+		Transport: tr,
 		Jar:       jar,
 		Timeout:   15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -53,14 +74,14 @@ func (h *Hub) Client(t testing.TB) *Client {
 func (c *Client) WithTimeout(d time.Duration) *Client {
 	h := *c.http
 	h.Timeout = d
-	return &Client{t: c.t, hub: c.hub, http: &h}
+	return &Client{t: c.t, hub: c.hub, base: c.base, http: &h}
 }
 
-// Do sends a request to the Hub. path is relative to the Hub's URL (for
-// example "/api/v1/session"); a non-nil body is sent as JSON.
+// Do sends a request to the Hub. path is relative to the client's base
+// address (for example "/api/v1/session"); a non-nil body is sent as JSON.
 func (c *Client) Do(method, path string, body any) *Response {
 	c.t.Helper()
-	return c.DoURL(method, c.hub.URL+path, body)
+	return c.DoURL(method, c.base+path, body)
 }
 
 // DoURL is Do with an absolute URL, for http:// or other hosts.
@@ -78,7 +99,7 @@ func (c *Client) DoURLWithHeaders(method, url string, body any, header http.Head
 // DoWithHeaders is Do with extra request headers.
 func (c *Client) DoWithHeaders(method, path string, body any, header http.Header) *Response {
 	c.t.Helper()
-	return c.do(method, c.hub.URL+path, body, header)
+	return c.do(method, c.base+path, body, header)
 }
 
 // PostForm posts form to an absolute URL as
@@ -143,13 +164,13 @@ func (c *Client) Post(path string, body any) *Response {
 
 // Cookies returns the cookies the client holds for the Hub.
 func (c *Client) Cookies() []*http.Cookie {
-	u, _ := url.Parse(c.hub.URL)
+	u, _ := url.Parse(c.base)
 	return c.http.Jar.Cookies(u)
 }
 
 // SetCookies stores cookies for the Hub, for example to replay a
 // signed-out session from another device.
 func (c *Client) SetCookies(cookies []*http.Cookie) {
-	u, _ := url.Parse(c.hub.URL)
+	u, _ := url.Parse(c.base)
 	c.http.Jar.SetCookies(u, cookies)
 }

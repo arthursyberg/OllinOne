@@ -106,6 +106,17 @@ func ClientAddr(r *http.Request, proxies Proxies) string {
 	return strings.TrimSpace(entries[len(entries)-1])
 }
 
+// FromProxy reports whether the direct peer that sent r is a trusted
+// proxy, whose headers about the request the Hub may believe.
+func FromProxy(r *http.Request, proxies Proxies) bool {
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		peer = r.RemoteAddr
+	}
+	ip, err := netip.ParseAddr(peer)
+	return err == nil && proxies != nil && proxies.Trusts(ip.Unmap())
+}
+
 // Proxies decides which direct peers may tell the Hub the client's address.
 type Proxies interface {
 	Trusts(ip netip.Addr) bool

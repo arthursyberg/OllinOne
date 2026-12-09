@@ -69,9 +69,23 @@ export interface SignedIn {
   recoveryKit?: { recoveryCode: string };
 }
 
+/** The steps of first-run setup, in order; see internal/api/tunnel.go. */
+export type SetupStep = "tunnel" | "domain" | "verify" | "admin" | "done";
+
 export interface SetupStatus {
+  step: SetupStep;
   open: boolean;
+  /** The door the page was reached by: the Core's own address, or the Tunnel. */
+  door: "core" | "tunnel" | "https" | "";
   homeNetwork: boolean;
+  /** Whether this browser arrived through the Tunnel with the setup link. */
+  claimed: boolean;
+  /** Whether the tunnel is connected to Cloudflare now. */
+  connected: boolean;
+  domain?: string;
+  hubUrl?: string;
+  /** The routes to add in the Cloudflare dashboard, once the domain is typed. */
+  routes?: { hostname: string; service: string }[];
   // Present when first-run setup can restore a whole Hub from a backup.
   canRestore?: boolean;
   filesystems?: string[];
@@ -223,14 +237,11 @@ export interface InstalledApp {
   version: string;
   source: string;
   url: string;
-  /** The App's address under the Admin's domain while remote access is on. */
-  remoteUrl?: string;
   // The App's phone app, connected by Pairing; null when it has none.
   sisterApp: SisterApp | null;
 }
 
-export interface RemoteAccess {
-  on: boolean;
+export interface Tunnel {
   domain?: string;
   tunnelId?: string;
   connected: boolean;
@@ -356,6 +367,10 @@ export const api = {
   startSetup: (username: string, password: string) => call<SetupStarted>("POST", "/setup", { username, password }),
   completeSetup: (setupToken: string, recoveryCode: string) =>
     call<{ user: User }>("POST", "/setup/complete", { setupToken, recoveryCode }),
+  setupTunnel: (token: string) => call<SetupStatus>("POST", "/setup/tunnel", { token }),
+  setupDomain: (domain: string) => call<SetupStatus>("POST", "/setup/domain", { domain }),
+  setupLink: () => call<{ url: string }>("POST", "/setup/verify"),
+  claimSetup: (token: string) => call<SetupStatus>("POST", "/setup/claim", { token }),
   restoreHub: (body: Record<string, string>) => call<{ backup: { id: string; takenAt: string } }>("POST", "/setup/restore", body),
   session: () => call<{ user: User }>("GET", "/session"),
   signIn: (req: SignInRequest) => call<SignedIn>("POST", "/session", req),
@@ -396,9 +411,7 @@ export const api = {
 
   updates: () => call<Updates>("GET", "/updates"),
   alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
-  remoteAccess: () => call<RemoteAccess>("GET", "/remote-access"),
-  turnOnRemoteAccess: (domain = "", token = "") => call<RemoteAccess>("PUT", "/remote-access", { domain, token }),
-  turnOffRemoteAccess: () => call<RemoteAccess>("DELETE", "/remote-access"),
+  tunnel: () => call<Tunnel>("GET", "/tunnel"),
 
   shop: (query: ShopQuery = {}) => {
     const params = new URLSearchParams();

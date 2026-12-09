@@ -1,4 +1,4 @@
-package remoteaccess
+package tunnel
 
 import (
 	"errors"

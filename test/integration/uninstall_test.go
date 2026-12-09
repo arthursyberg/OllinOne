@@ -115,7 +115,7 @@ func TestUninstallKeepsAppDataAndReinstallPicksItUp(t *testing.T) {
 	installNotes(t, admin, notesID)
 	installNotes(t, admin, otherID)
 	c := hub.Client(t)
-	url, otherURL := "https://notes."+harness.DefaultHost, "https://other."+harness.DefaultHost
+	url, otherURL := "https://notes."+harness.Domain, "https://other."+harness.Domain
 	writeNotesData(t, c, url)
 	before := readNotesData(t, c, url)
 	// The App's sign-in client is registered: the Hub would sign a User
@@ -227,7 +227,7 @@ func TestUninstallCanPurgeAtTheSameTime(t *testing.T) {
 	hub := harness.Start(t, harness.WithOfficialSource(source))
 	admin := signedInAdmin(t, hub)
 	installNotes(t, admin, notesID)
-	writeNotesData(t, hub.Client(t), "https://notes."+harness.DefaultHost)
+	writeNotesData(t, hub.Client(t), "https://notes."+harness.Domain)
 
 	// Purge needs the App's name typed back; without it nothing happens.
 	if r := uninstall(admin, notesID, map[string]any{"purge": true}); r.StatusCode != http.StatusUnprocessableEntity || errorCode(t, r) != "confirmation_needed" {
@@ -244,7 +244,7 @@ func TestUninstallCanPurgeAtTheSameTime(t *testing.T) {
 	}
 	assertPurged(t, hub, admin)
 	installNotes(t, admin, notesID)
-	if fresh := readNotesData(t, hub.Client(t), "https://notes."+harness.DefaultHost); len(fresh.notes) != 0 || fresh.file != "" {
+	if fresh := readNotesData(t, hub.Client(t), "https://notes."+harness.Domain); len(fresh.notes) != 0 || fresh.file != "" {
 		t.Fatalf("after Uninstall and Purge a new install finds %+v", fresh)
 	}
 	if r := uninstall(admin, notesID, nil); r.StatusCode != http.StatusNoContent {

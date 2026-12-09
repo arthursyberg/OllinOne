@@ -194,7 +194,7 @@ func TestACommunityAppPromotedToOfficialKeepsItsAppData(t *testing.T) {
 	if r := install(admin, notesID); r.StatusCode != http.StatusCreated {
 		t.Fatalf("install from the Community Source: %s %s", r.Status, r.Body)
 	}
-	appURL := "https://notes." + harness.DefaultHost
+	appURL := "https://notes." + harness.Domain
 	writeNotesData(t, hub.Client(t), appURL)
 	before := readNotesData(t, hub.Client(t), appURL)
 

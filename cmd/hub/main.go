@@ -35,13 +35,13 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/pairing"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
-	"github.com/arthursyberg/OllinOne/internal/remoteaccess"
 	"github.com/arthursyberg/OllinOne/internal/restrictions"
 	"github.com/arthursyberg/OllinOne/internal/router"
 	"github.com/arthursyberg/OllinOne/internal/secrets"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/store"
 	"github.com/arthursyberg/OllinOne/internal/trust"
+	"github.com/arthursyberg/OllinOne/internal/tunnel"
 	"github.com/arthursyberg/OllinOne/internal/updates"
 	"github.com/arthursyberg/OllinOne/web"
 )
@@ -143,35 +143,35 @@ func run(log *slog.Logger) error {
 		dataCfg.Valkey = valkey
 	}
 
-	// Remote access tells the Hub's issuer and every App the remote
-	// domain when it is turned on or off; both are made below, with the
-	// domain it was left at.
+	// The Tunnel tells the Hub's issuer and every App its domain when
+	// first-run setup sets it; both are made below, with the domain saved.
 	var (
 		oidc *oidcprovider.Provider
 		apps *lifecycle.Lifecycle
 	)
-	tunnel, err := remoteaccess.NewDockerConnector(cfg.Instance, cfg.CloudflaredImage, cfg.PlatformNetwork)
+	connector, err := tunnel.NewDockerConnector(cfg.Instance, cfg.CloudflaredImage, cfg.PlatformNetwork)
 	if err != nil {
 		return err
 	}
-	defer tunnel.Close()
-	remote := remoteaccess.New(remoteaccess.Config{
-		DB: db, Box: box, Connector: tunnel, CheckTimeout: cfg.TunnelCheckTimeout, Log: log,
+	defer connector.Close()
+	tun := tunnel.New(tunnel.Config{
+		DB: db, Box: box, Connector: connector, CheckTimeout: cfg.TunnelCheckTimeout,
+		SetupTokenLifetime: cfg.SetupTokenLifetime, Log: log,
 		Apply: func(ctx context.Context, domain string) error {
 			if err := oidc.SetHubURL(hubURL(cfg.HubName, domain)); err != nil {
 				return err
 			}
-			return apps.SetRemote(ctx, domain)
+			return apps.SetTunnelDomain(ctx, domain)
 		},
 	})
-	remoteDomain, err := remote.Domain(ctx)
+	domain, err := tun.Domain(ctx)
 	if err != nil {
 		return err
 	}
 
 	users := identity.New(db)
 	restricted := restrictions.New(db)
-	oidc, err = oidcprovider.New(ctx, db, users, restricted, hubURL(cfg.HubName, remoteDomain), log)
+	oidc, err = oidcprovider.New(ctx, db, users, restricted, hubURL(cfg.HubName, domain), log)
 	if err != nil {
 		return err
 	}
@@ -193,7 +193,7 @@ func run(log *slog.Logger) error {
 		RootCA:       rootCA,
 		StartTimeout: cfg.AppStartTimeout,
 		HubName:      cfg.HubName,
-		RemoteDomain: remoteDomain,
+		TunnelDomain: domain,
 		Notices:      notify,
 	}, db, shop, data, sec, rt, oidc, log)
 	if err != nil {
@@ -235,7 +235,7 @@ func run(log *slog.Logger) error {
 		Proxies:             homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
 		DiskRecoveryKeyFile: cfg.DiskRecoveryKeyFile,
 		Updates:             updateStatus,
-		RemoteAccess:        remote,
+		Tunnel:              tun,
 		Restart:             func() { restartOnce.Do(func() { close(restart) }) },
 		Ready: func(ctx context.Context) error {
 			if !caddyConfigured.Load() {
@@ -269,8 +269,8 @@ func run(log *slog.Logger) error {
 	log.Info("caddy configured")
 	// Docker keeps cloudflared running across restarts; this only starts
 	// it again if it went missing.
-	if err := remote.Resume(ctx); err != nil {
-		log.Error("resuming remote access", "err", err)
+	if err := tun.Resume(ctx); err != nil {
+		log.Error("resuming the Tunnel", "err", err)
 	}
 	// Watch Apps' health and the data disk's free space, raising Alerts.
 	go apps.Watch(ctx, cfg.CheckInterval, problems)
@@ -309,11 +309,11 @@ func run(log *slog.Logger) error {
 	}
 }
 
-// hubURL is the Hub's address: under the Admin's domain while remote
-// access is on, else its own name.
-func hubURL(hubName, remoteDomain string) string {
-	if remoteDomain != "" {
-		return remoteaccess.HubURL(remoteDomain)
+// hubURL is the Hub's address: https://hub.<domain> once first-run setup
+// has the Tunnel's domain, its own name only before.
+func hubURL(hubName, domain string) string {
+	if domain != "" {
+		return tunnel.HubURL(domain)
 	}
 	return "https://" + hubName
 }

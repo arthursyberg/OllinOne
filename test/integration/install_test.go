@@ -79,7 +79,7 @@ func TestAdminInstallsAnAppFromTheShop(t *testing.T) {
 	}
 	var got struct{ App installedApp }
 	r.JSON(t, &got)
-	const wantURL = "https://notes." + harness.DefaultHost
+	const wantURL = "https://notes." + harness.Domain
 	if got.App.URL != wantURL {
 		t.Fatalf("App address = %q, want %q", got.App.URL, wantURL)
 	}
@@ -151,7 +151,7 @@ func TestAppsRunIsolatedAndOnlyBehindCaddy(t *testing.T) {
 		t.Fatalf("installing an App whose address is taken: %s %s", r.Status, r.Body)
 	}
 	c := hub.Client(t)
-	notes, otherURL := "https://notes."+harness.DefaultHost, "https://other."+harness.DefaultHost
+	notes, otherURL := "https://notes."+harness.Domain, "https://other."+harness.Domain
 
 	var box sandbox
 	c.DoURL(http.MethodGet, notes+"/sandbox", nil).JSON(t, &box)
@@ -277,7 +277,7 @@ func TestAFailedInstallLeavesNothingBehind(t *testing.T) {
 	}
 	// Nor is the App's address routed: Caddy no longer serves it.
 	probe := &http.Client{Transport: hub.Transport(), Timeout: 10 * time.Second}
-	if resp, err := probe.Get("https://notes." + harness.DefaultHost + "/healthz"); err == nil {
+	if resp, err := probe.Get("https://notes." + harness.Domain + "/healthz"); err == nil {
 		resp.Body.Close()
 		if resp.StatusCode < 300 {
 			t.Fatalf("the failed App's address still answers: %s", resp.Status)
@@ -285,7 +285,7 @@ func TestAFailedInstallLeavesNothingBehind(t *testing.T) {
 	}
 
 	// Nor is it a client of the Hub's OpenID Connect Provider any more.
-	q := url.Values{"client_id": {notesID}, "redirect_uri": {"https://notes." + harness.DefaultHost + "/auth/callback"},
+	q := url.Values{"client_id": {notesID}, "redirect_uri": {"https://notes." + harness.Domain + "/auth/callback"},
 		"response_type": {"code"}, "scope": {"openid"}, "code_challenge": {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"},
 		"code_challenge_method": {"S256"}}
 	if r := admin.Get("/oidc/authorize?" + q.Encode()); r.StatusCode != http.StatusBadRequest {
@@ -302,7 +302,7 @@ func TestAFailedInstallLeavesNothingBehind(t *testing.T) {
 		t.Fatalf("installing the fixed App: %s %s", r.Status, r.Body)
 	}
 	var notes struct{ Notes []string }
-	hub.Client(t).DoURL(http.MethodGet, "https://notes."+harness.DefaultHost+"/notes", nil).JSON(t, &notes)
+	hub.Client(t).DoURL(http.MethodGet, "https://notes."+harness.Domain+"/notes", nil).JSON(t, &notes)
 	if len(notes.Notes) != 0 {
 		t.Fatalf("the reinstalled App found %v: the failed install's database was kept", notes.Notes)
 	}

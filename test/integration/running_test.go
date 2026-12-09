@@ -37,7 +37,7 @@ type logLine struct {
 	Text      string
 }
 
-const notesURL = "https://notes." + harness.DefaultHost
+const notesURL = "https://notes." + harness.Domain
 
 // fastChecks makes the Hub check App health and disk space every second,
 // so tests see Alerts come and go quickly.
@@ -312,7 +312,7 @@ func TestACrashingAppLeavesTheHubAndOtherAppsRunning(t *testing.T) {
 	admin := signedInAdmin(t, hub)
 	installNotes(t, admin, notesID)
 	installNotes(t, admin, otherID)
-	otherURL := "https://other." + harness.DefaultHost
+	otherURL := "https://other." + harness.Domain
 
 	for i := 1; i <= 3; i++ {
 		hub.Client(t).DoURL(http.MethodPost, notesURL+"/crash", nil)

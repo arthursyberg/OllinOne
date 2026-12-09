@@ -86,3 +86,14 @@ func TestTunnelledRequestsAreNeverHome(t *testing.T) {
 		t.Error("request through Cloudflare Tunnel counted as home")
 	}
 }
+
+func TestOnlyATrustedProxyIsBelievedAboutARequest(t *testing.T) {
+	proxies := homenet.StaticProxies("172.18.0.5")
+	for addr, want := range map[string]bool{"172.18.0.5:4711": true, "172.18.0.9:4711": false, "nonsense": false} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = addr
+		if got := homenet.FromProxy(r, proxies); got != want {
+			t.Errorf("FromProxy from %s = %v, want %v", addr, got, want)
+		}
+	}
+}

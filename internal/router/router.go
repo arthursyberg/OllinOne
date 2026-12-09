@@ -6,20 +6,14 @@ package router
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"path"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/arthursyberg/OllinOne/internal/trust"
 )
 
 // Config is what the Router needs to know to build Caddy's config.
@@ -33,12 +27,6 @@ type Config struct {
 	HubHosts []string
 	// HubUpstream is where Caddy reaches the Hub, e.g. hub:8080.
 	HubUpstream string
-	// CaddyPKIDir is where Caddy finds the root CA files.
-	CaddyPKIDir string
-	// RootCA is the root certificate in those files. It names the CA
-	// inside Caddy, so a Hub restored onto a fresh Core, whose root
-	// changed, never serves what Caddy issued under the fresh root.
-	RootCA *x509.Certificate
 }
 
 // TunnelPort is the port of Caddy's plain-HTTP server for the Tunnel:
@@ -47,21 +35,34 @@ type Config struct {
 // cloudflared to Caddy stays inside the Core.
 const TunnelPort = 8081
 
+// InternalPort is the port of Caddy's plain-HTTP server inside the Core,
+// which no Core publishes: the Hub reaches Apps through it (health checks,
+// Notices), and Apps' servers reach the Hub's issuer. It serves the Hub's
+// own names and every App's home address, over Docker networks that never
+// leave the machine (ADR 0012).
+const InternalPort = 8082
+
+// InternalURL is the Hub's address inside the Core, at its own name
+// hubName, which names Caddy on every App's network.
+func InternalURL(hubName string) string {
+	return fmt.Sprintf("http://%s:%d", hubName, InternalPort)
+}
+
 // DoorHeader names the door a request reached the Hub by. Caddy sets it on
 // every request it sends the Hub, replacing any a client sent:
 //
 //   - DoorCore: the Core's own address over plain HTTP, where first-run
 //     setup starts;
 //   - DoorTunnel: the Tunnel, the way every browser reaches the Hub;
-//   - DoorHTTPS: Caddy's HTTPS server, which only the Core itself and Apps'
-//     servers reach.
+//   - DoorInternal: Caddy's server inside the Core (InternalPort), which
+//     only the Core itself and Apps' servers reach.
 const DoorHeader = "X-Ollinone-Door"
 
 // The doors a request can reach the Hub by (see DoorHeader).
 const (
-	DoorCore   = "core"
-	DoorTunnel = "tunnel"
-	DoorHTTPS  = "https"
+	DoorCore     = "core"
+	DoorTunnel   = "tunnel"
+	DoorInternal = "internal"
 )
 
 // AppRoute sends one App's addresses to its web container.
@@ -112,9 +113,7 @@ func AdminListen(socketPath string) string {
 //
 // tunnelHub is the Hub's address under the Admin's own domain once the
 // Tunnel's domain is set, and empty before. When set, Caddy serves the Hub
-// and every App with a TunnelHost on TunnelPort for cloudflared, and on its
-// HTTPS port too, so that Apps' servers reach the Hub's issuer at that
-// address without leaving the Core.
+// and every App with a TunnelHost on TunnelPort for cloudflared.
 func (r *Router) Sync(ctx context.Context, tunnelHub string, apps []AppRoute) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -156,98 +155,45 @@ func (r *Router) load(ctx context.Context, body []byte) error {
 
 type obj = map[string]any
 
-// caCaddyID names the Hub's CA inside Caddy's pki app: Caddy keeps the
-// intermediate certificate it derives from the root, and every certificate
-// it issues, under this name, so the name changes with the root.
-func (r *Router) caCaddyID() string {
-	if r.cfg.RootCA == nil {
-		return "ollinone"
-	}
-	sum := sha256.Sum256(r.cfg.RootCA.Raw)
-	return "ollinone-" + hex.EncodeToString(sum[:6])
-}
-
 func (r *Router) caddyConfig(tunnelHub string, apps []AppRoute) obj {
-	hubHosts := append([]string(nil), r.cfg.HubHosts...)
-	if tunnelHub != "" {
-		hubHosts = append(hubHosts, tunnelHub)
-	}
-	routes := []obj{hubRoute("hub", obj{"host": hubHosts}, r.cfg.HubUpstream, DoorHTTPS)}
-	subjects := append([]string(nil), hubHosts...)
+	routes := []obj{hubRoute("hub", obj{"host": r.cfg.HubHosts}, r.cfg.HubUpstream, DoorInternal)}
 	tunnelRoutes := []obj{markTunnel()}
 	if tunnelHub != "" {
 		tunnelRoutes = append(tunnelRoutes, hubRoute("tunnel-hub", obj{"host": []string{tunnelHub}}, r.cfg.HubUpstream, DoorTunnel))
 	}
 	for _, a := range apps {
 		id := "app-" + strings.ReplaceAll(a.AppID, ".", "-")
-		hosts := []string{a.Host}
 		if tunnelHub != "" && a.TunnelHost != "" && a.TunnelHost != tunnelHub {
-			hosts = append(hosts, a.TunnelHost)
 			tunnelRoutes = append(tunnelRoutes, tunnelRoute("tunnel-"+id, a.TunnelHost, a.Upstream))
 		}
-		routes = append(routes, proxyRoute(id, obj{"host": hosts}, a.Upstream))
-		subjects = append(subjects, hosts...)
+		routes = append(routes, proxyRoute(id, obj{"host": []string{a.Host}}, a.Upstream))
 	}
-	hub := obj{
-		"listen": []string{":443"},
-		"routes": routes,
-		// The plain-HTTP server below makes no redirects of Caddy's own.
-		"automatic_https": obj{"disable_redirects": true},
-	}
-	// Browsers send no server name (SNI) when opened at an IP address, and
-	// Caddy, behind Docker's port mapping, then looks for a certificate for
-	// its container address instead and fails the handshake. Without a
-	// name, use the certificate of the Hub's IP address.
-	if ip := firstIP(r.cfg.HubHosts); ip != "" {
-		hub["tls_connection_policies"] = []obj{{"default_sni": ip}}
-	}
+	// Caddy ends HTTPS nowhere: Cloudflare's edge ends it for every
+	// browser, and inside the Core everything is plain HTTP.
+	noAutoHTTPS := obj{"disable": true}
 	servers := obj{
-		"hub": hub,
+		"internal": obj{
+			"listen":          []string{fmt.Sprintf(":%d", InternalPort)},
+			"routes":          append(routes, notFound("internal")),
+			"automatic_https": noAutoHTTPS,
+		},
 		"plain": obj{
-			"listen": []string{":80"},
-			"routes": r.plainRoutes(),
+			"listen":          []string{":80"},
+			"routes":          []obj{hubRoute("core", nil, r.cfg.HubUpstream, DoorCore)},
+			"automatic_https": noAutoHTTPS,
 		},
 		// Always listening, so cloudflared reaches Caddy as soon as it
 		// runs; it serves nothing until the Tunnel's domain is set.
 		"tunnel": obj{
 			"listen":          []string{fmt.Sprintf(":%d", TunnelPort)},
-			"routes":          append(tunnelRoutes, notFound()),
-			"automatic_https": obj{"disable": true},
+			"routes":          append(tunnelRoutes, notFound("tunnel")),
+			"automatic_https": noAutoHTTPS,
 		},
 	}
-	caID := r.caCaddyID()
 	return obj{
 		"admin": obj{"listen": AdminListen(r.cfg.CaddyAdmin)},
-		"apps": obj{
-			"pki": obj{"certificate_authorities": obj{caID: obj{
-				"name":          "OllinOne Hub CA",
-				"install_trust": false,
-				"root": obj{
-					"certificate": path.Join(r.cfg.CaddyPKIDir, rootCertFile),
-					"private_key": path.Join(r.cfg.CaddyPKIDir, rootKeyFile),
-				},
-			}}},
-			// Every served host must be listed as a subject: Caddy's automatic
-			// HTTPS gives non-public names (such as *.home.arpa) its own
-			// "local" CA unless a policy names them explicitly. Leaf lifetime
-			// stays below the 7-day intermediate Caddy derives from our root.
-			"tls": obj{"automation": obj{"policies": []obj{{
-				"subjects": subjects,
-				"issuers":  []obj{{"module": "internal", "ca": caID, "lifetime": "72h"}},
-			}}}},
-			"http": obj{"servers": servers},
-		},
+		"apps":  obj{"http": obj{"servers": servers}},
 	}
-}
-
-// plainRoutes serve plain HTTP at the Core's own address. A device that
-// does not trust the Hub yet gets the guide to trusting it, and the root
-// certificate, without a certificate warning; everything else goes to the
-// Hub, which serves first-run setup there and nothing once it is done.
-func (r *Router) plainRoutes() []obj {
-	guide := obj{"host": r.cfg.HubHosts, "path": []string{trust.GuidePath, trust.GuidePath + "/*"}}
-	core := hubRoute("core", nil, r.cfg.HubUpstream, DoorCore)
-	return []obj{hubRoute("trust-guide", guide, r.cfg.HubUpstream, DoorCore), core}
 }
 
 // markTunnel makes sure every request on the tunnel's server carries
@@ -284,9 +230,10 @@ func hubRoute(id string, match obj, upstream, door string) obj {
 	return proxyRoute(id, match, upstream, set)
 }
 
-// notFound answers what no route matched.
-func notFound() obj {
-	return obj{"@id": "not-found", "handle": []obj{{"handler": "static_response", "status_code": http.StatusNotFound}}}
+// notFound answers what no route of server matched. Caddy wants every
+// route's @id unique across servers.
+func notFound(server string) obj {
+	return obj{"@id": server + "-not-found", "handle": []obj{{"handler": "static_response", "status_code": http.StatusNotFound}}}
 }
 
 // proxyRoute sends requests that match to upstream, setting the request
@@ -308,14 +255,4 @@ func proxyRoute(id string, match obj, upstream string, setHeaders ...obj) obj {
 		route["match"] = []obj{match}
 	}
 	return route
-}
-
-// firstIP returns the first of hosts that is an IP address, or "".
-func firstIP(hosts []string) string {
-	for _, h := range hosts {
-		if net.ParseIP(h) != nil {
-			return h
-		}
-	}
-	return ""
 }

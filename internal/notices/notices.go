@@ -3,15 +3,15 @@
 // ends, every App is told to erase everything of theirs, keeping only
 // items shared with others, credited to "deleted user".
 //
-// A notice is a signed HTTPS POST to the notice endpoint the App's
-// package declares, sent through Caddy to the App's own address. The Hub
-// signs the body with an Ed25519 key it makes at first start; every App
-// receives the public half at install, in OLLINONE_NOTICE_KEY. The App
-// acknowledges by answering 2xx once it has acted; until then the Hub
-// retries with backoff. Notices for Uninstalled Apps wait, and are
-// delivered before the App is next marked running. Restoring an App from
-// a backup queues every deletion for it again, so a restore never brings
-// a deleted User back.
+// A notice is a signed POST to the notice endpoint the App's package
+// declares, sent over plain HTTP through Caddy to the App's home address
+// inside the Core (ADR 0012). The Hub signs the body with an Ed25519 key
+// it makes at first start; every App receives the public half at install,
+// in OLLINONE_NOTICE_KEY. The App acknowledges by answering 2xx once it
+// has acted; until then the Hub retries with backoff. Notices for
+// Uninstalled Apps wait, and are delivered before the App is next marked
+// running. Restoring an App from a backup queues every deletion for it
+// again, so a restore never brings a deleted User back.
 package notices
 
 import (
@@ -19,8 +19,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -70,11 +68,10 @@ type Notice struct {
 
 // Config is how Notices reaches Apps and how patiently it retries.
 type Config struct {
-	// CaddyHTTPS is where the Hub reaches Caddy's HTTPS port; every
-	// notice goes through it to the App's own address.
-	CaddyHTTPS string
-	// RootCA is the Hub's root certificate, which App addresses' chain to.
-	RootCA *x509.Certificate
+	// CaddyInternal is where the Hub reaches Caddy's plain-HTTP server
+	// inside the Core (router.InternalPort); every notice goes through it
+	// to the App's home address.
+	CaddyInternal string
 	// RetryMin is the wait after the first failed attempt; each further
 	// failure doubles it, up to RetryMax.
 	RetryMin, RetryMax time.Duration
@@ -114,19 +111,14 @@ func New(ctx context.Context, cfg Config, db *pgxpool.Pool, log *slog.Logger) (*
 	if cfg.RetryMax < cfg.RetryMin {
 		cfg.RetryMax = max(cfg.RetryMin, time.Hour)
 	}
-	pool := x509.NewCertPool()
-	if cfg.RootCA != nil {
-		pool.AddCert(cfg.RootCA)
-	}
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
 			Proxy: nil,
 			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-				return dialer.DialContext(ctx, network, cfg.CaddyHTTPS)
+				return dialer.DialContext(ctx, network, cfg.CaddyInternal)
 			},
-			TLSClientConfig:   &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
 			DisableKeepAlives: true,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -281,7 +273,7 @@ type delivery struct {
 // pending returns the unconfirmed notices of Apps that have a record,
 // filtered by where on notice_deliveries d and apps a.
 func (n *Notices) pending(ctx context.Context, where string, args ...any) ([]delivery, error) {
-	rows, err := n.db.Query(ctx, `SELECT d.user_id, d.app_id, 'https://' || a.host || coalesce(a.notice_endpoint, ''),
+	rows, err := n.db.Query(ctx, `SELECT d.user_id, d.app_id, 'http://' || a.host || coalesce(a.notice_endpoint, ''),
 			a.notice_endpoint IS NOT NULL, u.deleted_at, d.attempts
 		FROM notice_deliveries d
 		JOIN apps a ON a.id = d.app_id

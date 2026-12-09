@@ -2,16 +2,15 @@ package main
 
 import (
 	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
-	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	rpclient "github.com/zitadel/oidc/v3/pkg/client"
 	"github.com/zitadel/oidc/v3/pkg/client/rp"
 	"github.com/zitadel/oidc/v3/pkg/client/rs"
 	httphelper "github.com/zitadel/oidc/v3/pkg/http"
@@ -19,8 +18,9 @@ import (
 )
 
 // signIn signs Users in through the Hub's OpenID Connect Provider, the way
-// every App must, with the issuer, client id and secret the Hub gave it
-// at install:
+// every App must, with the issuer, discovery address, client id and secret
+// the Hub gave it at install. Its server reaches the Hub only inside the
+// Core, over plain HTTP:
 //
 //	GET /login          starts signing in at the Hub
 //	GET /auth/callback  where the Hub sends the User back
@@ -67,16 +67,23 @@ func newSignIn(mux *http.ServeMux) *signIn {
 	return s
 }
 
-// hubClient trusts only the Hub's root certificate.
-func hubClient() (*http.Client, error) {
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM([]byte(os.Getenv("OLLINONE_HUB_CA"))) {
-		return nil, errors.New("OLLINONE_HUB_CA holds no certificate")
-	}
-	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
-	}}, nil
+// hubClient reaches the Hub over plain HTTP inside the Core, and refuses
+// any other address: the Hub must send the App's server nowhere else.
+func hubClient() *http.Client {
+	return &http.Client{Timeout: 10 * time.Second, Transport: insideCore{http.DefaultTransport}}
 }
+
+type insideCore struct{ next http.RoundTripper }
+
+func (c insideCore) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Scheme != "http" {
+		return nil, fmt.Errorf("the Hub sent the App's server outside the Core, to %s", r.URL)
+	}
+	return c.next.RoundTrip(r)
+}
+
+// discoveryURL is where the App's server discovers the Hub's issuer.
+func discoveryURL() string { return os.Getenv("OLLINONE_OIDC_DISCOVERY_URL") }
 
 // phoneMe answers a Sister App's request: the App accepts an access token
 // only if the Hub says it is live and was issued for this App.
@@ -88,10 +95,12 @@ func (s *signIn) phoneMe(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	if s.resource == nil {
-		client, err := hubClient()
+		client := hubClient()
+		hub, err := rpclient.Discover(r.Context(), os.Getenv("OLLINONE_OIDC_ISSUER"), client, discoveryURL())
 		if err == nil {
 			s.resource, err = rs.NewResourceServerClientCredentials(r.Context(), os.Getenv("OLLINONE_OIDC_ISSUER"),
-				os.Getenv("OLLINONE_OIDC_CLIENT_ID"), os.Getenv("OLLINONE_OIDC_CLIENT_SECRET"), rs.WithClient(client))
+				os.Getenv("OLLINONE_OIDC_CLIENT_ID"), os.Getenv("OLLINONE_OIDC_CLIENT_SECRET"), rs.WithClient(client),
+				rs.WithStaticEndpoints(hub.TokenEndpoint, hub.IntrospectionEndpoint))
 		}
 		if err != nil {
 			s.mu.Unlock()
@@ -121,10 +130,7 @@ func (s *signIn) relyingParty(r *http.Request) (rp.RelyingParty, error) {
 	if s.party != nil {
 		return s.party, nil
 	}
-	client, err := hubClient()
-	if err != nil {
-		return nil, err
-	}
+	client := hubClient()
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
@@ -137,6 +143,7 @@ func (s *signIn) relyingParty(r *http.Request) (rp.RelyingParty, error) {
 		[]string{oidc.ScopeOpenID, oidc.ScopeProfile},
 		rp.WithPKCE(httphelper.NewCookieHandler(key, key)),
 		rp.WithHTTPClient(client),
+		rp.WithCustomDiscoveryUrl(discoveryURL()),
 	)
 	if err != nil {
 		return nil, err

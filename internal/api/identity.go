@@ -15,8 +15,8 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/tunnel"
 )
 
-// sessionCookie holds the session token. It is Secure (the Hub is only
-// served over HTTPS), HttpOnly, and SameSite=Strict.
+// sessionCookie holds the session token. It is Secure (browsers reach the
+// Hub only through the Tunnel, over HTTPS), HttpOnly, and SameSite=Strict.
 const sessionCookie = "ollinone_session"
 
 type userJSON struct {

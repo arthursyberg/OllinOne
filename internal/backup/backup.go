@@ -11,8 +11,7 @@
 //     databases as logical dumps, Redis databases as DUMP records, file
 //     storage as files, and the App's secrets (still sealed);
 //   - the Hub's state: a dump of its own database (Users, settings,
-//     installed Apps, secrets, the certificate authority) and the key that
-//     seals secrets.
+//     installed Apps, secrets) and the key that seals secrets.
 //
 // It also restores a whole Hub onto a freshly installed Core, from a
 // destination and the Recovery Kit's backup key (see hubrestore.go).

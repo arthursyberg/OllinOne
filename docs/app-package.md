@@ -40,7 +40,7 @@ Every container receives these environment variables. In them, `<NAME>` is a nam
 | `OLLINONE_POSTGRES_<NAME>_HOST`, `_PORT`, `_DATABASE`, `_USER`, `_PASSWORD` | The same connection details, one by one |
 | `OLLINONE_OIDC_ISSUER` | The Hub's OpenID Connect issuer, always `https://hub.<the Admin's domain>/oidc`, such as `https://hub.example.com/oidc` |
 | `OLLINONE_OIDC_CLIENT_ID`, `OLLINONE_OIDC_CLIENT_SECRET` | The App's client, registered at install |
-| `OLLINONE_HUB_CA` | The Hub's root certificate (PEM), which the App's server must trust to reach the issuer over HTTPS |
+| `OLLINONE_OIDC_DISCOVERY_URL` | Where the App's server discovers the issuer inside the Core, over plain HTTP, such as `http://hub.home.arpa:8082/oidc/.well-known/openid-configuration` |
 | `OLLINONE_NOTICE_KEY` | The public key (Ed25519, base64) the Hub signs notices with; see [Notices](#notices-and-user-deletion) |
 | `OLLINONE_REDIS_<NAME>_URL` | A `redis://user:password@redis:6379/<n>` URL for the `redis` database named `<name>` |
 | `OLLINONE_REDIS_<NAME>_HOST`, `_PORT`, `_DATABASE`, `_USER`, `_PASSWORD` | The same connection details, one by one; `_DATABASE` is the database's number |
@@ -91,13 +91,13 @@ A setting left empty takes its `default`. One with no default is refused when `r
 
 Apps never keep their own logins: every App signs Users in through the Hub's OpenID Connect Provider, and a User signed in at the Hub arrives at the App signed in. At install the Hub registers a client for the App, allowed to send Users back only to `https://<the App's address><path>` for each path in `oidc.redirectPaths`, and hands the App the variables above. The client goes when the App does.
 
-Every browser reaches the Hub and every App through the Tunnel, at `https://hub.<the Admin's domain>` and `https://<address>.<the Admin's domain>`; the Hub's issuer is `https://hub.<the Admin's domain>/oidc`. When the Hub's domain changes, the Hub changes the App's addresses without a reinstall: it recreates the App's containers with the new `OLLINONE_APP_URL` and `OLLINONE_OIDC_ISSUER`. Its App Data, secrets and client secret stay as they were. So read both variables at start, never store them, and build every address from `OLLINONE_APP_URL`. Requests through the tunnel reach the App over plain HTTP with `X-Forwarded-Proto: https`.
+Every browser reaches the Hub and every App through the Tunnel, at `https://hub.<the Admin's domain>` and `https://<address>.<the Admin's domain>`; the Hub's issuer is `https://hub.<the Admin's domain>/oidc`. When the Hub's domain changes, the Hub changes the App's addresses without a reinstall: it recreates the App's containers with the new `OLLINONE_APP_URL`, `OLLINONE_OIDC_ISSUER` and `OLLINONE_OIDC_DISCOVERY_URL`. Its App Data, secrets and client secret stay as they were. So read these variables at start, never store them, and build every address from `OLLINONE_APP_URL`. Requests through the tunnel reach the App over plain HTTP with `X-Forwarded-Proto: https`.
 
 - Use the authorization code flow with PKCE (`S256`). Requests without PKCE, with the `plain` method, or for any other flow are refused. Only `response_mode=query` is offered.
 - Authenticate to the token endpoint with the client secret, by HTTP Basic or in the form body.
 - Scopes: `openid`; `profile` adds `preferred_username` (and `name`), the User's Hub username; `offline_access` adds a refresh token, which rotates at every use. The subject (`sub`) is the User's stable id on this Hub.
 - Access tokens are opaque and last 15 minutes; use them at the userinfo endpoint. ID tokens are signed RS256 and carry the profile claims.
-- Discover everything from `$OLLINONE_OIDC_ISSUER/.well-known/openid-configuration`. On the App's network the Hub's name leads to Caddy, so the App's server reaches the issuer at the same address browsers do, over HTTPS from the Hub's certificate authority (`OLLINONE_HUB_CA`).
+- Discover everything from `$OLLINONE_OIDC_DISCOVERY_URL` (with `zitadel/oidc`, `rp.WithCustomDiscoveryUrl`), keeping `$OLLINONE_OIDC_ISSUER` as the issuer: the document there names the issuer `https://hub.<the Admin's domain>/oidc`, and the authorization and end-session endpoints browsers open under it, but the endpoints the App's server calls (token, userinfo, introspection, revocation and keys) at the Hub's address inside the Core. The App's server so reaches the Hub over plain HTTP on Docker networks that never leave the machine, with no certificate to trust, and tokens it receives still name the one issuer.
 
 The fixture App's [`signin.go`](../test/fixtures/apps/notes/signin.go) is a complete example with the `zitadel/oidc` relying party.
 
@@ -119,7 +119,7 @@ The Hub tells Apps about events in the Hub by notices, sent to the path the App 
 
 When an Admin deletes a User, the User is signed out everywhere at once, including their phones, and the Hub stops vouching for them. An Admin may undo it for 24 hours. After that, the Hub sends every App a notice, and the App must erase everything of that User's, except items they shared with others, which stay, credited to "deleted user". Nothing in the notice is needed before then: the User simply cannot sign in.
 
-A notice is `POST https://<the App's address><notices.endpoint>` with a JSON body:
+A notice is `POST <notices.endpoint>` at the App's web container, over plain HTTP from inside the Core (`Host` is the App's home address, never through the Tunnel), with a JSON body:
 
 ```json
 {"id": "user.deleted/42", "type": "user.deleted", "app": "org.example.notes", "subject": "42",
@@ -139,7 +139,7 @@ The fixture App's [`notices.go`](../test/fixtures/apps/notes/notices.go) is a co
 
 ## Address and sandbox
 
-The App picks its address with `web.address`, one DNS name such as `notes`, and is served at `https://<address>.<the Admin's domain>` through the Tunnel: on a Hub at `hub.example.com`, `notes` is served at `https://notes.example.com`. The address `hub` is kept for the Hub itself, which the Tunnel serves at `hub.<the Admin's domain>`. The Hub refuses to install an App whose address another installed App already has. Cloudflare's edge ends HTTPS, and Caddy forwards plain HTTP to the web image on `web.port`. The install succeeds once `web.healthCheck` answers 2xx through that address.
+The App picks its address with `web.address`, one DNS name such as `notes`, and is served at `https://<address>.<the Admin's domain>` through the Tunnel: on a Hub at `hub.example.com`, `notes` is served at `https://notes.example.com`. The address `hub` is kept for the Hub itself, which the Tunnel serves at `hub.<the Admin's domain>`. The Hub refuses to install an App whose address another installed App already has. Cloudflare's edge ends HTTPS, and Caddy forwards plain HTTP to the web image on `web.port`. The install succeeds once `web.healthCheck` answers 2xx at the App's home address inside the Core, where the Hub calls it over plain HTTP through Caddy.
 
 Containers run in a sandbox, so build images for it:
 

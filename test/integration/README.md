@@ -70,9 +70,11 @@ What the harness gives you (`test/integration/harness`):
   browser that followed the setup link: only it may create the first Admin
   or start a Hub Restore.
 - `hub.Home(t)` is a client at the Core's own address over plain HTTP, from
-  the home network. `hub.HTTPSClient(t)` reaches the Hub's own name over HTTPS
-  trusting only the Hub's root CA, for the certificate authority's tests
-  until it goes.
+  the home network. The Hub has no certificate authority and nothing in the
+  stack speaks HTTPS: Cloudflare's edge, which the edge client plays, ends it.
+- `hub.Inside(t)` plays an App's server inside the Core: plain HTTP to
+  Caddy's listener there (`http://<hub.HomeHost>:8082`, which a Core never
+  publishes), where the Hub serves only its OpenID Connect issuer.
 - `harness.CloudflaredStub(t)` is the stand-in for cloudflared
   (`test/fixtures/cloudflared`) every Hub runs: it answers `/ready` as
   cloudflared does, and never connects with a token whose secret is
@@ -80,7 +82,7 @@ What the harness gives you (`test/integration/harness`):
   itself.
 - `hub.ComposeErr(args...)` runs a `docker compose` command and returns its
   error instead of failing the test.
-- `hub.RootCA()` is the Hub's root certificate, `hub.Restart(t, services...)`
+- `hub.Restart(t, services...)`
   restarts services (all by default) and waits for the Hub again, and
   `hub.Compose(t, args...)` runs any `docker compose` command on the stack.
 

@@ -90,8 +90,8 @@ func TestAdminInstallsAnAppFromTheShop(t *testing.T) {
 		t.Fatalf("shop after install = %+v, want it marked installed", apps)
 	}
 
-	// The App answers at its own address, over HTTPS from the Hub's CA,
-	// and keeps data in the database the Hub made for it.
+	// The App answers at its own address through the Tunnel, and keeps
+	// data in the database the Hub made for it.
 	app := hub.Client(t)
 	if r := app.DoURL(http.MethodPost, wantURL+"/notes", map[string]string{"text": "milk"}); r.StatusCode != http.StatusCreated {
 		t.Fatalf("adding a note: %s %s", r.Status, r.Body)
@@ -108,6 +108,14 @@ func TestAdminInstallsAnAppFromTheShop(t *testing.T) {
 	}
 	if who.AppURL != wantURL {
 		t.Fatalf("the App was told its address is %q", who.AppURL)
+	}
+	// No certificate to trust: the App's server discovers the issuer
+	// inside the Core, over plain HTTP.
+	if v, set := appEnv(t, app, wantURL, "OLLINONE_HUB_CA"); set {
+		t.Fatalf("the App was handed a Hub certificate: %q", v)
+	}
+	if v, _ := appEnv(t, app, wantURL, "OLLINONE_OIDC_DISCOVERY_URL"); !strings.HasPrefix(v, "http://") {
+		t.Fatalf("the App discovers the issuer at %q, want a plain-HTTP address inside the Core", v)
 	}
 
 	if r := install(admin, notesID); r.StatusCode != http.StatusConflict || errorCode(t, r) != "already_installed" {

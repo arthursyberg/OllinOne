@@ -25,7 +25,7 @@ FROM alpine:3.22 AS base
 # backup key, /var/lib/ollinone/backup the dumps waiting for a backup, and
 # /run/ollinone/ssh the SSH key for repairs; a fresh volume mounted there
 # takes the folder's owner and mode.
-RUN adduser -D -H -u 10001 hub && mkdir /pki && chown hub /pki \
+RUN adduser -D -H -u 10001 hub \
     && mkdir -p /var/lib/ollinone/hub && chown hub /var/lib/ollinone/hub && chmod 0700 /var/lib/ollinone/hub \
     && mkdir -p /var/lib/ollinone/backup && chown hub /var/lib/ollinone/backup && chmod 0700 /var/lib/ollinone/backup \
     && mkdir -p /run/ollinone/ssh && chown hub /run/ollinone/ssh && chmod 0755 /run/ollinone/ssh

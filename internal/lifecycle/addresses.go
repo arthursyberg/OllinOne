@@ -15,10 +15,10 @@ import (
 // Addresses under the Tunnel's domain. Once first-run setup has the
 // domain, every App is served at <address>.<domain> through the Tunnel as
 // well as at its home address inside the Core: its client may send Users
-// back to both addresses, the App is told its address under the domain
-// (OLLINONE_APP_URL) and the Hub's issuer (OLLINONE_OIDC_ISSUER), and on
-// its network Caddy also answers to hub.<domain>, so the App's server
-// reaches the issuer without leaving the Core. Setting the domain changes
+// back to both addresses, and the App is told its address under the domain
+// (OLLINONE_APP_URL) and the Hub's issuer (OLLINONE_OIDC_ISSUER). Its
+// server keeps discovering the issuer inside the Core, at the Hub's own
+// name (OLLINONE_OIDC_DISCOVERY_URL). Setting the domain changes
 // all of that for every installed App, with no reinstall: the App's
 // containers are recreated with the new values and keep their App Data.
 
@@ -92,16 +92,14 @@ func (l *Lifecycle) redirectURIs(host string, paths []string) []string {
 }
 
 // caddyAliases are the names Caddy answers to on every App's network: the
-// Hub's own name and its name under the Tunnel's domain.
+// Hub's own name, at which the App's server reaches the issuer inside the
+// Core. The Hub's name under the Tunnel's domain is not one of them: an
+// App that calls it goes through the Tunnel like a browser.
 func (l *Lifecycle) caddyAliases() []string {
-	var out []string
 	if l.cfg.HubName != "" && net.ParseIP(l.cfg.HubName) == nil {
-		out = append(out, l.cfg.HubName)
+		return []string{l.cfg.HubName}
 	}
-	if r := l.tunnelHub(); r != "" {
-		out = append(out, r)
-	}
-	return out
+	return nil
 }
 
 // readdress brings Caddy's routes and every installed App in line with
@@ -142,8 +140,9 @@ func (l *Lifecycle) readdressApp(ctx context.Context, a installedApp) error {
 		}
 	}
 	recreated, err := l.docker.readdressApp(ctx, a.ID, l.caddyAliases(), map[string]string{
-		"OLLINONE_APP_URL":     l.appURL(a.host),
-		"OLLINONE_OIDC_ISSUER": l.clients.Issuer(),
+		"OLLINONE_APP_URL":            l.appURL(a.host),
+		"OLLINONE_OIDC_ISSUER":        l.clients.Issuer(),
+		"OLLINONE_OIDC_DISCOVERY_URL": l.clients.InternalDiscoveryURL(),
 	})
 	if err != nil || !recreated || a.stopped || a.healthCheck == "" {
 		return err

@@ -166,7 +166,7 @@ func (l *Lifecycle) swap(ctx context.Context, a installedApp, m *apppackage.Mani
 		"OLLINONE_OIDC_ISSUER="+creds.Issuer,
 		"OLLINONE_OIDC_CLIENT_ID="+creds.ClientID,
 		"OLLINONE_OIDC_CLIENT_SECRET="+creds.ClientSecret,
-		"OLLINONE_HUB_CA="+l.rootCAPEM(),
+		"OLLINONE_OIDC_DISCOVERY_URL="+l.clients.InternalDiscoveryURL(),
 	)
 	if l.cfg.Notices != nil {
 		env = append(env, notices.KeyEnv+"="+l.cfg.Notices.PublicKey())

@@ -40,6 +40,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"github.com/zitadel/oidc/v3/pkg/op"
 	"golang.org/x/text/language"
 
@@ -90,17 +91,22 @@ type Credentials struct {
 type Provider struct {
 	// hubURL is the Hub's address, such as https://hub.example.com. It
 	// changes when first-run setup sets the Tunnel's domain (SetHubURL).
-	hubURL  atomic.Pointer[string]
-	store   *storage
-	op      *op.Provider
-	handler http.Handler
+	hubURL atomic.Pointer[string]
+	// internalURL is the Hub's address inside the Core, where Apps'
+	// servers call the Provider over plain HTTP (see ServeInternal).
+	internalURL string
+	store       *storage
+	op          *op.Provider
+	handler     http.Handler
 }
 
 // New returns the Provider for the Hub served at hubURL (such as
-// https://hub.home.arpa). Its issuer is hubURL + Path. It makes its signing
-// and encryption keys on first start and keeps them in the Hub's database.
-func New(ctx context.Context, db *pgxpool.Pool, users Users, restrictions Restrictions, hubURL string, log *slog.Logger) (*Provider, error) {
-	p := &Provider{}
+// https://hub.example.com) and, inside the Core, at internalURL (such as
+// http://hub.home.arpa:8082). Its issuer is hubURL + Path. It makes its
+// signing and encryption keys on first start and keeps them in the Hub's
+// database.
+func New(ctx context.Context, db *pgxpool.Pool, users Users, restrictions Restrictions, hubURL, internalURL string, log *slog.Logger) (*Provider, error) {
+	p := &Provider{internalURL: strings.TrimSuffix(internalURL, "/")}
 	if err := p.SetHubURL(hubURL); err != nil {
 		return nil, err
 	}
@@ -232,6 +238,33 @@ func (p *Provider) loginURL() string { return *p.hubURL.Load() + SignInPath + "?
 
 // ServeHTTP serves the Provider's endpoints, for requests under Path.
 func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) { p.handler.ServeHTTP(w, r) }
+
+// InternalDiscoveryURL is where Apps' servers discover the Provider
+// inside the Core: its discovery document at the internal address.
+func (p *Provider) InternalDiscoveryURL() string {
+	return p.internalURL + Path + oidc.DiscoveryEndpoint
+}
+
+// ServeInternal serves the Provider's endpoints to Apps' servers inside
+// the Core, for requests under Path. Its discovery document keeps the one
+// issuer, and the endpoints a browser opens (authorization, end session),
+// at the Hub's address, but names the endpoints a server calls (token,
+// userinfo, introspection, revocation, keys) at the internal address, so
+// Apps' servers never leave the Core nor need a certificate.
+func (p *Provider) ServeInternal(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != Path+oidc.DiscoveryEndpoint || r.Method != http.MethodGet {
+		p.ServeHTTP(w, r)
+		return
+	}
+	public, internal := p.Issuer(), p.internalURL+Path
+	cfg := op.CreateDiscoveryConfig(op.ContextWithIssuer(r.Context(), public), p.op, p.store)
+	for _, endpoint := range []*string{&cfg.TokenEndpoint, &cfg.UserinfoEndpoint, &cfg.IntrospectionEndpoint, &cfg.RevocationEndpoint, &cfg.JwksURI} {
+		if rest, ok := strings.CutPrefix(*endpoint, public); ok {
+			*endpoint = internal + rest
+		}
+	}
+	op.Discover(w, cfg)
+}
 
 // Register makes appID a client of the Provider, allowed to send Users back
 // to redirectURIs, and returns its credentials. The secret is shown only

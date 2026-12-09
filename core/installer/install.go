@@ -83,7 +83,7 @@ func (in *Installer) Run() (Result, error) {
 			return Result{}, fmt.Errorf("%s: %w", strings.ToLower(s.what[:1])+s.what[1:], err)
 		}
 	}
-	return Result{Address: address, URL: "https://" + address}, nil
+	return Result{Address: address, URL: "http://" + address}, nil
 }
 
 // run executes a command, logging it and its output. Secrets go in env,

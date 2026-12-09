@@ -50,11 +50,11 @@ func (h *Hub) Home(t testing.TB) *Client {
 	return h.newClient(t, "http://"+h.HomeHost, h.homeTransport())
 }
 
-// HTTPSClient returns a new client at the Hub's own name on the home
-// network over HTTPS, trusting only the Hub's root CA, for tests of the
-// Hub's certificate authority until it goes.
-func (h *Hub) HTTPSClient(t testing.TB) *Client {
-	return h.newClient(t, "https://"+h.HomeHost, h.HTTPSTransport())
+// Inside returns a new client playing an App's server inside the Core: it
+// sends every request over plain HTTP to Caddy's listener there (8082),
+// which a Core never publishes, as an App reaches it at the Hub's own name.
+func (h *Hub) Inside(t testing.TB) *Client {
+	return h.newClient(t, "http://"+h.HomeHost+":8082", h.insideTransport())
 }
 
 func (h *Hub) newClient(t testing.TB, base string, tr http.RoundTripper) *Client {

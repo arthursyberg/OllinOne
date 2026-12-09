@@ -41,7 +41,6 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/sshkey"
 	"github.com/arthursyberg/OllinOne/internal/store"
-	"github.com/arthursyberg/OllinOne/internal/trust"
 	"github.com/arthursyberg/OllinOne/internal/tunnel"
 	"github.com/arthursyberg/OllinOne/internal/updates"
 	"github.com/arthursyberg/OllinOne/web"
@@ -86,29 +85,14 @@ func run(log *slog.Logger) error {
 	}
 	defer db.Close()
 
-	ca, err := router.LoadOrCreateCA(ctx, db)
-	if err != nil {
-		return err
-	}
-	if err := ca.WriteFiles(cfg.PKIDir); err != nil {
-		return err
-	}
-
 	home, err := homenet.Parse(cfg.HomeNetworks)
 	if err != nil {
 		return err
 	}
-	rootCA, err := ca.Certificate()
-	if err != nil {
-		return err
-	}
-
 	rt := router.New(router.Config{
 		CaddyAdmin:  cfg.CaddyAdmin,
 		HubHosts:    cfg.HubHosts,
 		HubUpstream: cfg.HubUpstream,
-		CaddyPKIDir: cfg.PKIDir,
-		RootCA:      rootCA,
 	})
 	var srcs []sources.Source
 	if cfg.OfficialSource != "" {
@@ -172,40 +156,34 @@ func run(log *slog.Logger) error {
 
 	users := identity.New(db)
 	restricted := restrictions.New(db)
-	oidc, err = oidcprovider.New(ctx, db, users, restricted, hubURL(cfg.HubName, domain), log)
+	oidc, err = oidcprovider.New(ctx, db, users, restricted, hubURL(cfg.HubName, domain), router.InternalURL(cfg.HubName), log)
 	if err != nil {
 		return err
 	}
 
 	data := provisioner.New(dataCfg)
 	notify, err := notices.New(ctx, notices.Config{
-		CaddyHTTPS: cfg.CaddyHTTPS,
-		RootCA:     rootCA,
-		RetryMin:   cfg.NoticeRetryMin,
-		RetryMax:   time.Hour,
+		CaddyInternal: cfg.CaddyInternal,
+		RetryMin:      cfg.NoticeRetryMin,
+		RetryMax:      time.Hour,
 	}, db, log)
 	if err != nil {
 		return err
 	}
 	apps, err = lifecycle.New(lifecycle.Config{
-		Instance:     cfg.Instance,
-		AppDomain:    cfg.AppDomain,
-		CaddyHTTPS:   cfg.CaddyHTTPS,
-		RootCA:       rootCA,
-		StartTimeout: cfg.AppStartTimeout,
-		HubName:      cfg.HubName,
-		TunnelDomain: domain,
-		Notices:      notify,
+		Instance:      cfg.Instance,
+		AppDomain:     cfg.AppDomain,
+		CaddyInternal: cfg.CaddyInternal,
+		StartTimeout:  cfg.AppStartTimeout,
+		HubName:       cfg.HubName,
+		TunnelDomain:  domain,
+		Notices:       notify,
 	}, db, shop, data, sec, rt, oidc, log)
 	if err != nil {
 		return err
 	}
 	defer apps.Close()
 
-	trustGuide, err := trust.Handler(ca.CertPEM)
-	if err != nil {
-		return err
-	}
 	problems := alerts.New(db)
 	backups, err := backup.New(backupCfg, db, data, sec, dataCfg.Valkey, apps, problems, log)
 	if err != nil {
@@ -220,7 +198,6 @@ func run(log *slog.Logger) error {
 	updateStatus := updates.Reader{Path: cfg.UpdateStatusFile}
 	handler := api.New(api.Deps{
 		Web:                 web.Dist(),
-		Trust:               trustGuide,
 		Identity:            users,
 		OIDC:                oidc,
 		Restrictions:        restricted,

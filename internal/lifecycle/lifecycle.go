@@ -16,9 +16,6 @@ package lifecycle
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -50,18 +47,16 @@ type Config struct {
 	// whose package asks for web.address "notes" is served at
 	// notes.<AppDomain>.
 	AppDomain string
-	// CaddyHTTPS is where the Hub reaches Caddy's HTTPS port, to check an
-	// App answers through its route.
-	CaddyHTTPS string
-	// RootCA is the Hub's root certificate, which Caddy's certificates
-	// chain to.
-	RootCA *x509.Certificate
+	// CaddyInternal is where the Hub reaches Caddy's plain-HTTP server
+	// inside the Core (router.InternalPort), to check an App answers
+	// through its route.
+	CaddyInternal string
 	// StartTimeout bounds how long a new App may take to answer its
 	// health check.
 	StartTimeout time.Duration
-	// HubName is the name Apps reach the Hub by, the host of the OIDC
-	// issuer. On each App's network it names Caddy, so an App's server
-	// reaches the Hub through the front door like a browser does.
+	// HubName is the Hub's own name inside the Core. On each App's network
+	// it names Caddy, so an App's server reaches the Hub's issuer at its
+	// internal address (router.InternalURL) over plain HTTP.
 	HubName string
 	// TunnelDomain is the Admin's domain the Tunnel serves the Hub and
 	// Apps under when the Hub starts (see SetTunnelDomain), or empty
@@ -96,6 +91,9 @@ type Clients interface {
 	SetRedirectURIs(ctx context.Context, appID string, redirectURIs []string) error
 	// Issuer is the Provider's issuer now.
 	Issuer() string
+	// InternalDiscoveryURL is where an App's server discovers the
+	// Provider inside the Core.
+	InternalDiscoveryURL() string
 }
 
 // App is an installed App.
@@ -162,19 +160,14 @@ func New(cfg Config, db *pgxpool.Pool, shop *sources.Shop, data *provisioner.Pro
 	if err != nil {
 		return nil, err
 	}
-	pool := x509.NewCertPool()
-	if cfg.RootCA != nil {
-		pool.AddCert(cfg.RootCA)
-	}
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	probe := &http.Client{
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
 			Proxy: nil,
 			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-				return dialer.DialContext(ctx, network, cfg.CaddyHTTPS)
+				return dialer.DialContext(ctx, network, cfg.CaddyInternal)
 			},
-			TLSClientConfig:   &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
 			DisableKeepAlives: true,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -333,7 +326,7 @@ func (in *install) run(ctx context.Context) (App, error) {
 		"OLLINONE_OIDC_ISSUER="+creds.Issuer,
 		"OLLINONE_OIDC_CLIENT_ID="+creds.ClientID,
 		"OLLINONE_OIDC_CLIENT_SECRET="+creds.ClientSecret,
-		"OLLINONE_HUB_CA="+l.rootCAPEM(),
+		"OLLINONE_OIDC_DISCOVERY_URL="+l.clients.InternalDiscoveryURL(),
 	)
 	if l.cfg.Notices != nil {
 		env = append(env, notices.KeyEnv+"="+l.cfg.Notices.PublicKey())
@@ -518,15 +511,6 @@ func (l *Lifecycle) Recover(ctx context.Context) error {
 	// Tunnel's domain was being set.
 	errs = append(errs, l.readdress(ctx))
 	return errors.Join(errs...)
-}
-
-// rootCAPEM is the Hub's root certificate in PEM, which Apps trust to
-// reach the Hub over HTTPS.
-func (l *Lifecycle) rootCAPEM() string {
-	if l.cfg.RootCA == nil {
-		return ""
-	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: l.cfg.RootCA.Raw}))
 }
 
 func webImage(m *apppackage.Manifest) apppackage.Image {

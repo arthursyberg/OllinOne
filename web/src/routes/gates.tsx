@@ -63,7 +63,6 @@ export function FlowLegacy({ screen }: { screen: LegacyScreenName }) {
 const userScreens: Record<string, LegacyScreenName> = {
   security: "security",
   pairing: "pairing",
-  "recovery-kit": "recovery-kit",
 };
 
 /** LegacyRoute is /legacy/:screen, for screens of the old renderer not yet ported. */

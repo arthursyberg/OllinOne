@@ -51,9 +51,6 @@
 .legacy .screenshots { display: flex; gap: 0.5rem; overflow-x: auto; margin: 1rem 0; }
 .legacy .screenshots img { max-height: 16rem; border: 1px solid var(--border); }
 .legacy .details ul { margin: 0; padding-left: 1.1rem; }
-.legacy .alerts { list-style: none; padding: 0; }
-.legacy .alerts li { background: var(--secondary); border: 1px solid var(--border); border-radius: 0.75rem; padding: 0.5rem 0.75rem; margin: 0 0 0.5rem; }
-.legacy .alerts p { margin: 0.25rem 0; }
 .legacy .logs { background: #1d2330; color: #e8eaf0; padding: 0.75rem; max-height: 24rem; overflow: auto; font-size: 0.8rem; white-space: pre-wrap; }
 .legacy label.check input { display: inline; width: auto; margin: 0 0.25rem 0 0; }
 .legacy .restriction { border: 1px solid var(--border); margin: 1rem 0 0; padding: 0.5rem 1rem; }

@@ -5,7 +5,6 @@ import qrcode from "qrcode-generator";
 import {
   api,
   ApiError,
-  type Backup,
   type AppRestriction,
   type AppSetting,
   type AppStatus,
@@ -117,14 +116,10 @@ export type LegacyScreenName =
   | "reset-password"
   | "security"
   | "pairing"
-  | "recovery-kit"
   | "apps"
   | "shop"
   | "users"
-  | "backups"
-  | "updates"
-  | "tunnel"
-  | "alerts";
+  | "tunnel";
 
 export interface LegacyContext {
   /** The signed-in User; null on the screens reached signed out. */
@@ -151,14 +146,10 @@ export function mountLegacy(root: HTMLElement, screen: LegacyScreenName, ctx: Le
   const screens: Record<Exclude<LegacyScreenName, "setup" | "join" | "reset-password">, () => unknown> = {
     security: () => showSecurity(user),
     pairing: () => showPairing(user, ctx.params.get("app") ?? ""),
-    "recovery-kit": () => showRecoveryKitUpdate(),
     apps: () => showManageApps(user),
     shop: () => showShop(user),
     users: () => showUsers(user),
-    backups: () => showBackups(user),
-    updates: () => showUpdates(user),
     tunnel: () => showTunnel(user),
-    alerts: () => showAlerts(),
   };
   void screens[screen]();
 }
@@ -361,39 +352,6 @@ function showPasswordReset(token: string) {
   );
 }
 
-// showAlerts lists what the Hub has raised for Admins to look at.
-async function showAlerts() {
-  let list;
-  try {
-    list = (await api.alerts()).alerts;
-  } catch (err) {
-    return show(h("h2", {}, "Alerts"), h("p", { class: "error" }, errorText(err)));
-  }
-  show(
-    h("h2", {}, "Alerts"),
-    list.length === 0
-      ? h("p", {}, "Nothing needs a look.")
-      : h(
-          "ul",
-          { class: "alerts" },
-          ...list.map((a) => h("li", {}, h("p", {}, a.message), h("p", { class: "meta" }, `Since ${when(a.raisedAt)}`))),
-        ),
-  );
-}
-
-// showRecoveryKitUpdate asks an Admin to save the backup key in their
-// Recovery Kit, if they have not yet.
-async function showRecoveryKitUpdate() {
-  let k;
-  try {
-    k = await api.recoveryKit();
-  } catch (err) {
-    return show(h("p", { class: "error" }, errorText(err)));
-  }
-  if (k.backupKeySaved || !k.backupKey) return show(h("h2", {}, "Your Recovery Kit"), h("p", {}, "Your Recovery Kit is up to date."));
-  show(updatedKitPrompt(k.backupKey));
-}
-
 // showPairing connects a phone to the App with the given id.
 async function showPairing(user: User, appId: string) {
   let apps;
@@ -405,225 +363,6 @@ async function showPairing(user: User, appId: string) {
   const a = apps.find((x) => x.id === appId);
   if (!a?.sisterApp) return show(h("p", { class: "error" }, "This App has no phone app to connect."));
   return showConnectPhone(user, a, a.sisterApp);
-}
-
-// updatedKitPrompt asks an Admin to save the backup key in their Recovery
-// Kit, which a Hub set up before backups existed did not include.
-function updatedKitPrompt(backupKey: string): HTMLElement {
-  const download = h("button", { type: "button" }, "Download the updated Kit");
-  download.addEventListener("click", () => {
-    const url = URL.createObjectURL(new Blob([recoveryKitText("", undefined, backupKey)], { type: "text/plain" }));
-    h("a", { href: url, download: "ollinone-recovery-kit.txt" }).click();
-    URL.revokeObjectURL(url);
-  });
-  const print = h("button", { type: "button" }, "Print");
-  print.addEventListener("click", () => window.print());
-  return h(
-    "section",
-    { class: "notice kit" },
-    h("h2", {}, "Update your Recovery Kit"),
-    h(
-      "p",
-      {},
-      "Your Hub now backs everything up every night, encrypted with the key below. Without it, nobody can open the backups, not even you, if this machine dies. Add it to your Recovery Kit and keep it outside the Hub.",
-    ),
-    h("p", {}, "Backup encryption key"),
-    h("pre", { class: "code" }, backupKey),
-    h("p", { class: "actions" }, print, " ", download),
-    h("p", {}, "Type the backup encryption key back to confirm you saved it."),
-    form([field("Backup encryption key", "backupKey", "text", "off")], "I saved it", async (d) => {
-      await api.recoveryKitSaved(String(d.get("backupKey")));
-      goTo("/");
-    }),
-  );
-}
-
-async function showBackups(user: User, notice = "") {
-  const body = h("div", {}, h("p", {}, "Loading…"));
-  show(h("h2", {}, "Backups"), ...(notice ? [h("p", { class: "notice" }, notice)] : []), body);
-  let data;
-  let installed: InstalledApp[] = [];
-  let kept: KeptData[] = [];
-  let dests: { destinations: Destination[]; filesystems: string[] };
-  try {
-    [data, { apps: installed }, { keptData: kept }, dests] = await Promise.all([
-      api.backups(),
-      api.apps(),
-      api.keptData(),
-      api.destinations(),
-    ]);
-  } catch (err) {
-    body.replaceChildren(h("p", { class: "error" }, errorText(err)));
-    return;
-  }
-  const names = new Map<string, string>();
-  for (const a of installed) names.set(a.id, a.name);
-  for (const k of kept) names.set(k.appId, `${k.name} (Uninstalled)`);
-  const err = h("p", { class: "error" });
-  const now = button(
-    "Back up now",
-    async () => {
-      await api.takeBackup();
-      await showBackups(user, "Backup taken.");
-    },
-    err,
-  );
-  const status = data.lastSuccessAt
-    ? `Every night the Hub backs up all Apps' data and its own state, encrypted, to its own disk and to every destination below. Last successful backup to its disk: ${when(data.lastSuccessAt)}.`
-    : "Every night the Hub backs up all Apps' data and its own state, encrypted, to its own disk and to every destination below. No backup has been taken yet.";
-  const entries = data.backups.map((b) => {
-    const pick = h("select", { name: "app" }, ...b.apps.map((id) => h("option", { value: id }, names.get(id) ?? id)));
-    const rerr = h("p", { class: "error" });
-    const restore = button(
-      "Restore this App",
-      async () => {
-        const app = (pick as HTMLSelectElement).value;
-        const name = names.get(app) ?? app;
-        if (!confirm(`Restore ${name} to this backup? Its data now will be replaced by the backup's.`)) return;
-        await api.restoreApp(b.id, app);
-        await showBackups(user, `${name} was restored to the backup of ${when(b.takenAt)}.`);
-      },
-      rerr,
-    );
-    return h(
-      "li",
-      {},
-      h("p", {}, `${when(b.takenAt)} (${backupKindText[b.kind]})`),
-      h("p", { class: "meta" }, `${b.apps.length} App${b.apps.length === 1 ? "" : "s"} · ${b.id.slice(0, 8)}`),
-      ...(b.apps.length ? [h("p", { class: "actions" }, pick, " ", restore), rerr] : []),
-    );
-  });
-  body.replaceChildren(
-    h("p", {}, status),
-    ...(data.lastError && (!data.lastSuccessAt || (data.lastFailureAt ?? "") > data.lastSuccessAt)
-      ? [h("p", { class: "error" }, `The last backup failed: ${data.lastError}`)]
-      : []),
-    h("p", { class: "actions" }, now),
-    err,
-    destinationsSection(user, dests.destinations, dests.filesystems, names),
-    h("h3", {}, "Backups on the Hub's disk"),
-    h("p", {}, "Kept: the last backup of each of 7 days, 4 weeks and 12 months."),
-    data.backups.length ? h("ul", { class: "backups" }, ...entries) : h("p", {}, "No backups yet."),
-  );
-}
-
-// destinationsSection lists where backups go, with how backing up to each
-// and test-restoring from it went, and lets an Admin add, replace or
-// remove the external drive or share and the bucket. The Hub tests each
-// before saving it.
-function destinationsSection(
-  user: User,
-  destinations: Destination[],
-  filesystems: string[],
-  names: Map<string, string>,
-): HTMLElement {
-  const sampleName = (app: string) => (app === "hub" ? "the Hub's own state" : (names.get(app) ?? app));
-  const items = destinations.map((d) => {
-    const lines: HTMLElement[] = [h("p", {}, capitalize(d.description))];
-    lines.push(h("p", { class: "meta" }, `Last successful backup: ${when(d.lastSuccessAt)}`));
-    if (d.lastError && (!d.lastSuccessAt || (d.lastFailureAt ?? "") > d.lastSuccessAt))
-      lines.push(h("p", { class: "error" }, `The last backup here failed: ${d.lastError}`));
-    if (d.lastTestAt)
-      lines.push(
-        d.lastTestError
-          ? h("p", { class: "error" }, `The test restore of ${when(d.lastTestAt)} failed: ${d.lastTestError}`)
-          : h("p", { class: "meta" }, `Test-restored ${sampleName(d.lastTestApp)} on ${when(d.lastTestAt)}: it came back intact.`),
-      );
-    if (d.name !== "hub-disk") {
-      const rerr = h("p", { class: "error" });
-      lines.push(
-        h(
-          "p",
-          { class: "actions" },
-          button(
-            "Stop backing up here",
-            async () => {
-              if (!confirm(`Stop backing up to ${d.description}? The backups already there stay.`)) return;
-              await api.removeDestination(d.name);
-              await showBackups(user, `Backups no longer go to ${d.description}.`);
-            },
-            rerr,
-          ),
-        ),
-        rerr,
-      );
-    }
-    return h("li", {}, ...lines);
-  });
-  const terr = h("p", { class: "error" });
-  const test = button(
-    "Test restore now",
-    async () => {
-      const { results } = await api.testRestore();
-      const failed = results.filter((r) => !r.ok);
-      await showBackups(
-        user,
-        failed.length
-          ? `The test restore failed for ${failed
-              .map((r) => destinations.find((d) => d.name === r.destination)?.description ?? r.destination)
-              .join(" and ")}; see below.`
-          : results.length
-            ? "Every destination test-restored intact."
-            : "There is no backup to test yet.",
-      );
-    },
-    terr,
-  );
-  const external = destinations.find((d) => d.name === "external");
-  const bucket = destinations.find((d) => d.name === "bucket");
-  return h(
-    "section",
-    {},
-    h("h3", {}, "Where backups go"),
-    h(
-      "p",
-      {},
-      "Keep copies off this machine too: on a drive or a share on your network, and in a bucket you own with an S3-compatible provider such as Backblaze B2. Every week the Hub checks each place and restores a sampled App from it, to prove the backups can be read back.",
-    ),
-    h("ul", { class: "backups" }, ...items),
-    h("p", { class: "actions" }, test),
-    terr,
-    h("details", {}, h("summary", {}, external ? "Replace the drive or share" : "Add a drive or share"), externalForm(user, filesystems, external)),
-    h("details", {}, h("summary", {}, bucket ? "Replace the bucket" : "Add a bucket"), bucketForm(user, bucket)),
-  );
-}
-
-function capitalize(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-// input is a labelled text box, filled in with value; optional ones may
-// stay empty.
-function input(label: string, name: string, value = "", opts: { type?: string; optional?: boolean; hint?: string } = {}) {
-  const el = h("input", { name, type: opts.type ?? "text", autocomplete: "off" });
-  el.value = value;
-  if (!opts.optional) el.required = true;
-  return h("label", {}, label, el, ...(opts.hint ? [h("span", { class: "meta" }, opts.hint)] : []));
-}
-
-function externalForm(user: User, filesystems: string[], current?: Destination): HTMLElement {
-  const kind = h(
-    "select",
-    { name: "kind" },
-    h("option", { value: "drive" }, "A drive plugged into this machine"),
-    h("option", { value: "smb" }, "A Windows or NAS share (SMB)"),
-    h("option", { value: "nfs" }, "An NFS share"),
-    h("option", { value: "folder" }, "A folder where a drive or share is already mounted"),
-  );
-  if (current) kind.value = current.kind;
-  const groups = externalFields(filesystems, current);
-  const sync = () => {
-    for (const [k, g] of Object.entries(groups)) {
-      g.hidden = k !== kind.value;
-      for (const el of g.querySelectorAll("input, select")) (el as HTMLInputElement).disabled = k !== kind.value;
-    }
-  };
-  kind.addEventListener("change", sync);
-  sync();
-  return form([h("label", {}, "What is it?", kind), ...Object.values(groups)], "Test and save", async (d) => {
-    await api.setDestination("external", formSettings(d));
-    await showBackups(user, "The Hub reached it, checked it and will back up there every night.");
-  });
 }
 
 // externalFields are the fields of each kind of drive or share.
@@ -659,20 +398,6 @@ function externalFields(filesystems: string[], current?: Destination): Record<st
   };
 }
 
-function bucketForm(user: User, current?: Destination): HTMLElement {
-  return form(
-    [
-      bucketFields(current),
-      h("input", { type: "hidden", name: "kind", value: "s3" }),
-    ],
-    "Test and save",
-    async (d) => {
-      await api.setDestination("bucket", formSettings(d));
-      await showBackups(user, "The Hub reached the bucket, checked it and will back up there every night.");
-    },
-  );
-}
-
 // bucketFields are the fields that reach a bucket.
 function bucketFields(current?: Destination): HTMLElement {
   return h(
@@ -695,6 +420,15 @@ function formSettings(d: FormData): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of d.entries()) if (typeof v === "string") out[k] = v;
   return out;
+}
+
+// input is a labelled text box, filled in with value; optional ones may
+// stay empty.
+function input(label: string, name: string, value = "", opts: { type?: string; optional?: boolean; hint?: string } = {}) {
+  const el = h("input", { name, type: opts.type ?? "text", autocomplete: "off" });
+  el.value = value;
+  if (!opts.optional) el.required = true;
+  return h("label", {}, label, el, ...(opts.hint ? [h("span", { class: "meta" }, opts.hint)] : []));
 }
 
 const stateText: Record<AppStatus["state"], string> = {
@@ -775,12 +509,6 @@ function restrictionEditor(appID: string, usernames: string[]): HTMLElement {
     error,
   );
 }
-
-const backupKindText: Record<Backup["kind"], string> = {
-  nightly: "nightly",
-  "on-demand": "on demand",
-  "pre-update": "just before an update",
-};
 
 // manageEntry shows one installed App's state, health and App Data size,
 // with buttons to stop, start, restart, Uninstall it and read its logs,
@@ -1022,12 +750,6 @@ function settingValues(settings: AppSetting[], data: FormData): SettingValues {
   return out;
 }
 
-const outcomes: Record<string, string> = {
-  updated: "Updated",
-  "rolled-back": "Failed, rolled back",
-  "rollback-failed": "Failed, rollback failed",
-};
-
 // The Tunnel, set up in first-run setup: how every device reaches the Hub.
 async function showTunnel(_user: User) {
   let tun: Tunnel;
@@ -1169,53 +891,6 @@ function showTunnelSetup(status: SetupStatus) {
       error,
     ),
     error,
-  );
-}
-
-async function showUpdates(_user: User) {
-  let u;
-  try {
-    u = await api.updates();
-  } catch (err) {
-    return show(h("p", { class: "error" }, errorText(err)));
-  }
-  const name = (v: string) => (v ? `OllinOne ${v}` : "as installed");
-  const check = u.checkedAt
-    ? `Last checked for updates ${when(u.checkedAt)}${u.checkError ? `: ${u.checkError}` : "."}`
-    : "The Core has not checked for updates yet.";
-  show(
-    h("h2", {}, "Updates"),
-    h("p", {}, `This Hub runs ${u.release ? `OllinOne ${u.release}` : "the release it was installed with"}.`),
-    h(
-      "p",
-      {},
-      "The Core installs OllinOne updates by itself every night, and rolls an update back if the Hub does not start properly with it. " +
-        "Debian security updates install by themselves too. Checking for updates is the only time the Core contacts OllinOne, and it sends nothing about you.",
-    ),
-    h("p", { class: u.checkError ? "error" : "" }, check),
-    h("h2", {}, "History"),
-    u.history.length === 0
-      ? h("p", {}, "No updates yet.")
-      : h(
-          "table",
-          {},
-          h("thead", {}, h("tr", {}, ...["When", "From", "To", "Result", "Details"].map((t) => h("th", {}, t)))),
-          h(
-            "tbody",
-            {},
-            ...u.history.map((e) =>
-              h(
-                "tr",
-                {},
-                h("td", {}, when(e.finishedAt)),
-                h("td", {}, name(e.from)),
-                h("td", {}, name(e.to)),
-                h("td", {}, outcomes[e.outcome] ?? e.outcome),
-                h("td", {}, e.reason ?? e.notes ?? ""),
-              ),
-            ),
-          ),
-        ),
   );
 }
 

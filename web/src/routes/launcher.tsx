@@ -205,7 +205,7 @@ function HubSettingsCard({ user }: { user: User }) {
       <NoticeCard to={to} icon={warn ? AlertTriangle : Sparkles} title="Hub settings" detail={detail} />
       {kitOutdated && (
         <NoticeCard
-          to="/legacy/recovery-kit"
+          to="/recovery-kit"
           icon={ShieldAlert}
           title="Update your Recovery Kit"
           detail="Add your backup key to it, so your backups can be restored"

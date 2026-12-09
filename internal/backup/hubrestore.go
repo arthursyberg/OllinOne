@@ -16,24 +16,30 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/arthursyberg/OllinOne/internal/alerts"
+	"github.com/arthursyberg/OllinOne/internal/tunnel"
 	"github.com/arthursyberg/OllinOne/pkg/apppackage"
 )
 
 // Whole-Hub restore: after a dead machine, an Admin installs a fresh Core
 // and, in its first-run setup, restores the whole Hub from a Backup
-// Destination with the backup key from their Recovery Kit. A running Hub
+// Destination with the backup key from their Recovery Kit. The fresh Core's
+// setup has already set up its Tunnel, and that Tunnel, its token and
+// domain, is the one the restored Hub runs on, not the backup's. A running Hub
 // cannot swap its own state from under itself, so the restore runs in
 // three steps across one restart of the Hub:
 //
 //  1. StartHubRestore, in the fresh Hub: opens the destination with the
-//     typed key, picks the backup and saves the plan beside the Hub's
-//     keys. The Hub then exits, and Docker starts it again.
+//     typed key, picks the backup and saves the plan, with the Tunnel to
+//     keep, beside the Hub's keys. The Hub then exits, and Docker starts it
+//     again.
 //  2. ResumeHubRestore, at that start, before anything opens the Hub's
 //     database: puts the Hub's own state back. Its database (Users,
 //     settings, installed Apps, secrets, the deleted-User list) is loaded
 //     into a database of its own and only then put in place of the fresh
 //     one; then the key that seals secrets and the backup key replace the
-//     fresh Hub's.
+//     fresh Hub's. The Hub puts the kept Tunnel in place of the backup's
+//     (HubRestore.Tunnel) before anything reads its domain, so the Hub,
+//     its issuer and every App are at that domain's addresses.
 //  3. FinishHubRestore, once the Hub's modules run on that state: makes
 //     every App's databases and storage volumes again, restores its App
 //     Data from the backup, recreates the containers of installed Apps
@@ -43,7 +49,9 @@ import (
 
 // Files of a whole-Hub restore. The plan and the typed key sit in the
 // Hub's keys folder, which only the Hub and the backup runner read: the
-// plan holds the destination's password or secret key.
+// plan holds the destination's password or secret key and the tunnel
+// token. They cannot be sealed: the key that seals secrets is replaced by
+// the backup's halfway through.
 const (
 	planFile       = "restore-plan.json"
 	restoreKeyFile = "restore.key"
@@ -94,11 +102,18 @@ type hubRestorePlan struct {
 	Settings    DestinationSettings `json:"settings"`
 	Secret      string              `json:"secret,omitempty"`
 	Snapshot    Snapshot            `json:"snapshot"`
+	// Tunnel is the fresh Hub's Tunnel, which the restored Hub keeps.
+	Tunnel tunnel.Settings `json:"tunnel"`
 }
 
 // HubRestore is a whole-Hub restore whose Hub state is back in place,
 // waiting for FinishHubRestore.
 type HubRestore struct{ plan hubRestorePlan }
+
+// Tunnel is the Tunnel set up on the fresh Core before the restore, which
+// the restored Hub runs on in place of the backup's: put it in place
+// (tunnel.Service.Adopt) before anything reads the Tunnel's domain.
+func (hr *HubRestore) Tunnel() tunnel.Settings { return hr.plan.Tunnel }
 
 // HubRebuilder is App Lifecycle as a whole-Hub restore needs it.
 type HubRebuilder interface {
@@ -137,10 +152,11 @@ func destinationName(kind string) string {
 // StartHubRestore readies a whole-Hub restore from the destination s
 // (with its password or secret key), opened with the backup key typed from
 // the Recovery Kit: the backup with id backupID, or the latest when it is
-// empty. Nothing changes yet: the Hub must restart, and the restore runs as
+// empty. keep is the fresh Hub's Tunnel, which the restored Hub keeps in
+// place of the backup's. Nothing changes yet: the Hub must restart, and the restore runs as
 // it starts again (ResumeHubRestore). It is for a fresh Hub only, which the
 // caller checks.
-func (b *Backup) StartHubRestore(ctx context.Context, s DestinationSettings, secret, key, backupID string) (Snapshot, error) {
+func (b *Backup) StartHubRestore(ctx context.Context, s DestinationSettings, secret, key, backupID string, keep tunnel.Settings) (Snapshot, error) {
 	ctx = context.WithoutCancel(ctx)
 	key, err := canonicalKey(key)
 	if err != nil {
@@ -168,7 +184,7 @@ func (b *Backup) StartHubRestore(ctx context.Context, s DestinationSettings, sec
 	snap, err := b.pickHubBackup(ctx, r, backupID)
 	if err == nil {
 		err = writeJSON(filepath.Join(b.cfg.HubSecretsDir, planFile),
-			hubRestorePlan{Destination: name, Settings: s, Secret: secret, Snapshot: snap})
+			hubRestorePlan{Destination: name, Settings: s, Secret: secret, Snapshot: snap, Tunnel: keep})
 	}
 	if err != nil {
 		os.Remove(keyPath)

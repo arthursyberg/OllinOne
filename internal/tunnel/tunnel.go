@@ -269,6 +269,60 @@ func (s *Service) SetDomain(ctx context.Context, typed string) (Status, error) {
 	return v.status(s.cfg.Connector.Ready(ctx)), nil
 }
 
+// Settings are what makes the Tunnel: the tunnel token and the domain. A
+// Hub Restore carries those set up on the fresh Core over to the restored
+// Hub, in place of the backup's (see Adopt).
+type Settings struct {
+	Token  string `json:"token"`
+	Domain string `json:"domain"`
+}
+
+// ErrNotVerified means the Tunnel is not set up yet, so it has no
+// Settings to carry over.
+var ErrNotVerified = errors.New("the Tunnel is not set up yet")
+
+// Settings returns the token and domain of a verified Tunnel, or
+// ErrNotVerified before setup verified it.
+func (s *Service) Settings(ctx context.Context) (Settings, error) {
+	v, ok, err := s.load(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	if !ok || !v.verified {
+		return Settings{}, ErrNotVerified
+	}
+	return Settings{Token: v.token, Domain: v.domain}, nil
+}
+
+// Adopt saves set as the verified Tunnel, replacing whatever Tunnel is
+// saved, and drops any setup link or claim. A Hub Restore calls it as the
+// restored Hub starts, before anything reads the domain: the token and
+// domain the Admin set up on the fresh Core, which were just shown to
+// work, win over the backup's. It does not touch cloudflared, which still
+// runs with set's token from setup (Resume starts it if not).
+func (s *Service) Adopt(ctx context.Context, set Settings) error {
+	tok, err := ParseToken(set.Token)
+	if err != nil {
+		return fmt.Errorf("tunnel: the token to keep: %w", err)
+	}
+	domain, err := ParseDomain(set.Domain)
+	if err != nil {
+		return fmt.Errorf("tunnel: the domain to keep: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err = s.cfg.DB.Exec(ctx, `INSERT INTO tunnel (domain, tunnel_id, token_sealed, verified)
+		VALUES ($1, $2, $3, true)
+		ON CONFLICT (singleton) DO UPDATE SET domain = EXCLUDED.domain, tunnel_id = EXCLUDED.tunnel_id,
+			token_sealed = EXCLUDED.token_sealed, verified = true, setup_token_hash = NULL,
+			setup_token_expires_at = NULL, claim_hash = NULL, updated_at = now()`,
+		domain, tok.TunnelID, s.cfg.Box.Seal(sealLabel, tok.Value))
+	if err != nil {
+		return fmt.Errorf("tunnel: %w", err)
+	}
+	return nil
+}
+
 // NewSetupToken returns a new one-time setup token, replacing any earlier
 // one, for the link that sends the Admin's browser to the Hub through the
 // Tunnel (see Arrive). It lasts the configured lifetime.

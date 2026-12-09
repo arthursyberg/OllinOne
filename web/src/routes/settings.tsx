@@ -117,10 +117,10 @@ function SecondFactorNeeded() {
       <ShieldAlert className="size-8 text-primary" aria-hidden="true" />
       <h2 className="font-display text-xl font-black">Turn on two-factor sign-in first</h2>
       <p className="text-muted-foreground">
-        Admins must use two-factor sign-in to manage the Hub. Turn it on from your account, then come back.
+        Admins must use two-factor sign-in to manage the Hub. Turn it on, then come back.
       </p>
       <Button asChild>
-        <Link to="/legacy/account">Go to your account</Link>
+        <Link to="/legacy/security">Turn on two-factor sign-in</Link>
       </Button>
     </Card>
   );

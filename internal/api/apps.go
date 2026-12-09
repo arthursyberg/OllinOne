@@ -176,15 +176,10 @@ func (s *server) getAppIcon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	listing, err := s.Shop.Get(r.Context(), id)
-	if errors.Is(err, sources.ErrNotListed) || (err == nil && listing.Manifest.Icon == "") {
-		writeError(w, http.StatusNotFound, "no_icon", "the App's Source lists no icon for it")
-		return
+	var b []byte
+	if err == nil {
+		b, err = s.Shop.File(r.Context(), id, listing.Manifest.Icon)
 	}
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	b, err := s.Shop.File(r.Context(), id, listing.Manifest.Icon)
 	switch {
 	case errors.Is(err, sources.ErrNotListed), errors.Is(err, sources.ErrNoSuchFile):
 		writeError(w, http.StatusNotFound, "no_icon", "the App's Source lists no icon for it")

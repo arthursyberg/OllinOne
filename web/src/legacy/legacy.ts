@@ -25,6 +25,7 @@ import {
   type UserDeletion,
 } from "../api";
 import { recoveryKitText } from "../lib/recovery-kit";
+import { errorText } from "../session";
 
 // app is the element the current screen renders into, set by mountLegacy.
 let app: HTMLElement = document.createElement("div");
@@ -79,9 +80,6 @@ function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : "never";
 }
 
-function errorText(err: unknown): string {
-  return err instanceof ApiError ? err.message : "The Hub could not be reached.";
-}
 
 // form builds a form whose submit handler shows errors inline.
 function form(
@@ -117,7 +115,7 @@ export type LegacyScreenName =
   | "setup"
   | "join"
   | "reset-password"
-  | "account"
+  | "security"
   | "pairing"
   | "recovery-kit"
   | "apps"
@@ -151,7 +149,7 @@ export function mountLegacy(root: HTMLElement, screen: LegacyScreenName, ctx: Le
   const user = ctx.user;
   if (!user) return leave("/sign-in");
   const screens: Record<Exclude<LegacyScreenName, "setup" | "join" | "reset-password">, () => unknown> = {
-    account: () => showSecurity(user),
+    security: () => showSecurity(user),
     pairing: () => showPairing(user, ctx.params.get("app") ?? ""),
     "recovery-kit": () => showRecoveryKitUpdate(),
     apps: () => showManageApps(user),

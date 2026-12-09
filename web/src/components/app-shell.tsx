@@ -1,4 +1,4 @@
-import { Bell, LogOut, Settings, UserRound } from "lucide-react";
+import { Bell, LogOut, Settings, ShieldCheck } from "lucide-react";
 import { Link, Outlet, useNavigate } from "react-router";
 
 import { AlertsProvider, useAlerts } from "@/alerts";
@@ -52,7 +52,7 @@ function TopBar() {
           </Button>
         )}
         {admin && <AlertsIndicator />}
-        <AccountMenu />
+        <UserMenu />
       </div>
     </header>
   );
@@ -78,7 +78,8 @@ export function AlertsIndicator() {
   );
 }
 
-function AccountMenu() {
+/** UserMenu is the signed-in User: their sign-in security, and signing out. */
+function UserMenu() {
   const user = useUser();
   const { signOut } = useSession();
   const navigate = useNavigate();
@@ -87,7 +88,7 @@ function AccountMenu() {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={`Your account, ${user.username}`}
+          aria-label={`Signed in as ${user.username}`}
           className="flex size-11 cursor-pointer items-center justify-center rounded-full bg-shape-b font-display text-lg font-black text-foreground uppercase outline-none focus-visible:ring-4 focus-visible:ring-ring/40"
         >
           {user.username.slice(0, 1)}
@@ -99,9 +100,9 @@ function AccountMenu() {
           {user.role === "admin" && " (Admin)"}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => navigate("/legacy/account")}>
-          <UserRound aria-hidden="true" />
-          Your account
+        <DropdownMenuItem onSelect={() => navigate("/legacy/security")}>
+          <ShieldCheck aria-hidden="true" />
+          Password and sign-in
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => {

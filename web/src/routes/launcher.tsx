@@ -1,4 +1,14 @@
-import { AlertTriangle, ChevronRight, Plus, RotateCw, Search, Smartphone, Sparkles } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronRight,
+  type LucideIcon,
+  Plus,
+  RotateCw,
+  Search,
+  ShieldAlert,
+  Smartphone,
+  Sparkles,
+} from "lucide-react";
 import * as React from "react";
 import { Link } from "react-router";
 
@@ -163,7 +173,10 @@ function PhoneApps({ apps }: { apps: InstalledApp[] }) {
   );
 }
 
-/** HubSettingsCard leads an Admin to settings, naming what needs a look. */
+/**
+ * HubSettingsCard leads an Admin to settings, naming what needs a look,
+ * with the Recovery Kit's missing backup key on a card of its own.
+ */
 function HubSettingsCard({ user }: { user: User }) {
   const { alerts } = useAlerts();
   const [kitOutdated, setKitOutdated] = React.useState(false);
@@ -179,19 +192,30 @@ function HubSettingsCard({ user }: { user: User }) {
   let detail = "Apps, Users, backups and more";
   let warn = false;
   if (!user.secondFactor) {
-    to = "/legacy/account";
+    to = "/legacy/security";
     detail = "Turn on two-factor sign-in to manage the Hub";
     warn = true;
   } else if (alerts && alerts.length > 0) {
     to = "/settings/alerts";
     detail = alerts.length === 1 ? `1 thing needs a look: ${alerts[0].message}` : `${alerts.length} things need a look`;
     warn = true;
-  } else if (kitOutdated) {
-    to = "/legacy/recovery-kit";
-    detail = "Add your backup key to your Recovery Kit";
-    warn = true;
   }
-  const Icon = warn ? AlertTriangle : Sparkles;
+  return (
+    <div className="flex flex-col gap-3">
+      <NoticeCard to={to} icon={warn ? AlertTriangle : Sparkles} title="Hub settings" detail={detail} />
+      {kitOutdated && (
+        <NoticeCard
+          to="/legacy/recovery-kit"
+          icon={ShieldAlert}
+          title="Update your Recovery Kit"
+          detail="Add your backup key to it, so your backups can be restored"
+        />
+      )}
+    </div>
+  );
+}
+
+function NoticeCard({ to, icon: Icon, title, detail }: { to: string; icon: LucideIcon; title: string; detail: string }) {
   return (
     <Link
       to={to}
@@ -201,7 +225,7 @@ function HubSettingsCard({ user }: { user: User }) {
         <Icon className="size-[22px] text-primary" aria-hidden="true" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block font-bold">Hub settings</span>
+        <span className="block font-bold">{title}</span>
         <span className="line-clamp-2 block text-sm text-muted-foreground">{detail}</span>
       </span>
       <ChevronRight className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />

@@ -114,7 +114,7 @@ export function ShopPage() {
           </label>
           <select
             id="shop-category"
-            className={cn(selectClass, "flex-1 sm:flex-none")}
+            className={cn(selectClass, "w-full sm:w-auto")}
             value={query.category}
             onChange={(e) => setQuery({ category: e.target.value })}
           >
@@ -155,7 +155,7 @@ export function ShopPage() {
         </Card>
       )}
       {listing.state === "loaded" && listing.apps.length > 0 && (
-        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Apps in the Shop">
+        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Apps in the Shop">
           {listing.apps.map((a) => (
             <li key={a.id}>
               <ShopCard app={a} search={search} />
@@ -176,7 +176,7 @@ const sources = [
 /** SourceFilter picks which Source the Shop shows: both, or one. */
 function SourceFilter({ value, onChange }: { value: "" | "official" | "community"; onChange: (v: "" | "official" | "community") => void }) {
   return (
-    <div role="radiogroup" aria-label="Source" className="flex h-11 rounded-full border-2 border-input bg-card p-0.5">
+    <div role="radiogroup" aria-label="Source" className="flex h-11 w-full rounded-full border-2 border-input bg-card p-0.5 sm:w-auto">
       {sources.map((s) => (
         <button
           key={s.value}
@@ -185,7 +185,7 @@ function SourceFilter({ value, onChange }: { value: "" | "official" | "community
           aria-checked={value === s.value}
           onClick={() => onChange(s.value)}
           className={cn(
-            "cursor-pointer rounded-full px-3.5 text-[15px] font-semibold outline-none focus-visible:ring-4 focus-visible:ring-ring/40",
+            "flex-1 cursor-pointer rounded-full px-3.5 text-[15px] font-semibold outline-none focus-visible:ring-4 focus-visible:ring-ring/40",
             value === s.value ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-secondary",
           )}
         >
@@ -228,7 +228,7 @@ function ShopCard({ app, search }: { app: ShopApp; search: string }) {
 
 function LoadingShop() {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" role="status" aria-label="Loading the Shop">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3" role="status" aria-label="Loading the Shop">
       {Array.from({ length: 6 }, (_, i) => (
         <div key={i} className="h-44 animate-pulse rounded-2xl bg-muted" />
       ))}
@@ -252,6 +252,8 @@ export function ShopAppPage() {
       .catch((err) => setError(errorText(err)));
   }, [id]);
   React.useEffect(load, [load]);
+  // The App's page opens at its top, not wherever the Shop was scrolled to.
+  React.useEffect(() => window.scrollTo(0, 0), [id]);
 
   if (error) {
     return (
@@ -391,10 +393,10 @@ function StoreLink({ href, children }: { href: string; children: React.ReactNode
  */
 function InstallCard({ app, onInstalled }: { app: ShopApp; onInstalled: () => void }) {
   const [draft, setDraft] = React.useState<SettingDraft>(() => settingDraft(app.settings));
-  const [installed, setInstalled] = React.useState<InstalledApp | null>(null);
+  const [installed, setInstalled] = React.useState<{ app: InstalledApp; keptData: boolean } | null>(null);
   const install = useAction(async () => {
     const { app: done } = await api.install(app.id, settingValues(app.settings, draft));
-    setInstalled(done);
+    setInstalled({ app: done, keptData: app.keptData });
     onInstalled();
   });
 
@@ -403,20 +405,20 @@ function InstallCard({ app, onInstalled }: { app: ShopApp; onInstalled: () => vo
       <Card className="flex flex-col gap-3 p-5">
         <p className="flex items-center gap-2 font-display text-lg font-black">
           <CheckCircle2 className="size-6 text-primary" aria-hidden="true" />
-          {installed.name} is installed
+          {installed.app.name} is installed
         </p>
         <p className="text-muted-foreground">
-          {app.keptData ? "It picked up the App Data it kept. " : ""}Every User it is open to finds it on their home screen.
+          {installed.keptData ? "It picked up the App Data it kept. " : ""}Every User it is open to finds it on their home screen.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button asChild>
-            <a href={installed.url}>
-              Open {installed.name}
+            <a href={installed.app.url}>
+              Open {installed.app.name}
               <ExternalLink aria-hidden="true" />
             </a>
           </Button>
           <Button asChild variant="secondary">
-            <Link to={`/settings/apps/${encodeURIComponent(installed.id)}`}>Manage it</Link>
+            <Link to={`/settings/apps/${encodeURIComponent(installed.app.id)}`}>Manage it</Link>
           </Button>
         </div>
       </Card>
@@ -445,7 +447,7 @@ function InstallCard({ app, onInstalled }: { app: ShopApp; onInstalled: () => vo
         }}
       >
         {app.keptData && (
-          <Alert>The App Data {app.name} kept when it was Uninstalled is still here: installing it picks it back up.</Alert>
+          <Alert>{app.name} kept its App Data when it was Uninstalled: installing it again picks it back up.</Alert>
         )}
         {app.settings.length > 0 && (
           <fieldset className="flex flex-col gap-4" disabled={install.pending}>

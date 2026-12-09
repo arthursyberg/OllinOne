@@ -31,7 +31,14 @@ type Row = { app: AppStatus } | { id: string; name: string; icon: string; failed
  */
 export function AppsPage() {
   const location = useLocation();
-  const notice = (location.state as { notice?: Notice } | null)?.notice;
+  const navigate = useNavigate();
+  // A notice (after an Uninstall) shows once: reloading the page drops it.
+  const [notice] = React.useState(() => (location.state as { notice?: Notice } | null)?.notice);
+  React.useEffect(() => {
+    if (!notice) return;
+    window.scrollTo(0, 0);
+    navigate(".", { replace: true, state: null });
+  }, [notice, navigate]);
   const [rows, setRows] = React.useState<Row[] | null>(null);
   const [error, setError] = React.useState("");
   const [reload, setReload] = React.useState(0);
@@ -182,7 +189,7 @@ function KeptDataSection() {
         <ul className="divide-y-2 divide-border rounded-2xl border-2 border-border bg-card">
           {kept.map((k) => (
             <li key={k.appId} className="flex flex-wrap items-center gap-3 px-4 py-3">
-              <span className="min-w-0 flex-1">
+              <span className="min-w-52 flex-1">
                 <span className="block font-semibold">{k.name}</span>
                 <span className="block text-sm text-muted-foreground">
                   {k.bytes === null ? "Size unknown" : byteSize(k.bytes)}
@@ -206,7 +213,7 @@ function KeptDataSection() {
           kept={purging}
           onClose={() => setPurging(null)}
           onPurged={() => {
-            setPurged(`${purging.name}'s App Data was Purged.`);
+            setPurged(`The App Data of ${purging.name} was Purged.`);
             setPurging(null);
             load();
           }}
@@ -227,10 +234,10 @@ function PurgeDialog({ kept, onClose, onPurged }: { kept: KeptData; onClose: () 
       open
       onClose={onClose}
       busy={purge.pending}
-      title={`Purge ${kept.name}'s App Data?`}
+      title={`Purge the App Data of ${kept.name}?`}
       description={
         <>
-          This destroys {kept.bytes === null ? "all" : byteSize(kept.bytes) + " of"} {kept.name}'s App Data for good: its
+          This destroys the App Data {kept.name} kept{kept.bytes === null ? "" : ` (${byteSize(kept.bytes)})`} for good: its
           databases, files and secrets, and who may open it. <strong className="text-foreground">It cannot be brought back</strong>,
           and installing {kept.name} again starts it empty.
         </>
@@ -244,7 +251,7 @@ function PurgeDialog({ kept, onClose, onPurged }: { kept: KeptData; onClose: () 
         }}
       >
         <ConfirmName name={kept.name} value={typed} onChange={setTyped} disabled={purge.pending} />
-        {purge.pending && <Working>Purging {kept.name}'s App Data…</Working>}
+        {purge.pending && <Working>Purging the App Data of {kept.name}…</Working>}
         {purge.error && <Alert variant="destructive">{purge.error}</Alert>}
         <DialogActions>
           <Button type="button" variant="secondary" onClick={onClose} disabled={purge.pending}>
@@ -317,6 +324,8 @@ export function AppPage() {
   React.useEffect(() => {
     void load();
   }, [load]);
+  // The App opens at its top, not wherever the list was scrolled to.
+  React.useEffect(() => window.scrollTo(0, 0), [id]);
   const back = { to: "/settings/apps", label: "Apps" };
 
   if (error && !st) {

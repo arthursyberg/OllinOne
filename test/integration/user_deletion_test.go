@@ -11,7 +11,7 @@ import (
 	"github.com/arthursyberg/OllinOne/test/integration/harness"
 )
 
-const otherURL = "https://other." + harness.DefaultHost
+const otherURL = "https://other." + harness.Domain
 
 type userDeletion struct {
 	ID        string

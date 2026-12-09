@@ -14,7 +14,7 @@ import (
 func setUpFirstAdmin(t *testing.T, hub *harness.Hub, username string) string {
 	t.Helper()
 	const password = "a long admin password"
-	c := hub.Client(t)
+	c := hub.SetupClient(t)
 	r := c.Post("/api/v1/setup", map[string]string{"username": username, "password": password})
 	if r.StatusCode != http.StatusCreated {
 		t.Fatalf("start setup: %s %s", r.Status, r.Body)

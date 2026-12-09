@@ -39,7 +39,7 @@ func follow(t *testing.T, c *harness.Client, rawURL string) (*harness.Response, 
 func openApp(t *testing.T, c *harness.Client) string {
 	t.Helper()
 	r, at := follow(t, c, notesURL+"/login")
-	if r.StatusCode != http.StatusOK || at.Host != harness.DefaultHost || at.Path != "/app-sign-in" {
+	if r.StatusCode != http.StatusOK || at.Host != "hub."+harness.Domain || at.Path != "/app-sign-in" {
 		t.Fatalf("opening the App's sign-in ended at %s with %s %s, want the Hub's sign-in page", at, r.Status, r.Body)
 	}
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "text/html") {
@@ -58,7 +58,7 @@ func continueToApp(t *testing.T, c *harness.Client, request string) appUser {
 	var next struct{ Redirect string }
 	r.JSON(t, &next)
 	r, at := follow(t, c, next.Redirect)
-	if r.StatusCode != http.StatusOK || at.Host != "notes."+harness.DefaultHost || at.Path != "/me" {
+	if r.StatusCode != http.StatusOK || at.Host != "notes."+harness.Domain || at.Path != "/me" {
 		t.Fatalf("going back to the App ended at %s with %s %s", at, r.Status, r.Body)
 	}
 	var who appUser
@@ -139,7 +139,7 @@ func TestASignedInUserArrivesAtAnAppSignedIn(t *testing.T) {
 		if loc != nil && loc.Fragment != "" {
 			loc.RawQuery = loc.Fragment
 		}
-		if r.StatusCode != http.StatusFound || loc == nil || loc.Host != "notes."+harness.DefaultHost ||
+		if r.StatusCode != http.StatusFound || loc == nil || loc.Host != "notes."+harness.Domain ||
 			loc.Query().Get("error") == "" || loc.Query().Get("state") != "st" ||
 			loc.Query().Get("code") != "" || loc.Query().Get("access_token") != "" {
 			t.Fatalf("authorizing with %s: %s, Location %q", what, r.Status, r.Header.Get("Location"))

@@ -1,4 +1,4 @@
-package remoteaccess
+package tunnel
 
 import (
 	"errors"
@@ -43,12 +43,12 @@ func ParseDomain(typed string) (string, error) {
 // HubHostLabel is the name the Hub is served at under the Admin's domain.
 const HubHostLabel = "hub"
 
-// HubHost is the Hub's remote address under domain: hub.<domain>.
+// HubHost is the Hub's address under domain: hub.<domain>.
 func HubHost(domain string) string { return HubHostLabel + "." + domain }
 
-// AppHost is an App's remote address under domain: <address>.<domain>, one
+// AppHost is an App's address under domain: <address>.<domain>, one
 // level down, which Cloudflare's free certificate covers.
 func AppHost(domain, address string) string { return address + "." + domain }
 
-// HubURL is the Hub's remote address under domain: https://hub.<domain>.
+// HubURL is the Hub's address under domain: https://hub.<domain>.
 func HubURL(domain string) string { return "https://" + HubHost(domain) }

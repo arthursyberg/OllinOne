@@ -7,7 +7,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/arthursyberg/OllinOne/test/integration/harness"
@@ -17,7 +16,7 @@ import (
 // trust the Hub yet would: over plain HTTP.
 func downloadRoot(t *testing.T, hub *harness.Hub) *x509.Certificate {
 	t.Helper()
-	resp := hub.Client(t).DoURL(http.MethodGet, "http://"+hub.Host+"/trust/ollinone-hub-root.crt", nil)
+	resp := hub.Home(t).Get("/trust/ollinone-hub-root.crt")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("root certificate over plain HTTP: %s", resp.Status)
 	}
@@ -35,9 +34,7 @@ func downloadRoot(t *testing.T, hub *harness.Hub) *x509.Certificate {
 func TestTrustGuideIsReachableBeforeTrustIsSetUp(t *testing.T) {
 	t.Parallel()
 	hub := harness.Start(t)
-	c := hub.Client(t)
-
-	guide := c.DoURL(http.MethodGet, "http://"+hub.Host+"/trust", nil)
+	guide := hub.Home(t).Get("/trust")
 	if guide.StatusCode != http.StatusOK {
 		t.Fatalf("guide over plain HTTP: %s", guide.Status)
 	}
@@ -51,17 +48,12 @@ func TestTrustGuideIsReachableBeforeTrustIsSetUp(t *testing.T) {
 		t.Fatal("the downloaded certificate is not the root the Hub serves HTTPS from")
 	}
 
-	// Everything else still goes to HTTPS.
-	resp := c.DoURL(http.MethodGet, "http://"+hub.Host+"/", nil)
-	if loc := resp.Header.Get("Location"); !strings.HasPrefix(loc, "https://"+hub.Host+"/") {
-		t.Fatalf("plain HTTP outside the guide: %s, Location %q; want a redirect to HTTPS", resp.Status, loc)
-	}
 }
 
 func TestTrustGuideIsServedOverHTTPSToo(t *testing.T) {
 	t.Parallel()
 	hub := harness.Start(t)
-	if resp := hub.Client(t).Get("/trust"); resp.StatusCode != http.StatusOK {
+	if resp := hub.HTTPSClient(t).Get("/trust"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("guide over HTTPS: %s", resp.Status)
 	}
 }

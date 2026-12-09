@@ -101,7 +101,7 @@ type firstAdmin struct {
 func setUpAdminWithSecondFactor(t *testing.T, hub *harness.Hub, username string) *firstAdmin {
 	t.Helper()
 	const password = "a long admin password"
-	c := hub.Client(t)
+	c := hub.SetupClient(t)
 	r := c.Post("/api/v1/setup", map[string]string{"username": username, "password": password})
 	if r.StatusCode != http.StatusCreated {
 		t.Fatalf("start setup: %s %s", r.Status, r.Body)

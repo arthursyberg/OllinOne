@@ -60,7 +60,7 @@ func TestAnAppGetsItsSettingsSecretsRedisAndFiles(t *testing.T) {
 		t.Fatalf("install: %s %s", r.Status, r.Body)
 	}
 	c := hub.Client(t)
-	notes := "https://notes." + harness.DefaultHost
+	notes := "https://notes." + harness.Domain
 
 	// Settings arrive as filled in, or as their defaults.
 	for key, want := range map[string]string{"GREETING": "hola", "NOTE_LIMIT": "7", "SHOW_DRAFTS": "false", "API_TOKEN": token} {
@@ -176,7 +176,7 @@ func TestAppsCannotReachEachOthersRedisDatabases(t *testing.T) {
 		}
 	}
 	c := hub.Client(t)
-	notes, otherURL := "https://notes."+harness.DefaultHost, "https://other."+harness.DefaultHost
+	notes, otherURL := "https://notes."+harness.Domain, "https://other."+harness.Domain
 
 	mine, _ := appEnv(t, c, notes, "OLLINONE_REDIS_CACHE_DATABASE")
 	theirs, _ := appEnv(t, c, otherURL, "OLLINONE_REDIS_CACHE_DATABASE")

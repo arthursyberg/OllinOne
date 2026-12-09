@@ -1,4 +1,4 @@
-package remoteaccess
+package tunnel
 
 import (
 	"bytes"
@@ -41,11 +41,11 @@ type DockerConnector struct {
 // Docker engine named by the usual DOCKER_* environment variables.
 func NewDockerConnector(instance, image, network string) (*DockerConnector, error) {
 	if instance == "" || image == "" || network == "" {
-		return nil, errors.New("remoteaccess: the platform's instance, cloudflared image and network must be set")
+		return nil, errors.New("tunnel: the platform's instance, cloudflared image and network must be set")
 	}
 	cli, err := client.New(client.FromEnv)
 	if err != nil {
-		return nil, fmt.Errorf("remoteaccess: docker: %w", err)
+		return nil, fmt.Errorf("tunnel: docker: %w", err)
 	}
 	return &DockerConnector{cli: cli, instance: instance, image: image, network: network, probe: &http.Client{
 		Timeout:   3 * time.Second,
@@ -72,7 +72,7 @@ func (d *DockerConnector) Start(ctx context.Context, token string) error {
 			pull.Close()
 		}
 		if err != nil {
-			return fmt.Errorf("remoteaccess: pulling %s: %w", d.image, err)
+			return fmt.Errorf("tunnel: pulling %s: %w", d.image, err)
 		}
 	}
 	c, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
@@ -99,10 +99,10 @@ func (d *DockerConnector) Start(ctx context.Context, token string) error {
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("remoteaccess: creating cloudflared: %w", err)
+		return fmt.Errorf("tunnel: creating cloudflared: %w", err)
 	}
 	if _, err := d.cli.ContainerStart(ctx, c.ID, client.ContainerStartOptions{}); err != nil {
-		return fmt.Errorf("remoteaccess: starting cloudflared: %w", err)
+		return fmt.Errorf("tunnel: starting cloudflared: %w", err)
 	}
 	return nil
 }
@@ -115,7 +115,7 @@ func (d *DockerConnector) Running(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("remoteaccess: docker: %w", err)
+		return false, fmt.Errorf("tunnel: docker: %w", err)
 	}
 	c := res.Container
 	if c.Config == nil || c.Config.Image != d.image {
@@ -163,7 +163,7 @@ func (d *DockerConnector) Logs(ctx context.Context, lines int) []string {
 func (d *DockerConnector) Stop(ctx context.Context) error {
 	_, err := d.cli.ContainerRemove(ctx, d.name(), client.ContainerRemoveOptions{Force: true})
 	if err != nil && !cerrdefs.IsNotFound(err) {
-		return fmt.Errorf("remoteaccess: removing cloudflared: %w", err)
+		return fmt.Errorf("tunnel: removing cloudflared: %w", err)
 	}
 	return nil
 }

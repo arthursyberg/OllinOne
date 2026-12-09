@@ -90,8 +90,9 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `OLLINONE_DISK_ALERT_PERCENT` | `90` | How full the disk holding App Data may get before the Hub raises an Alert. |
 | `OLLINONE_DOCKER_GID` | `999` | Group id that owns the Docker socket; the Hub joins it to start Apps. |
 | `OLLINONE_DOCKER_SOCKET` | `/var/run/docker.sock` | The Docker socket on the machine. |
-| `OLLINONE_CLOUDFLARED_IMAGE` | a pinned `cloudflare/cloudflared` | The cloudflared image the Hub runs while remote access is on. |
+| `OLLINONE_CLOUDFLARED_IMAGE` | a pinned `cloudflare/cloudflared` | The cloudflared image the Hub runs for the Tunnel. |
 | `OLLINONE_TUNNEL_CHECK_TIMEOUT` | `30s` | How long a new Cloudflare Tunnel may take to connect before the Hub gives up and saves nothing. |
+| `OLLINONE_SETUP_TOKEN_LIFETIME` | `10m` | How long the one-time link that carries the Admin's browser from the Core's address to `https://hub.<domain>` works during first-run setup. |
 | `OLLINONE_BACKUP_AT` | `02:30` | Time of day (HH:MM, in `TZ`) of the nightly backup. |
 | `OLLINONE_BACKUP_MAX_AGE` | `24h` | How long the Hub may go without a successful backup before it raises an Alert. |
 | `OLLINONE_USER_DELETION_GRACE` | `24h` | How long an Admin may undo a User Deletion before the User is erased and every App is told to erase their data. Keep it at 24h on a real Hub; tests shorten it. |
@@ -113,23 +114,32 @@ The Hub and Caddy have health checks. The Hub is healthy once it has
 configured Caddy and reaches its database (`GET /api/v1/health` answers 200);
 a Core rolls back an update whose containers do not get healthy.
 
-## Remote access
+## The Tunnel
 
-An Admin turns remote access on in the Hub (Remote access), with a tunnel
-they create in their own Cloudflare account and their own domain. The Hub
-then runs cloudflared itself, as a container named `<project>-cloudflared`
+Every device reaches the Hub through its Tunnel (ADR 0012): a tunnel the
+Admin creates in their own Cloudflare account, at their own domain. First-run
+setup starts at the Core's own address over plain HTTP (Caddy's port 80),
+from the home network only: the Admin pastes the tunnel token, types the
+domain, adds the two routes the Hub shows, and follows a one-time link to
+`https://hub.<domain>`, which proves the routes work. There they create the
+first Admin; from then on the Core's address only sends browsers to
+`https://hub.<domain>`. Caddy tells the Hub which door each request came
+in by (`X-Ollinone-Door`: `core`, `tunnel` or `https`).
+
+The Hub runs cloudflared itself, as a container named `<project>-cloudflared`
 on the platform's `hub` network (`OLLINONE_PLATFORM_NETWORK`, set by
 `compose.yaml`), labelled `ollinone.instance=<project>`. It connects out to
 Cloudflare and needs no published port. Cloudflare sends every request for
 `hub.<domain>` and `*.<domain>` to Caddy's plain-HTTP server for the tunnel,
-`http://caddy:8081`, which exists only while remote access is on. Turning it
-off removes the container. Remove that container before `docker compose
-down`, or the network cannot be removed.
+`http://caddy:8081`, which is never published. Nothing turns the Tunnel
+off. Remove the cloudflared container before `docker compose down`, or the
+network cannot be removed.
 
 ## The home network
 
-First-run setup is only reachable from the home network, and only until the
-first Admin exists. A request is from the home network when its client
+The Tunnel steps of first-run setup, at the Core's own address, are only
+reachable from the home network, and only until the first Admin exists.
+Requests through the Tunnel are never from the home network. A request is from the home network when its client
 address is in one of these ranges (unless `OLLINONE_HOME_NETWORKS` replaces
 them):
 

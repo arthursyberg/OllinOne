@@ -6,4 +6,3 @@ network = dhcp
 hostname = ollinone-e2e
 finish = poweroff
 serial_log = yes
-ssh_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOllinOneEndToEndTestKeyNotForRealUseXXXXXX e2e

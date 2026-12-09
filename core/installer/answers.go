@@ -43,7 +43,6 @@ type Answers struct {
 	Network    Network
 	Hostname   string
 	Passphrase string // boot passphrase, used only when there is no TPM
-	SSHKey     string // public key allowed to log in over SSH for repairs; may be empty
 	Finish     Finish
 	SerialLog  bool // also write progress to the first serial port
 }
@@ -54,7 +53,7 @@ const DefaultHostname = "ollinone"
 const MinPassphrase = 8
 
 func (a Answers) Equal(b Answers) bool {
-	return a.Disk == b.Disk && a.Hostname == b.Hostname && a.Passphrase == b.Passphrase && a.SSHKey == b.SSHKey &&
+	return a.Disk == b.Disk && a.Hostname == b.Hostname && a.Passphrase == b.Passphrase &&
 		a.Finish == b.Finish && a.SerialLog == b.SerialLog &&
 		a.Network.Mode == b.Network.Mode && a.Network.Interface == b.Network.Interface &&
 		a.Network.Address == b.Network.Address && a.Network.Gateway == b.Network.Gateway &&
@@ -98,7 +97,7 @@ func ParseAnswerFile(r io.Reader, m Machine) (Answers, error) {
 		case "passphrase":
 			a.Passphrase = value
 		case "ssh_key":
-			a.SSHKey = value
+			return Answers{}, fmt.Errorf("answer file line %d: ssh_key is no longer an answer: paste the SSH key in the Hub's first-run setup, or later in its settings", n)
 		case "finish":
 			a.Finish = Finish(value)
 		case "serial_log":
@@ -135,11 +134,6 @@ func (a Answers) Check(m Machine) error {
 	}
 	if err := a.Network.Check(m); err != nil {
 		return err
-	}
-	if a.SSHKey != "" {
-		if err := CheckSSHKey(a.SSHKey); err != nil {
-			return err
-		}
 	}
 	if !m.TPM {
 		if err := CheckPassphrase(a.Passphrase); err != nil {
@@ -212,16 +206,6 @@ func CheckHostname(h string) error {
 func CheckPassphrase(p string) error {
 	if len([]rune(p)) < MinPassphrase {
 		return fmt.Errorf("the passphrase must be at least %d characters", MinPassphrase)
-	}
-	return nil
-}
-
-var sshKeyRe = regexp.MustCompile(`^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]{40,}={0,3}( [^\n]*)?$`)
-
-// CheckSSHKey accepts one OpenSSH public key line, as in id_ed25519.pub.
-func CheckSSHKey(k string) error {
-	if !sshKeyRe.MatchString(k) {
-		return fmt.Errorf("that is not an SSH public key: paste one whole line from a .pub file, starting with ssh-ed25519, ssh-rsa or ecdsa-sha2")
 	}
 	return nil
 }

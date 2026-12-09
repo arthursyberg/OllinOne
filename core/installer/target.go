@@ -15,13 +15,18 @@ const (
 	ReleaseEnvFile  = "release.env"       // in PlatformDir: the running Release's images
 	DataDir         = "/var/lib/ollinone" // the Hub's state and App Data
 	RecoveryKeyFile = DataDir + "/core/disk-recovery-key"
-	MapperName      = "ollinone-data"
+	// SSHDir is the one Core directory the Hub may write: it holds the
+	// SSH key for repairs, which sshd reads (see sshd_config.d/ollinone.conf).
+	SSHDir     = DataDir + "/ssh"
+	MapperName = "ollinone-data"
 	// DockerDir is kept on the encrypted data partition too, since
 	// containers' writable layers and logs can hold App Data.
 	DockerDir = "/var/lib/docker"
 	// HubGID is the group the Hub container runs as; it may read the
 	// recovery key to put it in the Recovery Kit.
 	HubGID = 10001
+	// HubUID is the user the Hub container runs as; it owns SSHDir.
+	HubUID = 10001
 )
 
 // Layout is what partitioning and encryption produced on the target disk:
@@ -71,15 +76,9 @@ func WriteTargetConfig(root string, a Answers, l Layout, address string) error {
 		{"etc/crypttab", fmt.Sprintf("# <target name>\t<source device>\t<key file>\t<options>\n%s\tUUID=%s\tnone\tluks,%s\n", MapperName, l.LUKS, unlock), 0o644},
 		// Read by docker-compose for deploy/compose.yaml (the Hub's).
 		{strings.TrimPrefix(PlatformDir, "/") + "/.env", fmt.Sprintf(
-			"OLLINONE_HUB_HOSTS=%s.local,%s\nOLLINONE_CORE_DIR=%s\nOLLINONE_DB_PASSWORD=%s\n%s",
-			a.Hostname, address, filepath.Dir(RecoveryKeyFile), dbPassword, dockerGID), 0o600},
+			"OLLINONE_HUB_HOSTS=%s.local,%s\nOLLINONE_CORE_DIR=%s\nOLLINONE_SSH_DIR=%s\nOLLINONE_DB_PASSWORD=%s\n%s",
+			a.Hostname, address, filepath.Dir(RecoveryKeyFile), SSHDir, dbPassword, dockerGID), 0o600},
 		{strings.TrimPrefix(RecoveryKeyFile, "/"), l.RecoveryKey + "\n", 0o640},
-	}
-	if a.SSHKey != "" {
-		files = append(files, struct {
-			path, content string
-			mode          os.FileMode
-		}{"root/.ssh/authorized_keys", a.SSHKey + "\n", 0o600})
 	}
 	network, content := networkFile(a.Network)
 	files = append(files, struct {
@@ -92,11 +91,6 @@ func WriteTargetConfig(root string, a Answers, l Layout, address string) error {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
 		}
-		if strings.HasPrefix(f.path, "root/") {
-			if err := os.Chmod(filepath.Dir(p), 0o700); err != nil {
-				return err
-			}
-		}
 		if err := os.WriteFile(p, []byte(f.content), f.mode); err != nil {
 			return err
 		}
@@ -104,8 +98,21 @@ func WriteTargetConfig(root string, a Answers, l Layout, address string) error {
 			return err
 		}
 	}
-	// Only the installer, running as root, can hand the key to the Hub's group.
+	// No SSH key yet: an Admin sets one through the Hub, which writes it
+	// here. sshd reads it as nobody, so the directory is world-readable.
+	sshDir := filepath.Join(root, SSHDir)
+	if err := os.MkdirAll(sshDir, 0o755); err != nil {
+		return err
+	}
+	if err := os.Chmod(sshDir, 0o755); err != nil {
+		return err
+	}
+	// Only the installer, running as root, can hand the key to the Hub's
+	// group and the SSH directory to the Hub.
 	if os.Geteuid() == 0 {
+		if err := os.Chown(sshDir, HubUID, HubGID); err != nil {
+			return err
+		}
 		key := filepath.Join(root, RecoveryKeyFile)
 		if err := os.Chmod(filepath.Dir(key), 0o750); err != nil {
 			return err

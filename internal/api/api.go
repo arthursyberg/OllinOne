@@ -24,6 +24,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/remoteaccess"
 	"github.com/arthursyberg/OllinOne/internal/restrictions"
 	"github.com/arthursyberg/OllinOne/internal/sources"
+	"github.com/arthursyberg/OllinOne/internal/sshkey"
 	"github.com/arthursyberg/OllinOne/internal/trust"
 	"github.com/arthursyberg/OllinOne/internal/updates"
 )
@@ -76,6 +77,9 @@ type Deps struct {
 	// RemoteAccess is remote access through Cloudflare Tunnel; nil means
 	// the Hub offers none.
 	RemoteAccess *remoteaccess.Service
+	// SSHKey is the key that may log in to the Core over SSH for repairs;
+	// nil leaves it out of the API.
+	SSHKey *sshkey.Store
 	// Restart ends the Hub so Docker starts it again, as a whole-Hub
 	// restore needs. Nil means the Hub cannot restore a backup of a whole
 	// Hub.
@@ -106,6 +110,7 @@ func New(d Deps) http.Handler {
 	s.routesRemoteAccess(mux)
 	s.routesBackups(mux)
 	s.routesUserDeletion(mux)
+	s.routesSSHKey(mux)
 	mux.Handle(Prefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")
 	}))

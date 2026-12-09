@@ -40,6 +40,7 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/router"
 	"github.com/arthursyberg/OllinOne/internal/secrets"
 	"github.com/arthursyberg/OllinOne/internal/sources"
+	"github.com/arthursyberg/OllinOne/internal/sshkey"
 	"github.com/arthursyberg/OllinOne/internal/store"
 	"github.com/arthursyberg/OllinOne/internal/trust"
 	"github.com/arthursyberg/OllinOne/internal/updates"
@@ -234,6 +235,7 @@ func run(log *slog.Logger) error {
 		Home:                home,
 		Proxies:             homenet.ResolvingProxies(cfg.TrustedProxies, time.Minute),
 		DiskRecoveryKeyFile: cfg.DiskRecoveryKeyFile,
+		SSHKey:              sshkey.NewStore(cfg.SSHKeyFile, db),
 		Updates:             updateStatus,
 		RemoteAccess:        remote,
 		Restart:             func() { restartOnce.Do(func() { close(restart) }) },

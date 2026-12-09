@@ -3,13 +3,15 @@
 #
 # Boots the image in QEMU with UEFI Secure Boot and a virtual TPM, installs
 # unattended from answers.txt, then boots the installed Core twice and checks
-# each time that the data partition unlocked by itself and the Hub answers.
+# each time that the data partition unlocked by itself, the Hub answers, and
+# SSH lets in only the key the Hub wrote, without a password.
 # Finally it checks on the disk image that the data partition is LUKS with a
 # TPM and a recovery key, and that Docker's storage is on it.
 #
 #   sudo core/test/e2e/run.sh <installer.iso>
 #
-# Needs qemu-system-x86, ovmf, swtpm, cryptsetup, e2fsprogs, curl and python3.
+# Needs qemu-system-x86, ovmf, swtpm, cryptsetup, e2fsprogs, curl, python3 and
+# an OpenSSH client.
 # HUB_URL and HUB_EXPECT say how to recognise the Hub (default: the fixture).
 set -euo pipefail
 
@@ -89,6 +91,25 @@ check_hub() {
 	banner=$(timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222; head -c 7 <&3') || true
 	[ "$banner" = "SSH-2.0" ] || fail "$name: SSH is not answering (got '$banner')"
 	echo "PASS $name: SSH answers"
+	check_ssh "$name"
+}
+
+# check_ssh: the key written where the Hub writes it logs in as root from
+# the home network (QEMU's user network, 10.0.2.2), and no password ever
+# can. The platform fixture writes the test-only key repair-key.pub.
+check_ssh() {
+	local name=$1 deadline=$((SECONDS + 120)) out
+	local opts=(-p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o BatchMode=yes)
+	install -m 600 "$here/repair-key" "$work/repair-key"
+	until out=$(ssh "${opts[@]}" -o IdentitiesOnly=yes -i "$work/repair-key" root@127.0.0.1 'id -un' 2>&1) && [ "$out" = root ]; do
+		[ $SECONDS -lt $deadline ] || fail "$name: the key the Hub wrote does not log in: $out"
+		sleep 5
+	done
+	echo "PASS $name: the key the Hub wrote logs in as root"
+	out=$(ssh "${opts[@]}" -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive root@127.0.0.1 true 2>&1) &&
+		fail "$name: logged in without the key"
+	[[ $out == *"Permission denied (publickey)"* ]] || fail "$name: SSH offers more than key logins: $out"
+	echo "PASS $name: SSH refuses password logins"
 }
 
 echo "== Install from the image, unattended"

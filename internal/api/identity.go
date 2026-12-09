@@ -113,6 +113,15 @@ func (s *server) getSetup(w http.ResponseWriter, r *http.Request) {
 		"open":        open,
 		"homeNetwork": s.Home.FromHome(r, s.Proxies),
 	}
+	// The optional last step: the first Admin may paste an SSH key.
+	if s.SSHKey != nil {
+		step, err := s.SSHKey.SetupStepOpen(r.Context())
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		out["sshKeyStep"] = step
+	}
 	if s.canRestoreHub() {
 		out["canRestore"] = true
 		out["filesystems"] = backup.Filesystems

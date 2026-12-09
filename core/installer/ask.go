@@ -134,9 +134,6 @@ func Ask(c *Console, m Machine) (Answers, error) {
 		if a.Hostname, err = askHostname(c); err != nil {
 			return Answers{}, err
 		}
-		if a.SSHKey, err = askSSHKey(c); err != nil {
-			return Answers{}, err
-		}
 		if a.Passphrase, err = askUnlock(c, m); err != nil {
 			return Answers{}, err
 		}
@@ -234,16 +231,6 @@ func askHostname(c *Console) (string, error) {
 	return c.askValid("Hostname", DefaultHostname, CheckHostname)
 }
 
-func askSSHKey(c *Console) (string, error) {
-	c.Printf("\nFor repairs, OllinOne can let one SSH key log in as root (passwords never can).\n")
-	return c.askValid("Paste an SSH public key, or press Enter to skip", "", func(k string) error {
-		if k == "" {
-			return nil
-		}
-		return CheckSSHKey(k)
-	})
-}
-
 // askUnlock tells the Admin how the disk will be unlocked at boot and, when
 // there is no TPM, asks for the boot passphrase.
 func askUnlock(c *Console, m Machine) (string, error) {
@@ -303,11 +290,6 @@ func summarize(c *Console, m Machine, a Answers) {
 		c.Printf("  Network:        wired, automatic address\n")
 	}
 	c.Printf("  Hostname:       %s\n", a.Hostname)
-	if a.SSHKey != "" {
-		c.Printf("  SSH for repairs: key %s\n", strings.Fields(a.SSHKey)[0])
-	} else {
-		c.Printf("  SSH for repairs: no key\n")
-	}
 	if m.TPM {
 		c.Printf("  Disk unlock:    automatic, by the TPM\n")
 		if !m.SecureBoot {

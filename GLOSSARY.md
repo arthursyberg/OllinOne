@@ -20,6 +20,14 @@ _Avoid_: Version bundle, platform version, Core version
 A problem with a **Hub** that an **Admin** should know about, such as an **App** that keeps failing its health check, a nearly full disk or a failed backup. Every **Alert** sits in one list in the **Hub**, and stays there until the problem is gone; the **Hub** sends no email.
 _Avoid_: Notification, warning, incident
 
+**Home Network**:
+The addresses a household's own devices use at home. First-run setup starts only from the **Home Network**, **Tunnel Repair** is only offered on it, and the **Repair Key** only works from it. A connection that comes through the **Tunnel** is never from the **Home Network**, whatever address it shows.
+_Avoid_: LAN, local network, intranet
+
+**Repair Key**:
+The one SSH key that may log in to a **Core** as its superuser, from the **Home Network** only, to repair the machine by hand. An **Admin** may set it during first-run setup or later in the **Hub**'s settings, and may remove it. Without one, nobody can log in over SSH, and no password ever can.
+_Avoid_: SSH key, authorized key, root key, admin key
+
 **Tunnel**:
 How every device reaches a **Hub** and every **App**, at home and away alike: at the **Admin**'s own domain, through a Cloudflare Tunnel in the **Admin**'s own Cloudflare account. Set up as the first step of first-run setup and never turned off; without the internet the **Hub** cannot be reached. Cloudflare can see the traffic that passes through it.
 _Avoid_: Remote access, port forwarding, external access, cloud access

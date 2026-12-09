@@ -51,15 +51,22 @@ only protects the data while it is on. Without a TPM the installer says so
 and asks for a boot passphrase instead, which must then be typed at every
 start.
 
-SSH is on for repairs, key-only: the installer asks for one public key, which
-may log in as root; passwords never can. Each Core generates its own host
+SSH is on for repairs, key-only: an Admin pastes one public key in the Hub's
+first-run setup (or later in its settings), and that key may log in as root,
+from the home network only; passwords never can. The Hub writes the key to
+`/var/lib/ollinone/ssh/authorized_keys`, the one Core directory it may write
+(owned by the Hub's user, 10001), and sshd reads it from there as `nobody`.
+Until a key is set nobody can log in. Docker's networks are kept to
+172.16.0.0/12 (`/etc/docker/daemon.json`) and sshd refuses that range, so no
+container, cloudflared included, can log in. Each Core generates its own host
 keys at install.
 
 The Hub's platform is `/opt/ollinone/compose.yaml` (the repo's
 `deploy/compose.yaml` and `deploy/caddy/`), started at boot by `ollinone.service` with
 `docker-compose --project-name ollinone up`. The installer writes
 `/opt/ollinone/.env` with `OLLINONE_HUB_HOSTS` (`<hostname>.local` and the
-machine's IP), `OLLINONE_CORE_DIR` and a random `OLLINONE_DB_PASSWORD`.
+machine's IP), `OLLINONE_CORE_DIR`, `OLLINONE_SSH_DIR` and a random
+`OLLINONE_DB_PASSWORD`.
 
 ## Updates
 

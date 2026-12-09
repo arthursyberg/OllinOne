@@ -45,6 +45,8 @@ services:
       OLLINONE_TRUSTED_PROXIES: caddy
       OLLINONE_PKI_DIR: /pki
       OLLINONE_DISK_RECOVERY_KEY_FILE: /run/ollinone/core/disk-recovery-key
+      OLLINONE_SSH_KEY_FILE: /run/ollinone/ssh/authorized_keys
+      OLLINONE_SSH_SETUP_WINDOW: ${OLLINONE_SSH_SETUP_WINDOW:-1h}
       OLLINONE_VALKEY_SOCKET: /run/valkey-admin/valkey.sock
       OLLINONE_VALKEY_PASSWORD_FILE: /run/valkey-admin/hub-password
       OLLINONE_SECRETS_KEY_FILE: /var/lib/ollinone/hub/secrets.key
@@ -82,6 +84,10 @@ services:
       # recovery key. A Core sets OLLINONE_CORE_DIR to /var/lib/ollinone/core;
       # elsewhere it is an empty volume.
       - ${OLLINONE_CORE_DIR:-core}:/run/ollinone/core:ro
+      # The one Core directory the Hub may write: the SSH key for repairs,
+      # which the Core's sshd reads. A Core sets OLLINONE_SSH_DIR to
+      # /var/lib/ollinone/ssh; elsewhere it is a volume nothing reads.
+      - ${OLLINONE_SSH_DIR:-ssh}:/run/ollinone/ssh
     networks: [hub]
     # Healthy once the Hub has configured Caddy and reaches its database.
     healthcheck:
@@ -170,6 +176,7 @@ networks:
 
 volumes:
   core: {}
+  ssh: {}
   pki: {}
   caddy-admin: {}
   postgres-socket: {}

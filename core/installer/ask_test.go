@@ -19,7 +19,6 @@ func TestAskWithDefaultsOnAMachineWithATPM(t *testing.T) {
 		"ERASE", // confirm
 		"",      // network: wired, automatic
 		"",      // hostname: default
-		"",      // no SSH key
 		"yes",   // install
 	)
 	if err != nil {
@@ -94,7 +93,6 @@ func TestAskForAStaticAddress(t *testing.T) {
 		"192.168.1.1",
 		"", // DNS: the gateway
 		"", // hostname
-		"", // no SSH key
 		"yes",
 	)
 	if err != nil {
@@ -111,8 +109,8 @@ func TestAskForAStaticAddress(t *testing.T) {
 
 func TestAskStartsOverWhenTheAdminDoesNotConfirm(t *testing.T) {
 	a, _, err := ask(t, testMachine(true),
-		"", "ERASE", "", "first", "", "no",
-		"2", "ERASE", "", "second", "", "yes",
+		"", "ERASE", "", "first", "no",
+		"2", "ERASE", "", "second", "yes",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -130,36 +128,27 @@ func TestAskWithNoDisk(t *testing.T) {
 	}
 }
 
-func TestAskForAnSSHKeyForRepairs(t *testing.T) {
-	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb0kZ3n0yq1ZgS8xkq3c3QW1m0b2sXJp3f0uVt3lYxQ garrett@laptop"
-	a, out, err := ask(t, testMachine(true),
-		"", "ERASE", "", "",
-		"hunter2", // not a key
-		key,
-		"yes",
-	)
+func TestAskLeavesTheSSHKeyToTheHub(t *testing.T) {
+	_, out, err := ask(t, testMachine(true), "", "ERASE", "", "", "yes")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.SSHKey != key {
-		t.Fatalf("SSH key = %q", a.SSHKey)
-	}
-	if !strings.Contains(out, "not an SSH public key") {
-		t.Errorf("a wrong key should be explained:\n%s", out)
+	if strings.Contains(out, "SSH") {
+		t.Errorf("the installer still talks about SSH, which is set in the Hub's setup:\n%s", out)
 	}
 }
 
 func TestAskRecommendsSecureBootWhenItIsOff(t *testing.T) {
 	m := testMachine(true)
 	m.SecureBoot = false
-	_, out, err := ask(t, m, "", "ERASE", "", "", "", "yes")
+	_, out, err := ask(t, m, "", "ERASE", "", "", "yes")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out, "Secure Boot is off") || !strings.Contains(out, "turn Secure Boot on") {
 		t.Errorf("output should recommend turning Secure Boot on:\n%s", out)
 	}
-	_, out, _ = ask(t, testMachine(true), "", "ERASE", "", "", "", "yes")
+	_, out, _ = ask(t, testMachine(true), "", "ERASE", "", "", "yes")
 	if strings.Contains(out, "Secure Boot is off") {
 		t.Errorf("Secure Boot is on, yet the output says it is off:\n%s", out)
 	}

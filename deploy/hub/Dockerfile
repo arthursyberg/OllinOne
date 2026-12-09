@@ -22,11 +22,13 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/hub ./cmd/hub
 
 FROM alpine:3.22 AS base
 # /var/lib/ollinone/hub holds the key that encrypts Apps' secrets and the
-# backup key, and /var/lib/ollinone/backup the dumps waiting for a backup;
-# a fresh volume mounted there takes the folder's owner and mode.
+# backup key, /var/lib/ollinone/backup the dumps waiting for a backup, and
+# /run/ollinone/ssh the SSH key for repairs; a fresh volume mounted there
+# takes the folder's owner and mode.
 RUN adduser -D -H -u 10001 hub && mkdir /pki && chown hub /pki \
     && mkdir -p /var/lib/ollinone/hub && chown hub /var/lib/ollinone/hub && chmod 0700 /var/lib/ollinone/hub \
-    && mkdir -p /var/lib/ollinone/backup && chown hub /var/lib/ollinone/backup && chmod 0700 /var/lib/ollinone/backup
+    && mkdir -p /var/lib/ollinone/backup && chown hub /var/lib/ollinone/backup && chmod 0700 /var/lib/ollinone/backup \
+    && mkdir -p /run/ollinone/ssh && chown hub /run/ollinone/ssh && chmod 0755 /run/ollinone/ssh
 USER hub
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/hub"]

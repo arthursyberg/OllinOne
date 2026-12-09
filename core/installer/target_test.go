@@ -118,28 +118,19 @@ func TestTargetWithStaticAddressAndPassphrase(t *testing.T) {
 	}
 }
 
-func TestTargetAllowsOnlyTheAdminsSSHKey(t *testing.T) {
-	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGb0kZ3n0yq1ZgS8xkq3c3QW1m0b2sXJp3f0uVt3lYxQ garrett@laptop"
+func TestTargetLetsTheHubWriteTheSSHKey(t *testing.T) {
 	root := t.TempDir()
-	a := Answers{Network: Network{Mode: DHCP}, Hostname: "den", SSHKey: key}
+	a := Answers{Network: Network{Mode: DHCP}, Hostname: "den"}
 	if err := WriteTargetConfig(root, a, testLayout, "192.168.1.57"); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(t, root, "root/.ssh/authorized_keys"); got != key+"\n" {
-		t.Errorf("authorized_keys = %q", got)
-	}
-	for path, want := range map[string]os.FileMode{"root/.ssh": 0o700, "root/.ssh/authorized_keys": 0o600} {
-		if fi, err := os.Stat(filepath.Join(root, path)); err != nil || fi.Mode().Perm() != want {
-			t.Errorf("%s mode = %v, %v; want %v", path, fi.Mode().Perm(), err, want)
-		}
-	}
-
-	root = t.TempDir()
-	a.SSHKey = ""
-	if err := WriteTargetConfig(root, a, testLayout, "192.168.1.57"); err != nil {
-		t.Fatal(err)
-	}
+	// No key from the installer: nobody may log in until an Admin sets
+	// one through the Hub, in the directory the Hub mounts.
 	if _, err := os.Stat(filepath.Join(root, "root/.ssh/authorized_keys")); err == nil {
-		t.Error("without a key nobody may log in over SSH")
+		t.Error("the installer left an authorized_keys file")
+	}
+	contains(t, root, "opt/ollinone/.env", "OLLINONE_SSH_DIR=/var/lib/ollinone/ssh\n")
+	if fi, err := os.Stat(filepath.Join(root, "var/lib/ollinone/ssh")); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o755 {
+		t.Errorf("the Hub's SSH directory: %v, %v; want a 0755 directory", fi, err)
 	}
 }

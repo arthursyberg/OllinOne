@@ -87,6 +87,14 @@ type config struct {
 	// OLLINONE_DISK_RECOVERY_KEY_FILE: the data disk's recovery key, left by
 	// the Core installer for the Recovery Kit; absent off a Core.
 	DiskRecoveryKeyFile string
+	// OLLINONE_SSH_KEY_FILE: where the Hub writes the SSH key for repairs,
+	// in the Core directory its sshd reads; off a Core, a volume nothing
+	// reads.
+	SSHKeyFile string
+	// OLLINONE_SSH_SETUP_WINDOW: how long after the first Admin is created
+	// first-run setup still offers its SSH step, which needs no second
+	// factor.
+	SSHSetupWindow time.Duration
 	// OLLINONE_UPDATE_STATUS_FILE: the Core's update status, written by
 	// ollinone-update; absent off a Core.
 	UpdateStatusFile string
@@ -159,6 +167,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		ValkeyPasswordFile:  get("OLLINONE_VALKEY_PASSWORD_FILE", "/run/valkey-admin/hub-password"),
 		SecretsKeyFile:      get("OLLINONE_SECRETS_KEY_FILE", "/var/lib/ollinone/hub/secrets.key"),
 		DiskRecoveryKeyFile: get("OLLINONE_DISK_RECOVERY_KEY_FILE", "/run/ollinone/core/disk-recovery-key"),
+		SSHKeyFile:          get("OLLINONE_SSH_KEY_FILE", "/run/ollinone/ssh/authorized_keys"),
 		UpdateStatusFile:    get("OLLINONE_UPDATE_STATUS_FILE", "/run/ollinone/core/updates.json"),
 		CloudflaredImage:    get("OLLINONE_CLOUDFLARED_IMAGE", tunnel.DefaultImage),
 		PlatformNetwork:     get("OLLINONE_PLATFORM_NETWORK", ""),
@@ -199,6 +208,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return c, errors.New("OLLINONE_SOURCES_REFRESH_INTERVAL is not a duration such as 1h")
 	}
 	c.SourcesRefreshInterval = refresh
+	sshWindow, err := time.ParseDuration(get("OLLINONE_SSH_SETUP_WINDOW", "1h"))
+	if err != nil || sshWindow <= 0 {
+		return c, errors.New("OLLINONE_SSH_SETUP_WINDOW is not a duration such as 1h")
+	}
+	c.SSHSetupWindow = sshWindow
 	percent, err := strconv.ParseFloat(get("OLLINONE_DISK_ALERT_PERCENT", "90"), 64)
 	if err != nil || percent <= 0 || percent > 100 {
 		return c, errors.New("OLLINONE_DISK_ALERT_PERCENT is not a percentage such as 90")

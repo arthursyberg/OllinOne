@@ -11,5 +11,20 @@ services:
     volumes:
       - fixture-data:/data
     restart: unless-stopped
+  # Stands in for an Admin setting the SSH key for repairs through the Hub:
+  # writes the test-only key core/test/e2e/repair-key.pub where the Hub
+  # would, as the Hub's user, through the same OLLINONE_SSH_DIR mount.
+  ssh-key:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    user: "10001:10001"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - printf '%s\n' "$$KEY" >/run/ollinone/ssh/.key && chmod 644 /run/ollinone/ssh/.key && mv /run/ollinone/ssh/.key /run/ollinone/ssh/authorized_keys
+    environment:
+      KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPWajSTFEsbV+T4BvCXfmyT6br6gj+yKD+AKeFDFq7x0 ollinone-e2e-test-only
+    volumes:
+      - ${OLLINONE_SSH_DIR:-ssh}:/run/ollinone/ssh
+    restart: "no"
 volumes:
   fixture-data:
+  ssh:

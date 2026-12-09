@@ -87,3 +87,14 @@ func TestAnAppCannotTakeTheHubsRemoteAddress(t *testing.T) {
 		t.Fatalf("tunnel server hosts = %v", hosts)
 	}
 }
+
+func TestAHubAtAnIPAddressServesItsCertificateWithoutSNI(t *testing.T) {
+	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"ollinone.local", "192.168.1.188"}, HubUpstream: "hub:8080", CaddyPKIDir: "/pki"})
+	raw, _ := json.Marshal(r.caddyConfig("", nil))
+	if !strings.Contains(string(raw), `"tls_connection_policies":[{"default_sni":"192.168.1.188"}]`) {
+		t.Fatalf("no default SNI for the Hub's IP address: %s", raw)
+	}
+	if _, ok := config(t, "", nil)["hub"].(map[string]any)["tls_connection_policies"]; ok {
+		t.Fatal("a Hub with no IP address got a default SNI")
+	}
+}

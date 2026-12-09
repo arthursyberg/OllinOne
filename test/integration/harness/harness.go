@@ -12,11 +12,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/pem"
 	"fmt"
 	"net"
 	"net/http"
@@ -32,8 +29,7 @@ import (
 	"time"
 )
 
-// DefaultHost is the Hub's own name on the home network (its certificate's
-// name until the Hub's certificate authority goes) unless WithHost
+// DefaultHost is the Hub's own name inside the Core unless WithHost
 // overrides it.
 const DefaultHost = "hub.home.arpa"
 
@@ -67,10 +63,8 @@ type Hub struct {
 	project    string
 	env        []string
 	files      []string
-	httpsAddr  string
 	httpAddr   string
 	tunnelAddr string
-	root       *x509.Certificate
 	// tunnelSetUp says Start completed the Tunnel steps of setup; claim
 	// is the cookie the edge client that verified the Tunnel got.
 	tunnelSetUp bool
@@ -149,7 +143,6 @@ func Start(t testing.TB, opts ...Option) *Hub {
 		"OLLINONE_HUB_IMAGE="+image,
 		"OLLINONE_DOCKER_GID="+dockerGID(t),
 		"OLLINONE_HUB_HOSTS="+cfg.host,
-		"OLLINONE_HTTPS_PUBLISH=127.0.0.1::443",
 		"OLLINONE_HTTP_PUBLISH=127.0.0.1::80",
 		// A test Hub never reaches OllinOne's real Sources; a test
 		// names its own with WithOfficialSource and WithCommunitySource.
@@ -262,10 +255,6 @@ func tunnelPortOverride(t testing.TB) string {
 // labels the Docker objects it creates for Apps with.
 func (h *Hub) Project() string { return h.project }
 
-// RootCA is the Hub's root certificate, read from the Hub out of band the
-// way a person installs it on a device. HTTPS clients trust only this root.
-func (h *Hub) RootCA() *x509.Certificate { return h.root }
-
 func (h *Hub) dial(target *string) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	return func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -303,32 +292,6 @@ func (h *Hub) homeTransport() http.RoundTripper {
 	return &http.Transport{Proxy: nil, DialContext: h.dial(&h.httpAddr)}
 }
 
-// HTTPSTransport sends https://<name> to Caddy's HTTPS port and
-// http://<name> to its port 80, trusting only the Hub's root CA: a device
-// at home that trusts the Hub's certificate authority, until it goes.
-func (h *Hub) HTTPSTransport() *http.Transport {
-	pool := x509.NewCertPool()
-	if h.root != nil {
-		pool.AddCert(h.root)
-	}
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	return &http.Transport{
-		Proxy: nil,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			_, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			target := h.httpsAddr
-			if port == "80" {
-				target = h.httpAddr
-			}
-			return dialer.DialContext(ctx, network, target)
-		},
-		TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
-	}
-}
-
 // Restart restarts the named services of the stack (all when none given)
 // and waits until the Hub answers again.
 func (h *Hub) Restart(t testing.TB, services ...string) {
@@ -346,16 +309,11 @@ func (h *Hub) WaitReady(t testing.TB) {
 	h.waitReady(t)
 }
 
-// TryReady checks once whether the Hub answers, re-reading its root CA and
-// Caddy's ports first, and says why not: through the Tunnel once Start set
+// TryReady checks once whether the Hub answers, re-reading Caddy's ports
+// first, and says why not: through the Tunnel once Start set
 // it up, else at the Core's address. For a test that waits through a Hub
 // restart its own way (a whole-Hub restore restarts the Hub).
 func (h *Hub) TryReady() error {
-	root, err := h.readRoot()
-	if err != nil {
-		return err
-	}
-	h.root = root
 	if err := h.discoverPorts(); err != nil {
 		return err
 	}
@@ -415,7 +373,7 @@ func (h *Hub) discoverPorts() error {
 	for _, p := range []struct {
 		container string
 		addr      *string
-	}{{"443", &h.httpsAddr}, {"80", &h.httpAddr}, {"8081", &h.tunnelAddr}} {
+	}{{"80", &h.httpAddr}, {"8081", &h.tunnelAddr}} {
 		out, err := h.compose("port", "caddy", p.container)
 		addr := strings.TrimSpace(out)
 		if err != nil || addr == "" || strings.HasSuffix(addr, ":0") {
@@ -426,8 +384,7 @@ func (h *Hub) discoverPorts() error {
 	return nil
 }
 
-// waitReady waits until the Hub has written its root CA and answers (see
-// TryReady).
+// waitReady waits until the Hub answers (see TryReady).
 func (h *Hub) waitReady(t testing.TB) {
 	t.Helper()
 	deadline := time.Now().Add(90 * time.Second)
@@ -439,18 +396,6 @@ func (h *Hub) waitReady(t testing.TB) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	t.Fatalf("Hub did not become ready: %v", lastErr)
-}
-
-func (h *Hub) readRoot() (*x509.Certificate, error) {
-	out, err := h.compose("exec", "-T", "hub", "cat", "/pki/root.crt")
-	if err != nil {
-		return nil, fmt.Errorf("reading root CA: %v: %s", err, out)
-	}
-	block, _ := pem.Decode([]byte(out))
-	if block == nil {
-		return nil, fmt.Errorf("root CA is not PEM yet")
-	}
-	return x509.ParseCertificate(block.Bytes)
 }
 
 var (

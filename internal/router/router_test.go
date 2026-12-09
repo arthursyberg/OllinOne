@@ -28,7 +28,7 @@ func asList(v any) []any {
 // config builds Caddy's config and reads it back as JSON, as Caddy would.
 func config(t *testing.T, tunnelHub string, apps []AppRoute) map[string]any {
 	t.Helper()
-	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa"}, HubUpstream: "hub:8080", CaddyPKIDir: "/pki"})
+	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa"}, HubUpstream: "hub:8080"})
 	raw, err := json.Marshal(r.caddyConfig(tunnelHub, apps))
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestBeforeTheDomainIsSetTheTunnelServesNothing(t *testing.T) {
 	if hosts := hostsOf(t, tunnel); len(hosts) != 0 {
 		t.Fatalf("the tunnel serves %v before a domain is set", hosts)
 	}
-	if hosts := hostsOf(t, servers["hub"].(map[string]any)); slices.Contains(hosts, "notes.example.com") {
+	if hosts := hostsOf(t, servers["internal"].(map[string]any)); slices.Contains(hosts, "notes.example.com") {
 		t.Fatalf("a tunnel address served before a domain is set: %v", hosts)
 	}
 }
@@ -64,14 +64,6 @@ func TestTheTunnelServesTheHubAndAppsUnderTheDomain(t *testing.T) {
 	}
 	if hosts := hostsOf(t, tunnel); !slices.Equal(hosts, []string{"hub.example.com", "notes.example.com"}) {
 		t.Fatalf("tunnel server hosts = %v", hosts)
-	}
-	// The same names are served over HTTPS inside the Core, so Apps reach
-	// the issuer at its address under the domain.
-	hosts := hostsOf(t, servers["hub"].(map[string]any))
-	for _, want := range []string{"hub.home.arpa", "hub.example.com", "notes.hub.home.arpa", "notes.example.com"} {
-		if !slices.Contains(hosts, want) {
-			t.Fatalf("HTTPS server hosts %v lack %s", hosts, want)
-		}
 	}
 	raw, _ := json.Marshal(tunnel)
 	for _, want := range []string{`"Cf-Connecting-Ip"`, `"X-Forwarded-Proto":["https"]`, `"disable":true`} {
@@ -86,7 +78,7 @@ func TestTheTunnelServesTheHubAndAppsUnderTheDomain(t *testing.T) {
 // header itself, replacing any a client sent.
 func TestEveryDoorTellsTheHubItsName(t *testing.T) {
 	servers := config(t, "hub.example.com", nil)
-	for server, door := range map[string]string{"plain": "core", "tunnel": "tunnel", "hub": "https"} {
+	for server, door := range map[string]string{"plain": "core", "tunnel": "tunnel", "internal": "internal"} {
 		raw, _ := json.Marshal(servers[server])
 		if !strings.Contains(string(raw), `"X-Ollinone-Door":["`+door+`"]`) {
 			t.Fatalf("the %s server does not mark requests to the Hub as door %q: %s", server, door, raw)
@@ -94,7 +86,7 @@ func TestEveryDoorTellsTheHubItsName(t *testing.T) {
 	}
 }
 
-// The Core's own address sends the Hub everything but the trust guide:
+// The Core's own address sends the Hub everything:
 // the Hub decides what it serves there (first-run setup only).
 func TestTheCoreAddressReachesTheHub(t *testing.T) {
 	plain := config(t, "", nil)["plain"].(map[string]any)
@@ -117,13 +109,51 @@ func TestAnAppCannotTakeTheHubsTunnelAddress(t *testing.T) {
 	}
 }
 
-func TestAHubAtAnIPAddressServesItsCertificateWithoutSNI(t *testing.T) {
-	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"ollinone.local", "192.168.1.188"}, HubUpstream: "hub:8080", CaddyPKIDir: "/pki"})
-	raw, _ := json.Marshal(r.caddyConfig("", nil))
-	if !strings.Contains(string(raw), `"tls_connection_policies":[{"default_sni":"192.168.1.188"}]`) {
-		t.Fatalf("no default SNI for the Hub's IP address: %s", raw)
+// Inside the Core, Apps' servers and the Hub itself reach the Hub and
+// every App at their home addresses over plain HTTP, on a port no Core
+// publishes. Caddy ends HTTPS nowhere and holds no certificate authority.
+func TestInsideTheCoreEverythingIsPlainHTTP(t *testing.T) {
+	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa", "192.168.1.188"}, HubUpstream: "hub:8080"})
+	raw, err := json.Marshal(r.caddyConfig("hub.example.com", []AppRoute{notes}))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := config(t, "", nil)["hub"].(map[string]any)["tls_connection_policies"]; ok {
-		t.Fatal("a Hub with no IP address got a default SNI")
+	for _, gone := range []string{`"pki"`, `"tls"`, `"tls_connection_policies"`, `":443"`, `"certificate"`} {
+		if strings.Contains(string(raw), gone) {
+			t.Fatalf("Caddy's config still holds %s: %s", gone, raw)
+		}
+	}
+	servers := config(t, "hub.example.com", []AppRoute{notes})
+	internal := servers["internal"].(map[string]any)
+	if got := internal["listen"].([]any)[0]; got != ":8082" {
+		t.Fatalf("internal server listens on %v", got)
+	}
+	if hosts := hostsOf(t, internal); !slices.Equal(hosts, []string{"hub.home.arpa", "notes.hub.home.arpa"}) {
+		t.Fatalf("internal server hosts = %v", hosts)
+	}
+	for name, s := range servers {
+		if ah, _ := s.(map[string]any)["automatic_https"].(map[string]any); ah["disable"] != true {
+			t.Fatalf("the %s server may turn on automatic HTTPS: %v", name, s)
+		}
+	}
+	if got := InternalURL("hub.home.arpa"); got != "http://hub.home.arpa:8082" {
+		t.Fatalf("InternalURL = %s", got)
+	}
+}
+
+// Caddy refuses a config in which two routes share an @id.
+func TestEveryRouteHasItsOwnID(t *testing.T) {
+	seen := map[string]string{}
+	for name, s := range config(t, "hub.example.com", []AppRoute{notes}) {
+		for _, r := range s.(map[string]any)["routes"].([]any) {
+			id, _ := r.(map[string]any)["@id"].(string)
+			if id == "" {
+				continue
+			}
+			if other, dup := seen[id]; dup {
+				t.Fatalf("route @id %q is used by the %s and %s servers", id, other, name)
+			}
+			seen[id] = name
+		}
 	}
 }

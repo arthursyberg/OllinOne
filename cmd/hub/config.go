@@ -2,12 +2,14 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"path"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/arthursyberg/OllinOne/internal/router"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/internal/tunnel"
 )
@@ -23,9 +25,10 @@ type config struct {
 	HubHosts []string
 	// OLLINONE_CADDY_ADMIN: Unix socket of Caddy's admin API.
 	CaddyAdmin string
-	// OLLINONE_CADDY_HTTPS: where the Hub reaches Caddy's HTTPS port, to
-	// check that a new App answers through its route.
-	CaddyHTTPS string
+	// OLLINONE_CADDY_INTERNAL: where the Hub reaches Caddy's plain-HTTP
+	// server inside the Core, to check that a new App answers through its
+	// route and to send Apps Notices.
+	CaddyInternal string
 	// OLLINONE_INSTANCE: the platform's Docker Compose project name, which
 	// prefixes the Docker objects the Hub creates for Apps.
 	Instance string
@@ -47,14 +50,12 @@ type config struct {
 	SourcesCache string
 
 	// HubName is the Hub's own name: the first OLLINONE_HUB_HOSTS entry
-	// that is a name, not an address. Its OIDC issuer is
-	// https://<HubName>/oidc, and Apps reach the Hub by it.
+	// that is a name, not an address. Apps' servers reach the Hub's issuer
+	// by it inside the Core.
 	HubName string
 
 	// OLLINONE_HUB_UPSTREAM: where Caddy reaches this process.
 	HubUpstream string
-	// OLLINONE_PKI_DIR: volume shared with Caddy for the root CA files.
-	PKIDir string
 	// OLLINONE_HOME_NETWORKS: comma-separated CIDRs counted as the home
 	// network; empty means the default (see internal/homenet).
 	HomeNetworks string
@@ -69,7 +70,7 @@ type config struct {
 	PairingCodeLifetime time.Duration
 	// OLLINONE_DATA_DISK_PATH: a path on the disk that holds App Data,
 	// watched for free space. Every Docker volume of the platform lives
-	// on that disk, so the Hub's own pki volume will do.
+	// on that disk, so the Hub's own backup staging volume will do.
 	DataDiskPath string
 	// OLLINONE_DISK_ALERT_PERCENT: how full (in percent) that disk may get
 	// before an Alert is raised.
@@ -152,17 +153,16 @@ func loadConfig(getenv func(string) string) (config, error) {
 		Listen:              get("OLLINONE_LISTEN", ":8080"),
 		HubHosts:            splitList(get("OLLINONE_HUB_HOSTS", "hub.home.arpa")),
 		CaddyAdmin:          get("OLLINONE_CADDY_ADMIN", "/run/caddy-admin/admin.sock"),
-		CaddyHTTPS:          get("OLLINONE_CADDY_HTTPS", "caddy:443"),
+		CaddyInternal:       get("OLLINONE_CADDY_INTERNAL", fmt.Sprintf("caddy:%d", router.InternalPort)),
 		Instance:            get("OLLINONE_INSTANCE", "ollinone"),
 		AppDomain:           get("OLLINONE_APP_DOMAIN", ""),
 		OfficialSource:      sourceURL(get("OLLINONE_OFFICIAL_SOURCE", sources.OfficialURL)),
 		CommunitySource:     sourceURL(get("OLLINONE_COMMUNITY_SOURCE", sources.CommunityURL)),
 		SourcesCache:        get("OLLINONE_SOURCES_CACHE", "/tmp/ollinone-sources"),
 		HubUpstream:         get("OLLINONE_HUB_UPSTREAM", "hub:8080"),
-		PKIDir:              get("OLLINONE_PKI_DIR", "/pki"),
 		HomeNetworks:        get("OLLINONE_HOME_NETWORKS", ""),
 		TrustedProxies:      splitList(get("OLLINONE_TRUSTED_PROXIES", "caddy")),
-		DataDiskPath:        get("OLLINONE_DATA_DISK_PATH", "/pki"),
+		DataDiskPath:        get("OLLINONE_DATA_DISK_PATH", "/var/lib/ollinone/backup"),
 		ValkeySocket:        get("OLLINONE_VALKEY_SOCKET", "/run/valkey-admin/valkey.sock"),
 		ValkeyPasswordFile:  get("OLLINONE_VALKEY_PASSWORD_FILE", "/run/valkey-admin/hub-password"),
 		SecretsKeyFile:      get("OLLINONE_SECRETS_KEY_FILE", "/var/lib/ollinone/hub/secrets.key"),

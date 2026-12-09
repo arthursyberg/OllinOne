@@ -126,15 +126,13 @@ func restart() {
 
 func done(out io.Writer, a installer.Answers, res installer.Result) {
 	fmt.Fprintf(out, "\nOllinOne is installed.\n\n")
-	// The guide is served over plain HTTP, so a device can trust the Hub's
-	// certificate authority before its first HTTPS visit warns about it.
-	guide := "http://" + res.Address + "/trust"
-	fmt.Fprintf(out, "After the restart, the Hub is at:\n\n")
-	fmt.Fprintf(out, "    %s\n    https://%s.local\n\n", res.URL, a.Hostname)
-	fmt.Fprintf(out, "On each phone or laptop, first open this page (or scan the code). It sets the\n")
-	fmt.Fprintf(out, "device up to trust the Hub, so browsers show no warning, then takes you to it:\n\n")
-	fmt.Fprintf(out, "    %s\n\n", guide)
-	if qr, err := installer.QRText(guide); err == nil {
+	// First-run setup opens at the Core's own address over plain HTTP,
+	// from the home network; from then on the Hub is reached only through
+	// its Tunnel (ADR 0012).
+	fmt.Fprintf(out, "After the restart, open this page on a phone or laptop on the same network\n")
+	fmt.Fprintf(out, "(or scan the code) to set the Hub up:\n\n")
+	fmt.Fprintf(out, "    %s\n\n", res.URL)
+	if qr, err := installer.QRText(res.URL); err == nil {
 		fmt.Fprint(out, indent(qr, "    "))
 	}
 	fmt.Fprintf(out, "\nThe Hub's first-run setup will give you a Recovery Kit holding the disk's\n")

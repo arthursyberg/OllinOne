@@ -6,30 +6,31 @@ One command starts the Hub, its PostgreSQL and Caddy (from the repo root):
 docker compose -f deploy/compose.yaml up -d --build
 ```
 
-Then open `https://hub.home.arpa` (or whatever `OLLINONE_HUB_HOSTS` names;
-the name must resolve to this machine, for example through your router's DNS
-or `/etc/hosts`). On a fresh Hub, first-run setup creates the first Admin.
+Then open `http://<this machine's address>` from the home network: first-run
+setup asks for the tunnel token and domain, then carries you to
+`https://hub.<domain>` to create the first Admin (see **The Tunnel** below).
 
 ## How the pieces fit
 
-- **Caddy** is the only container with published ports (443, and 80, which
-  redirects to HTTPS). It starts from `caddy/boot.json`, which only opens its
+- **Caddy** is the only container with a published port: 80, the Core's own
+  address, for first-run setup. It serves plain HTTP only and ends HTTPS
+  nowhere: Cloudflare's edge ends it for every browser (ADR 0012). It starts from `caddy/boot.json`, which only opens its
   admin API on a Unix socket in the `caddy-admin` volume that only the Hub and
   Caddy mount. (Caddy joins every App's network, and its admin API has no
   authentication, so it must not listen on a network.) Everything else
-  (routes, TLS, the Hub's certificate authority) is pushed by the Hub through
+  (its servers and routes) is pushed by the Hub through
   Caddy's admin API (`POST /load` with the full config, built from Hub state)
   on every Hub start and whenever an App is installed.
 - **Apps** are started by the Hub through the Docker socket, which is mounted
   into the Hub. Each App gets its own network, joined by its containers,
-  Caddy and PostgreSQL, and is served at `https://<app>.<OLLINONE_APP_DOMAIN>`.
+  Caddy and PostgreSQL, and is served at `https://<app>.<domain>` through the
+  Tunnel. Inside the Core, the Hub reaches every App (health checks, Notices),
+  and Apps' servers reach the Hub's issuer, over plain HTTP at Caddy's
+  `http://caddy:8082`, which is never published: an App reaches it at
+  `http://<the Hub's own name>:8082`, and each App at its home address
+  `<app>.<OLLINONE_APP_DOMAIN>`.
   Docker objects the Hub creates are named after the Compose project and
   labelled `ollinone.instance=<project>` and `ollinone.app=<App id>`.
-- **The Hub** creates its certificate authority on first start and keeps it
-  in its PostgreSQL. On every start it writes the root certificate and key to
-  the `pki` volume, which Caddy reads; losing that volume loses nothing.
-  Caddy issues the Hub's HTTPS certificate from that root, so devices trust
-  the Hub by trusting the root.
 - **PostgreSQL** holds the Hub's own state and, in databases of their own,
   every App's. It joins every App's network so Apps reach their own
   databases; only the Hub's role may open the Hub's database, and only over
@@ -76,13 +77,13 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OLLINONE_HUB_HOSTS` | `hub.home.arpa` | Comma-separated names or IP addresses the Hub is served at. Each gets a certificate from the Hub's CA. |
+| `OLLINONE_HUB_HOSTS` | `hub.home.arpa` | Comma-separated names or IP addresses of the Hub inside the Core. Its first name is the one Apps' servers reach the Hub's issuer by. |
 | `OLLINONE_HOME_NETWORKS` | *(see below)* | Comma-separated CIDRs counted as the home network. |
 | `OLLINONE_DB_PASSWORD` | `hub` | Password of the Hub's PostgreSQL user. The Hub signs in over a Unix socket only it shares with PostgreSQL; `postgres/pg_hba.conf` refuses this user over the network, which every App can reach. |
-| `OLLINONE_HTTPS_PUBLISH` / `OLLINONE_HTTP_PUBLISH` | `443:443` / `80:80` | Docker port publishing for Caddy. |
+| `OLLINONE_HTTP_PUBLISH` | `80:80` | Docker port publishing for Caddy's Core address. |
 | `OLLINONE_HUB_IMAGE` | `ollinone/hub:dev` | Hub image to run. |
 | `OLLINONE_POSTGRES_IMAGE` / `OLLINONE_VALKEY_IMAGE` / `OLLINONE_CADDY_IMAGE` | see `compose.yaml` | PostgreSQL, Valkey and Caddy images to run. On a Core, these and `OLLINONE_HUB_IMAGE` come from the running Release (see `core/README.md`). |
-| `OLLINONE_APP_DOMAIN` | first name in `OLLINONE_HUB_HOSTS` | Apps are served at `<app>.<domain>`. The names must resolve to this machine (a wildcard DNS entry for `*.<domain>` is easiest). |
+| `OLLINONE_APP_DOMAIN` | first name in `OLLINONE_HUB_HOSTS` | Apps' home addresses inside the Core are `<app>.<domain>`; browsers reach Apps at `<app>.<the Tunnel's domain>`. |
 | `OLLINONE_OFFICIAL_SOURCE` / `OLLINONE_COMMUNITY_SOURCE` | OllinOne's fixed addresses (see `internal/sources`) | Git URLs of the Sources the Shop lists; `off` leaves one out. A path on the Hub's disk must be a bare repository. |
 | `OLLINONE_SOURCES_REFRESH_INTERVAL` | `1h` | How often the Hub fetches both Sources again, so new Apps and versions appear on their own. An App installed from the Community Source switches to the Official Source once promoted there, keeping its App Data. |
 | `OLLINONE_APP_START_TIMEOUT` | `3m` | How long a new App may take to pass its health check before its install is rolled back. |
@@ -106,8 +107,8 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `OLLINONE_SSH_SETUP_WINDOW` | `1h` | How long after the first Admin is created first-run setup still offers its optional SSH key step, which needs no second factor. Afterwards the key is set in settings. |
 
 The Hub process itself also reads `OLLINONE_DATABASE_URL`, `OLLINONE_LISTEN`,
-`OLLINONE_CADDY_ADMIN`, `OLLINONE_CADDY_HTTPS`, `OLLINONE_INSTANCE`,
-`OLLINONE_HUB_UPSTREAM`, `OLLINONE_PKI_DIR`, `OLLINONE_TRUSTED_PROXIES`,
+`OLLINONE_CADDY_ADMIN`, `OLLINONE_CADDY_INTERNAL`, `OLLINONE_INSTANCE`,
+`OLLINONE_HUB_UPSTREAM`, `OLLINONE_TRUSTED_PROXIES`,
 `OLLINONE_SOURCES_CACHE`, `OLLINONE_DATA_DISK_PATH`, `OLLINONE_DISK_RECOVERY_KEY_FILE`,
 `OLLINONE_BACKUP_KEY_FILE` and `OLLINONE_BACKUP_STAGING_DIR`, which
 `compose.yaml` sets or defaults, and `OLLINONE_UPDATE_STATUS_FILE`
@@ -126,7 +127,7 @@ domain, adds the two routes the Hub shows, and follows a one-time link to
 `https://hub.<domain>`, which proves the routes work. There they create the
 first Admin; from then on the Core's address only sends browsers to
 `https://hub.<domain>`. Caddy tells the Hub which door each request came
-in by (`X-Ollinone-Door`: `core`, `tunnel` or `https`).
+in by (`X-Ollinone-Door`: `core`, `tunnel` or `internal`).
 
 The Hub runs cloudflared itself, as a container named `<project>-cloudflared`
 on the platform's `hub` network (`OLLINONE_PLATFORM_NETWORK`, set by

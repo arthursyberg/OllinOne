@@ -30,8 +30,7 @@ import (
 //     keys. The Hub then exits, and Docker starts it again.
 //  2. ResumeHubRestore, at that start, before anything opens the Hub's
 //     database: puts the Hub's own state back. Its database (Users,
-//     settings, installed Apps, secrets, the certificate authority, the
-//     deleted-User list) is loaded into a database of its own and only
+//     settings, installed Apps, secrets, the deleted-User list) is loaded into a database of its own and only
 //     then put in place of the fresh one; then the key that seals secrets
 //     and the backup key replace the fresh Hub's.
 //  3. FinishHubRestore, once the Hub's modules run on that state: makes

@@ -51,7 +51,7 @@ boot() {
 		-chardev socket,id=chrtpm,path="$work/swtpm.sock" \
 		-tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
 		-drive if=none,id=disk,format=raw,file="$work/disk.raw" -device virtio-blk-pci,drive=disk,bootindex=1 \
-		-netdev user,id=net0,hostfwd=tcp:127.0.0.1:8080-:80,hostfwd=tcp:127.0.0.1:8443-:443,hostfwd=tcp:127.0.0.1:2222-:22 \
+		-netdev user,id=net0,hostfwd=tcp:127.0.0.1:8080-:80,hostfwd=tcp:127.0.0.1:2222-:22 \
 		-device virtio-net-pci,netdev=net0 \
 		-qmp unix:"$work/qmp.sock",server=on,wait=off \
 		-display none -serial file:"$work/serial-$name.log" -no-reboot \

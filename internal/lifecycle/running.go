@@ -152,11 +152,11 @@ func stateOf(stopped bool, cs []containerState) State {
 	return state
 }
 
-// checkHealth calls the App's health check through Caddy at the App's own
-// address, as a User's request would travel, and returns "" when it
+// checkHealth calls the App's health check through Caddy at the App's home
+// address inside the Core, over plain HTTP, and returns "" when it
 // passes or what went wrong.
 func (l *Lifecycle) checkHealth(ctx context.Context, host, path string) string {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+host+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+host+path, nil)
 	if err != nil {
 		return err.Error()
 	}

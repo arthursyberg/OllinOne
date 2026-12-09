@@ -50,13 +50,6 @@ func (h *Hub) Home(t testing.TB) *Client {
 	return h.newClient(t, "http://"+h.HomeHost, h.homeTransport())
 }
 
-// HTTPSClient returns a new client at the Hub's own name on the home
-// network over HTTPS, trusting only the Hub's root CA, for tests of the
-// Hub's certificate authority until it goes.
-func (h *Hub) HTTPSClient(t testing.TB) *Client {
-	return h.newClient(t, "https://"+h.HomeHost, h.HTTPSTransport())
-}
-
 func (h *Hub) newClient(t testing.TB, base string, tr http.RoundTripper) *Client {
 	jar, _ := cookiejar.New(nil)
 	return &Client{t: t, hub: h, base: base, http: &http.Client{

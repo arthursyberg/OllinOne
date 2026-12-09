@@ -136,12 +136,6 @@ func TestAWholeHubIsRestoredOntoAFreshCore(t *testing.T) {
 		t.Fatalf("after the restore, setup = %+v %+v", st, st.Restore)
 	}
 
-	// Home devices keep trusting the Hub: its certificate authority is
-	// the old one.
-	if !fresh.RootCA().Equal(old.RootCA()) || !downloadRoot(t, fresh).Equal(old.RootCA()) {
-		t.Fatal("the restored Hub serves another root certificate")
-	}
-
 	// The Admin signs in as before, and finds the Apps as they were.
 	admin = fresh.Client(t)
 	r = signIn(admin, map[string]string{"username": "ana", "password": ana.password, "code": ana.auth.code()})

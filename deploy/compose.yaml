@@ -29,7 +29,7 @@ services:
       OLLINONE_HUB_HOSTS: ${OLLINONE_HUB_HOSTS:-hub.home.arpa}
       OLLINONE_HOME_NETWORKS: ${OLLINONE_HOME_NETWORKS:-}
       OLLINONE_CADDY_ADMIN: /run/caddy-admin/admin.sock
-      OLLINONE_CADDY_HTTPS: caddy:443
+      OLLINONE_CADDY_INTERNAL: caddy:8082
       OLLINONE_INSTANCE: ${COMPOSE_PROJECT_NAME}
       OLLINONE_APP_DOMAIN: ${OLLINONE_APP_DOMAIN:-}
       OLLINONE_APP_START_TIMEOUT: ${OLLINONE_APP_START_TIMEOUT:-3m}
@@ -37,13 +37,12 @@ services:
       OLLINONE_PAIRING_CODE_LIFETIME: ${OLLINONE_PAIRING_CODE_LIFETIME:-5m}
       OLLINONE_DISK_ALERT_PERCENT: ${OLLINONE_DISK_ALERT_PERCENT:-90}
       # Any platform volume sits on the disk that holds App Data.
-      OLLINONE_DATA_DISK_PATH: /pki
+      OLLINONE_DATA_DISK_PATH: /var/lib/ollinone/backup
       OLLINONE_OFFICIAL_SOURCE: ${OLLINONE_OFFICIAL_SOURCE:-}
       OLLINONE_COMMUNITY_SOURCE: ${OLLINONE_COMMUNITY_SOURCE:-}
       OLLINONE_SOURCES_REFRESH_INTERVAL: ${OLLINONE_SOURCES_REFRESH_INTERVAL:-1h}
       OLLINONE_HUB_UPSTREAM: hub:8080
       OLLINONE_TRUSTED_PROXIES: caddy
-      OLLINONE_PKI_DIR: /pki
       OLLINONE_DISK_RECOVERY_KEY_FILE: /run/ollinone/core/disk-recovery-key
       OLLINONE_SSH_KEY_FILE: /run/ollinone/ssh/authorized_keys
       OLLINONE_SSH_SETUP_WINDOW: ${OLLINONE_SSH_SETUP_WINDOW:-1h}
@@ -68,7 +67,6 @@ services:
     # The Hub owns the Docker engine: it alone starts App containers.
     group_add: ["${OLLINONE_DOCKER_GID:-999}"]
     volumes:
-      - pki:/pki
       - caddy-admin:/run/caddy-admin
       - postgres-socket:/run/postgresql
       - valkey-admin:/run/valkey-admin
@@ -149,22 +147,24 @@ services:
     image: ${OLLINONE_CADDY_IMAGE:-caddy:2.11.9-alpine}
     restart: unless-stopped
     # The boot config only opens the admin API on its socket.
-    # Everything else (routes, TLS, the Hub's CA) is pushed by the Hub.
+    # Everything else (its plain-HTTP servers and routes) is pushed by the
+    # Hub. Caddy ends HTTPS nowhere: Cloudflare's edge does (ADR 0012).
     # --resume reloads the last config the Hub pushed after a Caddy restart.
     command: ["caddy", "run", "--config", "/etc/ollinone/caddy-boot.json", "--resume"]
+    # Only the Core's own address is published, for first-run setup. The
+    # Tunnel's listener (8081) and the one inside the Core (8082) are not.
     ports:
-      - "${OLLINONE_HTTPS_PUBLISH:-443:443}"
       - "${OLLINONE_HTTP_PUBLISH:-80:80}"
     volumes:
       - ./caddy/boot.json:/etc/ollinone/caddy-boot.json:ro
-      - pki:/pki:ro
       - caddy-admin:/run/caddy-admin
       - caddy-data:/data
       - caddy-config:/config
     networks: [hub]
     healthcheck:
-      # Serving HTTPS: the admin API is only on a socket wget cannot reach.
-      test: ["CMD", "nc", "-z", "127.0.0.1", "443"]
+      # Serving inside the Core: the admin API is only on a socket wget
+      # cannot reach.
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8082"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -177,7 +177,6 @@ networks:
 volumes:
   core: {}
   ssh: {}
-  pki: {}
   caddy-admin: {}
   postgres-socket: {}
   postgres: {}

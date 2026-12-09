@@ -10,7 +10,6 @@ import (
 	"github.com/arthursyberg/OllinOne/internal/homenet"
 	"github.com/arthursyberg/OllinOne/internal/oidcprovider"
 	"github.com/arthursyberg/OllinOne/internal/router"
-	"github.com/arthursyberg/OllinOne/internal/trust"
 	"github.com/arthursyberg/OllinOne/internal/tunnel"
 )
 
@@ -75,7 +74,7 @@ func (s *server) setupStep(ctx context.Context) (string, tunnel.Status, error) {
 }
 
 // door is the door r reached the Hub by (router.DoorCore, DoorTunnel or
-// DoorHTTPS), as Caddy says; "" for a request that did not come through
+// DoorInternal), as Caddy says; "" for a request that did not come through
 // Caddy.
 func (s *server) door(r *http.Request) string {
 	if !homenet.FromProxy(r, s.Proxies) {
@@ -86,13 +85,11 @@ func (s *server) door(r *http.Request) string {
 
 // coreDoor serves only first-run setup at the Core's own address, and
 // nothing once setup is done: browsers are sent to the Hub's address
-// through the Tunnel then. The health endpoint and the guide to trusting
-// the Hub's certificate authority (until it goes) answer there always.
+// through the Tunnel then. The health endpoint answers there always.
 func (s *server) coreDoor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		always := p == Prefix+"/health" || p == trust.GuidePath || strings.HasPrefix(p, trust.GuidePath+"/")
-		if s.door(r) != router.DoorCore || always {
+		if s.door(r) != router.DoorCore || p == Prefix+"/health" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -116,6 +113,25 @@ func (s *server) coreDoor(next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// internalDoor serves only the OpenID Connect Provider, and the health
+// endpoint, inside the Core: Apps' servers reach the issuer there over
+// plain HTTP, and nothing else of the Hub. Its discovery document names
+// the endpoints Apps' servers call at that same address, and keeps the
+// one issuer, and the endpoints browsers open, at https://hub.<domain>.
+func (s *server) internalDoor(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		switch {
+		case s.door(r) != router.DoorInternal || p == Prefix+"/health":
+			next.ServeHTTP(w, r)
+		case s.OIDC != nil && strings.HasPrefix(p, oidcprovider.Path+"/"):
+			s.OIDC.ServeInternal(w, r)
+		default:
+			writeError(w, http.StatusNotFound, "not_found", "inside the Core the Hub serves only its OpenID Connect issuer")
+		}
 	})
 }
 

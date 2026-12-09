@@ -1,0 +1,49 @@
+import type { LucideIcon } from "lucide-react";
+import * as React from "react";
+
+import { Illustration } from "@/components/illustration";
+import { Wordmark } from "@/components/wordmark";
+
+/**
+ * FlowScreen is a full-screen step, such as sign-in: one question per
+ * screen, with a kicker, a big heading, a short lede and the main action at
+ * the bottom, laid out for a phone first.
+ */
+export function FlowScreen({
+  icon,
+  kicker,
+  title,
+  lede,
+  children,
+}: {
+  icon: LucideIcon;
+  kicker?: string;
+  title: string;
+  lede?: React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="flex min-h-dvh flex-col">
+      <header className="flex h-16 shrink-0 items-center justify-center px-4 print:hidden">
+        <Wordmark />
+      </header>
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-6 pb-8">
+        <Illustration icon={icon} className="mt-2 mb-5 print:hidden" />
+        {kicker && <p className="font-display text-[13px] font-extrabold tracking-wide text-link print:hidden">{kicker}</p>}
+        <h1 className="mt-1 mb-2 font-display text-[30px] leading-9 font-black tracking-tight print:hidden">{title}</h1>
+        {lede && <p className="mb-5 text-base leading-relaxed text-muted-foreground print:hidden">{lede}</p>}
+        {children}
+      </main>
+    </div>
+  );
+}
+
+/** Loading fills the screen while the Hub answers. */
+export function Loading({ label = "Loading…" }: { label?: string }) {
+  return (
+    <div className="flex min-h-[50dvh] items-center justify-center" role="status">
+      <span className="size-3 animate-pulse rounded-full bg-primary" aria-hidden="true" />
+      <span className="ml-3 text-muted-foreground">{label}</span>
+    </div>
+  );
+}

@@ -10,7 +10,7 @@ Integration branch: `claude/project-thread-2g8kmo` (local repo at /home/user/Oll
 - `cmd/hub/` – the Hub binary. `cmd/ollinone-package/` – the App Author checker CLI.
 - `pkg/apppackage/` – App Package manifest types + the pure checker (public: Community Source CI imports it).
 - `internal/<module>/` – one package per Hub module named in the spec (identity, oidcprovider, pairing, sources, lifecycle, provisioner, secrets, router, backup, remoteaccess, notices, updater, alerts), plus `internal/api/` (versioned HTTP JSON API under `/api/v1/`) and `internal/store/` (Hub's own PostgreSQL, migrations).
-- `web/` – TypeScript front end (keep it small; Vite + plain TS is fine). Built and embedded into the Hub binary.
+- `web/` – TypeScript front end: React, Tailwind and shadcn/ui since spec #55 (#63), built by Vite and embedded into the Hub binary, with fonts bundled (no external fetches). Screens not yet ported live in `web/src/legacy/` until #68.
 - `deploy/` – compose file / container definitions for the platform (Hub, PostgreSQL, Redis, Caddy, …). One command starts it.
 - `test/integration/` – Seam 1 tests, Go tests behind build tag `integration`, driving the Hub only through its HTTP API, OIDC endpoints and App routes.
 - `test/fixtures/` – fixture App Packages and fixture Source Git repos.

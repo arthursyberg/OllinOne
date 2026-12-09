@@ -239,6 +239,8 @@ export interface InstalledApp {
   url: string;
   // The App's phone app, connected by Pairing; null when it has none.
   sisterApp: SisterApp | null;
+  // The Hub's address for the App's icon; it answers 404 when there is none.
+  icon: string;
 }
 
 export interface Tunnel {

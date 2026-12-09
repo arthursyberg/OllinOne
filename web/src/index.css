@@ -1,0 +1,113 @@
+/* Fonts are bundled with the front end: the Hub fetches nothing from
+   another host. Inter for text, Nunito for headings and buttons. */
+@import "@fontsource-variable/inter";
+@import "@fontsource/nunito/800.css";
+@import "@fontsource/nunito/900.css";
+@import "tailwindcss";
+
+/* The warm consumer direction picked in #56: coral accent, cream
+   background, soft illustration shapes. Light and dark follow the system. */
+:root {
+  --background: #fff8f1;
+  --foreground: #2b1d16;
+  --card: #ffffff;
+  --card-foreground: #2b1d16;
+  --popover: #ffffff;
+  --popover-foreground: #2b1d16;
+  --primary: #c4402a;
+  --primary-foreground: #ffffff;
+  --secondary: #ffead9;
+  --secondary-foreground: #2b1d16;
+  --muted: #ffead9;
+  --muted-foreground: #6b564a;
+  --accent: #ffead9;
+  --accent-foreground: #2b1d16;
+  --destructive: #b3261e;
+  --destructive-foreground: #ffffff;
+  --border: #f1dccb;
+  --input: #f1dccb;
+  --ring: #c4402a;
+  --link: #b03a24;
+  --shape-a: #ffc2ad;
+  --shape-b: #ffd978;
+  --shape-c: #9fe3d6;
+  --shadow-color: rgb(80 40 20 / 0.16);
+  --radius: 1.25rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1d1512;
+    --foreground: #fbeee4;
+    --card: #2a201b;
+    --card-foreground: #fbeee4;
+    --popover: #2a201b;
+    --popover-foreground: #fbeee4;
+    --primary: #ff8a6b;
+    --primary-foreground: #2a120b;
+    --secondary: #3a2a22;
+    --secondary-foreground: #fbeee4;
+    --muted: #3a2a22;
+    --muted-foreground: #cdb6a8;
+    --accent: #3a2a22;
+    --accent-foreground: #fbeee4;
+    --destructive: #ff8f84;
+    --destructive-foreground: #2a0d0a;
+    --border: #46352c;
+    --input: #46352c;
+    --ring: #ff8a6b;
+    --link: #ff9e84;
+    --shape-a: #7a3b2c;
+    --shape-b: #8a6a24;
+    --shape-c: #1f6b62;
+    --shadow-color: rgb(0 0 0 / 0.4);
+  }
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Nunito", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-link: var(--link);
+  --color-shape-a: var(--shape-a);
+  --color-shape-b: var(--shape-b);
+  --color-shape-c: var(--shape-c);
+  --radius-sm: calc(var(--radius) - 0.75rem);
+  --radius-md: calc(var(--radius) - 0.5rem);
+  --radius-lg: calc(var(--radius) - 0.25rem);
+  --radius-xl: var(--radius);
+  --radius-2xl: calc(var(--radius) + 0.25rem);
+  --shadow-soft: 0 8px 24px var(--shadow-color);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    color-scheme: light dark;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    min-height: 100dvh;
+  }
+}

@@ -58,9 +58,12 @@ minisign -G -p minisign.pub -s ~/.minisign/ollinone.key
    minisign -V -p minisign.pub -m release.json   # check before uploading
    ```
 
-4. Upload the signature and publish:
+4. Upload the signature and publish. Cores fetch it as `release.json.minisig`;
+   minisign 2 names it `release.json.minisig2`, so copy it to that name
+   first (the updater verifies both minisign 1 and 2 signatures):
 
    ```sh
+   [ -f release.json.minisig ] || cp release.json.minisig2 release.json.minisig
    gh release upload v1.2.0 release.json.minisig
    gh release edit v1.2.0 --draft=false --latest
    ```

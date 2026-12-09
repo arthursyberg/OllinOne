@@ -60,9 +60,7 @@ jobs:
           cat release.json
       - name: Build the installer image for this Release
         run: |
-          mkdir platform
-          cp deploy/compose.yaml platform/
-          cp -r deploy/caddy platform/
+          cp -r deploy platform
           jq -r '"# The running OllinOne Release, written by the Release workflow.",
             "OLLINONE_RELEASE=\(.release)",
             (.images | to_entries | sort_by(.key)[] | "OLLINONE_\(.key | ascii_upcase)_IMAGE=\(.value)")' \

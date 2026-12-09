@@ -108,15 +108,19 @@ func (s *server) getSetup(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	door := s.door(r)
 	out := map[string]any{
 		"step":        step,
 		"open":        step != stepDone,
-		"door":        s.door(r),
+		"door":        door,
 		"homeNetwork": s.Home.FromHome(r, s.Proxies),
-		"claimed":     claimed && s.door(r) == router.DoorTunnel,
+		"claimed":     claimed && door == router.DoorTunnel,
 		"connected":   st.Connected,
 	}
-	if st.Domain != "" {
+	// Outside the home network the Core's address tells nothing of the
+	// Tunnel being set up.
+	private := door == router.DoorCore && !s.Home.FromHome(r, s.Proxies)
+	if st.Domain != "" && !private {
 		out["domain"] = st.Domain
 		out["hubUrl"] = tunnel.HubURL(st.Domain)
 		out["routes"] = tunnelRoutes(st.Domain)

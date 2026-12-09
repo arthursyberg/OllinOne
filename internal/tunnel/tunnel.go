@@ -126,12 +126,18 @@ func New(cfg Config) *Service {
 	return &Service{cfg: cfg}
 }
 
-// sealLabel seals the token, as it did when the Tunnel was Remote Access.
+// sealLabel seals the token. It keeps the label tokens were sealed under
+// before the Tunnel had its name, so saved tokens still open.
 const sealLabel = "remote-access"
 
 type saved struct {
 	domain, tunnelID, token string
 	verified                bool
+}
+
+// status is v as Status, with whether cloudflared is connected now.
+func (v saved) status(connected bool) Status {
+	return Status{Token: true, Domain: v.domain, TunnelID: v.tunnelID, Verified: v.verified, Connected: connected}
 }
 
 func (s *Service) load(ctx context.Context) (saved, bool, error) {
@@ -171,13 +177,17 @@ func (s *Service) Domain(ctx context.Context) (string, error) {
 }
 
 // Resume makes sure cloudflared runs at Hub start once a token is saved
-// (Docker normally keeps it running across restarts).
+// (Docker normally keeps it running across restarts), and that it does
+// not before: a Hub stopped while checking a pasted token saved nothing.
 func (s *Service) Resume(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok, err := s.load(ctx)
-	if err != nil || !ok {
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return s.cfg.Connector.Stop(ctx)
 	}
 	running, err := s.cfg.Connector.Running(ctx)
 	if err != nil || running {
@@ -192,8 +202,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	if err != nil || !ok {
 		return Status{}, err
 	}
-	return Status{Token: true, Domain: v.domain, TunnelID: v.tunnelID, Verified: v.verified,
-		Connected: s.cfg.Connector.Ready(ctx)}, nil
+	return v.status(s.cfg.Connector.Ready(ctx)), nil
 }
 
 // Connect is setup's first step: it runs cloudflared with the token the
@@ -228,7 +237,7 @@ func (s *Service) Connect(ctx context.Context, pastedToken string) (Status, erro
 	if err := s.save(ctx, next); err != nil {
 		return Status{}, err
 	}
-	return Status{Token: true, Domain: next.domain, TunnelID: next.tunnelID, Connected: true}, nil
+	return next.status(true), nil
 }
 
 // SetDomain is setup's second step: it tidies and checks the domain the
@@ -257,7 +266,7 @@ func (s *Service) SetDomain(ctx context.Context, typed string) (Status, error) {
 	if err := s.cfg.Apply(ctx, v.domain); err != nil {
 		return Status{}, fmt.Errorf("tunnel: the domain is saved, but not every address could be changed (the Hub tries again when it restarts): %w", err)
 	}
-	return Status{Token: true, Domain: v.domain, TunnelID: v.tunnelID, Connected: s.cfg.Connector.Ready(ctx)}, nil
+	return v.status(s.cfg.Connector.Ready(ctx)), nil
 }
 
 // NewSetupToken returns a new one-time setup token, replacing any earlier

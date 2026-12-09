@@ -137,8 +137,7 @@ func (s *server) atCoreFromHome(next http.HandlerFunc) http.HandlerFunc {
 // first Admin or start a Hub Restore.
 func (s *server) claimedOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.door(r) != router.DoorTunnel {
-			writeError(w, http.StatusForbidden, "not_through_tunnel", "this step of setup is only at the Hub's address, through the Tunnel")
+		if !s.throughTunnel(w, r) {
 			return
 		}
 		ok, err := s.claimed(r)
@@ -153,6 +152,16 @@ func (s *server) claimedOnly(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// throughTunnel refuses, and reports false for, a request that did not
+// come through the Tunnel: the steps of setup at https://hub.<domain>.
+func (s *server) throughTunnel(w http.ResponseWriter, r *http.Request) bool {
+	if s.door(r) != router.DoorTunnel {
+		writeError(w, http.StatusForbidden, "not_through_tunnel", "this step of setup is only at the Hub's address, through the Tunnel")
+		return false
+	}
+	return true
 }
 
 // claimed reports whether r carries the setup claim.
@@ -207,8 +216,7 @@ func (s *server) setupLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) claimSetup(w http.ResponseWriter, r *http.Request) {
-	if s.door(r) != router.DoorTunnel {
-		writeError(w, http.StatusForbidden, "not_through_tunnel", "the setup link only works at the Hub's address, through the Tunnel")
+	if !s.throughTunnel(w, r) {
 		return
 	}
 	var in struct {

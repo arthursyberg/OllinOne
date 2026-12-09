@@ -247,7 +247,7 @@ func (r *Router) caddyConfig(tunnelHub string, apps []AppRoute) obj {
 func (r *Router) plainRoutes() []obj {
 	guide := obj{"host": r.cfg.HubHosts, "path": []string{trust.GuidePath, trust.GuidePath + "/*"}}
 	core := hubRoute("core", nil, r.cfg.HubUpstream, DoorCore)
-	return []obj{proxyRoute("trust-guide", guide, r.cfg.HubUpstream), core}
+	return []obj{hubRoute("trust-guide", guide, r.cfg.HubUpstream, DoorCore), core}
 }
 
 // markTunnel makes sure every request on the tunnel's server carries

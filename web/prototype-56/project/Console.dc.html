@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>B · Homelab console</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; font-family: Inter, system-ui, sans-serif; background: {{t.bg}}; color: {{t.text}}; display: flex; flex-direction: column">
+
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 40px; padding: 0 16px; border-bottom: 1px solid {{t.line}}; font: 500 12px 'JetBrains Mono', ui-monospace, monospace; flex-shrink: 0">
+<span style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; background: {{t.accent}}"></span>ollinone</span>
+<span style="color: {{t.sub}}">{{where}}</span>
+<span style="color: {{tunnel.color}}">tunnel {{tunnel.label}}</span>
+</div>
+
+<sc-if value="{{inSetup}}" hint-placeholder-val="{{ true }}">
+<div style="flex: 1; overflow-y: auto; padding: 20px 16px 32px">
+<div style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: {{t.accent}}; letter-spacing: 0.04em">FIRST-RUN SETUP · {{progress}}</div>
+<h1 style="margin: 6px 0 20px; font-size: 26px; line-height: 32px; font-weight: 700; letter-spacing: -0.02em">Bring your Hub online</h1>
+
+<div style="display: flex; flex-direction: column; border: 1px solid {{t.line}}">
+<sc-for list="{{done}}" as="st" hint-placeholder-count="2">
+<button onClick="{{st.open}}" style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 14px; border: 0; border-bottom: 1px solid {{t.line}}; background: {{t.panel}}; color: {{t.text}}; font: inherit; text-align: left; cursor: pointer">
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: {{t.accent}}; width: 28px">✓</span>
+<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600">{{st.name}}</span><span style="font: 12px 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}">{{st.summary}}</span></span>
+<span style="font: 12px 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}">edit</span>
+</button>
+</sc-for>
+
+<div style="background: {{t.panel}}; border-left: 3px solid {{t.accent}}; padding: 16px 14px 18px; border-bottom: 1px solid {{t.line}}">
+<div style="display: flex; align-items: baseline; gap: 12px">
+<span style="font: 700 12px 'JetBrains Mono', ui-monospace, monospace; color: {{t.accent}}; width: 28px">{{cur.num}}</span>
+<div style="flex: 1"><div style="font-size: 18px; font-weight: 700">{{cur.name}}</div><div style="font-size: 14px; line-height: 20px; color: {{t.sub}}; margin-top: 4px">{{cur.help}}</div></div>
+</div>
+<div style="margin-top: 14px; display: flex; flex-direction: column; gap: 10px">
+
+<sc-if value="{{is.token}}" hint-placeholder-val="{{ true }}">
+<label for="b-token" style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}">TUNNEL TOKEN</label>
+<textarea id="b-token" rows="4" placeholder="cloudflared service install eyJhIjoi…" style="width: 100%; box-sizing: border-box; border: 1px solid {{t.line}}; background: {{t.bg}}; color: {{t.text}}; padding: 10px; font: 13px/1.5 'JetBrains Mono', ui-monospace, monospace; resize: none; border-radius: 0"></textarea>
+</sc-if>
+
+<sc-if value="{{is.tokenFail}}" hint-placeholder-val="{{ false }}">
+<div style="font-size: 14px; font-weight: 600; color: {{t.err}}">Connector failed. Nothing was saved.</div>
+<div style="background: {{t.term}}; color: {{t.termText}}; padding: 10px; font: 11.5px/1.55 'JetBrains Mono', ui-monospace, monospace; overflow-wrap: anywhere">
+<sc-for list="{{logs}}" as="l" hint-placeholder-count="3"><div style="color: {{l.color}}">{{l.text}}</div></sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{is.domain}}" hint-placeholder-val="{{ false }}">
+<label for="b-domain" style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}">DOMAIN</label>
+<input id="b-domain" value="example.com" style="min-height: 44px; box-sizing: border-box; border: 1px solid {{t.line}}; background: {{t.bg}}; color: {{t.text}}; padding: 0 10px; font: 15px 'JetBrains Mono', ui-monospace, monospace; border-radius: 0">
+<div style="font: 12px/1.6 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}">hub  → hub.example.com<br>apps → &lt;name&gt;.example.com</div>
+</sc-if>
+
+<sc-if value="{{is.routes}}" hint-placeholder-val="{{ false }}">
+<div style="border: 1px solid {{t.line}}">
+<sc-for list="{{routes}}" as="r" hint-placeholder-count="2">
+<div style="display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 0 0 10px; border-top: {{r.border}}; font: 13px 'JetBrains Mono', ui-monospace, monospace">
+<span style="flex: 1">{{r.host}} <span style="color: {{t.sub}}">→</span> caddy:8081</span>
+<button style="min-width: 56px; height: 44px; border: 0; border-left: 1px solid {{t.line}}; background: none; color: {{t.accent}}; font: inherit; cursor: pointer">copy</button>
+</div>
+</sc-for>
+</div>
+<div style="font-size: 13px; line-height: 19px; color: {{t.sub}}">Service type HTTP, URL http://caddy:8081 for both. No DNS record for * appeared? Add a proxied CNAME * → &lt;tunnel id&gt;.cfargotunnel.com.</div>
+</sc-if>
+
+<sc-if value="{{is.verify}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; align-items: center; gap: 10px; font: 13px 'JetBrains Mono', ui-monospace, monospace; color: {{t.warn}}"><span style="width: 8px; height: 8px; background: {{t.warn}}"></span>waiting for a request through the tunnel</div>
+<div style="font: 12px 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}">one-time link · expires in 09:41</div>
+</sc-if>
+
+<sc-if value="{{is.admin}}" hint-placeholder-val="{{ false }}">
+<sc-for list="{{fields}}" as="f" hint-placeholder-count="3">
+<label for="{{f.id}}" style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}">{{f.label}}</label>
+<input id="{{f.id}}" type="{{f.type}}" placeholder="{{f.ph}}" style="min-height: 44px; box-sizing: border-box; border: 1px solid {{t.line}}; background: {{t.bg}}; color: {{t.text}}; padding: 0 10px; font: 15px Inter, system-ui, sans-serif; border-radius: 0">
+</sc-for>
+<a href="#" style="font-size: 14px; color: {{t.accent}}; min-height: 32px; display: flex; align-items: center">Restore a Hub from a backup instead →</a>
+</sc-if>
+
+<sc-if value="{{is.kit}}" hint-placeholder-val="{{ false }}">
+<div style="background: {{t.bg}}; border: 1px dashed {{t.sub}}; padding: 12px; display: flex; flex-direction: column; gap: 10px">
+<sc-for list="{{kit}}" as="k" hint-placeholder-count="3">
+<div><div style="font: 500 11px 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}; letter-spacing: 0.04em">{{k.label}}</div><div style="font: 14px 'JetBrains Mono', ui-monospace, monospace; overflow-wrap: anywhere">{{k.value}}</div></div>
+</sc-for>
+</div>
+<button style="min-height: 44px; border: 1px solid {{t.line}}; background: none; color: {{t.text}}; font: 500 13px 'JetBrains Mono', ui-monospace, monospace; cursor: pointer">↓ recovery-kit.pdf</button>
+<label style="display: flex; gap: 10px; align-items: center; min-height: 44px; font-size: 14px"><input type="checkbox" style="width: 18px; height: 18px; accent-color: {{t.accent}}">Saved outside the Hub</label>
+</sc-if>
+
+<sc-if value="{{is.ssh}}" hint-placeholder-val="{{ false }}">
+<label for="b-ssh" style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}">PUBLIC KEY · OPTIONAL</label>
+<textarea id="b-ssh" rows="3" placeholder="ssh-ed25519 AAAAC3Nza… you@laptop" style="width: 100%; box-sizing: border-box; border: 1px solid {{t.line}}; background: {{t.bg}}; color: {{t.text}}; padding: 10px; font: 13px/1.5 'JetBrains Mono', ui-monospace, monospace; resize: none; border-radius: 0"></textarea>
+<div style="font: 12px/1.6 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}">sshd: home network only · password login off</div>
+</sc-if>
+
+<div style="display: flex; gap: 8px; margin-top: 4px">
+<button onClick="{{cur.go}}" style="flex: 1; min-height: 48px; border: 0; background: {{t.accent}}; color: {{t.onAccent}}; font: 700 14px 'JetBrains Mono', ui-monospace, monospace; letter-spacing: 0.04em; cursor: pointer">{{cur.action}}</button>
+<sc-if value="{{cur.canSkip}}" hint-placeholder-val="{{ false }}">
+<button onClick="{{cur.skip}}" style="min-width: 88px; min-height: 48px; border: 1px solid {{t.line}}; background: none; color: {{t.text}}; font: 500 14px 'JetBrains Mono', ui-monospace, monospace; cursor: pointer">SKIP</button>
+</sc-if>
+</div>
+</div>
+</div>
+
+<sc-for list="{{pending}}" as="st" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; border-bottom: 1px solid {{t.line}}; color: {{t.sub}}">
+<span style="font: 500 12px 'JetBrains Mono', ui-monospace, monospace; width: 28px">{{st.num}}</span>
+<span style="font-size: 15px">{{st.name}}</span>
+</div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{inHome}}" hint-placeholder-val="{{ false }}">
+<div style="flex: 1; overflow-y: auto; padding: 16px 16px 24px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; border: 1px solid {{t.line}}; background: {{t.panel}}">
+<span style="font: 700 13px 'JetBrains Mono', ui-monospace, monospace; color: {{t.accent}}" aria-hidden="true">/</span>
+<label for="b-search" style="position: absolute; left: -9999px">Search Apps</label>
+<input id="b-search" placeholder="open an app…" style="flex: 1; border: 0; background: none; color: {{t.text}}; font: 15px 'JetBrains Mono', ui-monospace, monospace; outline: none; min-height: 44px">
+<span style="font: 11px 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}; border: 1px solid {{t.line}}; padding: 2px 6px">⌘K</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: baseline">
+<h1 style="margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em">Apps</h1>
+<span style="font: 12px 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}">{{appCount}}</span>
+</div>
+
+<sc-if value="{{hasApps}}" hint-placeholder-val="{{ true }}">
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: {{t.line}}; border: 1px solid {{t.line}}">
+<sc-for list="{{apps}}" as="app" hint-placeholder-count="8">
+<a href="#" style="display: flex; flex-direction: column; gap: 14px; padding: 14px; background: {{t.panel}}; color: {{t.text}}; text-decoration: none; min-height: 96px; box-sizing: border-box">
+<span style="display: flex; justify-content: space-between; align-items: flex-start">
+<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="{{t.accent}}" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="{{app.d}}"></path></svg>
+<span style="font: 10px 'JetBrains Mono', ui-monospace, monospace; color: {{app.stateColor}}">● {{app.state}}</span>
+</span>
+<span><span style="display: block; font-size: 15px; font-weight: 600">{{app.name}}</span><span style="display: block; font: 11px 'JetBrains Mono', ui-monospace, monospace; color: {{t.sub}}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{app.host}}</span></span>
+</a>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{noApps}}" hint-placeholder-val="{{ false }}">
+<div style="border: 1px dashed {{t.sub}}; padding: 28px 18px; display: flex; flex-direction: column; gap: 10px; font: 13px/1.6 'JetBrains Mono', ui-monospace, monospace">
+<div style="color: {{t.sub}}">$ ls apps/</div>
+<div style="color: {{t.sub}}">(empty)</div>
+<div style="font: 600 17px Inter, system-ui, sans-serif; color: {{t.text}}; margin-top: 6px">Nothing installed yet</div>
+<div style="font: 14px/20px Inter, system-ui, sans-serif; color: {{t.sub}}">Install Apps from the Shop. Everyone you allow will see them here.</div>
+<button style="align-self: flex-start; min-height: 44px; padding: 0 16px; border: 0; background: {{t.accent}}; color: {{t.onAccent}}; font: 700 13px 'JetBrains Mono', ui-monospace, monospace; cursor: pointer; margin-top: 4px">OPEN SHOP →</button>
+</div>
+</sc-if>
+</div>
+
+<div style="display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0 8px 0 16px; border-top: 1px solid {{t.line}}; font: 12px 'JetBrains Mono', ui-monospace, monospace; flex-shrink: 0">
+<span style="color: {{t.sub}}">maya · admin</span>
+<button style="min-height: 44px; padding: 0 10px; border: 0; background: none; color: {{t.warn}}; font: inherit; cursor: pointer">▲ 1 alert</button>
+<button style="min-height: 44px; padding: 0 10px; border: 0; background: none; color: {{t.text}}; font: inherit; cursor: pointer">settings →</button>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["system","light","dark"],"default":"system"},"screen":{"editor":"enum","options":["token","tokenFail","domain","routes","verify","admin","kit","ssh","home","empty"],"default":"token"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { screen: props.screen || 'token', sysDark: false }; }
+  componentDidMount() {
+    if (!window.matchMedia) return;
+    this.mq = window.matchMedia('(prefers-color-scheme: dark)');
+    this.onMq = () => this.setState({ sysDark: this.mq.matches });
+    this.onMq();
+    this.mq.addEventListener('change', this.onMq);
+  }
+  componentWillUnmount() { if (this.mq) this.mq.removeEventListener('change', this.onMq); }
+  componentDidUpdate(prev) { if (prev.screen !== this.props.screen && this.props.screen) this.setState({ screen: this.props.screen }); }
+  renderVals() {
+    const theme = this.props.theme || 'system';
+    const dark = theme === 'dark' || (theme === 'system' && this.state.sysDark);
+    const t = dark
+      ? { bg: '#0b0d0c', panel: '#121614', line: '#26302a', text: '#e6ede8', sub: '#93a399', accent: '#b6f04a', onAccent: '#0b0d0c', warn: '#ffb454', err: '#ff7b72', term: '#050606', termText: '#c9d4cc' }
+      : { bg: '#eef0ea', panel: '#ffffff', line: '#d3d9d1', text: '#121614', sub: '#4d5a52', accent: '#3d6b00', onAccent: '#ffffff', warn: '#8a5300', err: '#b3261e', term: '#121614', termText: '#d7e0da' };
+    const s = this.state.screen;
+    const go = (to) => () => this.setState({ screen: to });
+    const steps = [
+      { key: 'token', name: 'Tunnel token', summary: 'connected · tunnel 6f2c1d0e', help: 'Paste the install command from Cloudflare › Networking › Tunnels. The Hub runs the connector and saves nothing until it connects.', action: 'CONNECT ↵' },
+      { key: 'domain', name: 'Domain', summary: 'example.com', help: 'A domain on your Cloudflare account. Tidied and checked as you type.', action: 'SAVE DOMAIN ↵' },
+      { key: 'routes', name: 'Cloudflare routes', summary: 'hub.* and *.example.com', help: 'Add one published application per name in your tunnel’s Routes.', action: 'ROUTES ADDED ↵' },
+      { key: 'verify', name: 'Reach hub.example.com', summary: 'verified through the tunnel', help: 'Opens your Hub through the Tunnel with a one-time link. Setup continues there and this address closes.', action: 'OPEN HUB.EXAMPLE.COM ↗' },
+      { key: 'admin', name: 'First Admin', summary: 'maya', help: 'The account that runs this Hub.', action: 'CREATE ADMIN ↵' },
+      { key: 'kit', name: 'Recovery Kit', summary: 'saved', help: 'Keep it outside the Hub: it gets you back in when nothing else does.', action: 'CONTINUE ↵' },
+      { key: 'ssh', name: 'SSH key', summary: 'skipped', help: 'For repairs from your home network. You can set it later in Settings.', action: 'ADD KEY ↵' },
+    ];
+    const keyIdx = { token: 0, tokenFail: 0, domain: 1, routes: 2, verify: 3, admin: 4, kit: 5, ssh: 6 };
+    const inSetup = s in keyIdx;
+    const idx = inSetup ? keyIdx[s] : 7;
+    const nextOf = { token: 'domain', tokenFail: 'token', domain: 'routes', routes: 'verify', verify: 'admin', admin: 'kit', kit: 'ssh', ssh: 'home' };
+    const num = (i) => String(i + 1).padStart(2, '0');
+    const step = steps[Math.min(idx, 6)];
+    const atCore = idx <= 3;
+    const sep = '1px solid ' + t.line;
+    const apps = [
+      ['Help Wiki', 'help', 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5'],
+      ['Notes', 'notes', 'M6 3h9l5 5v13H6zM14 3v6h6M9 13h8M9 17h6'],
+      ['Photos', 'photos', 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6'],
+      ['Files', 'files', 'M3 6h6l2 2h10v11H3z'],
+      ['Recipes', 'recipes', 'M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 10h20M9 6c0-2 2-2 2-4M14 6c0-2 2-2 2-4'],
+      ['Budget', 'budget', 'M3 7h16a2 2 0 0 1 2 2v9H3zM3 7l12-4v4M16 13h2'],
+      ['Calendar', 'calendar', 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4'],
+      ['Music', 'music', 'M9 18V5l11-2v13M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zM20 16a3 3 0 1 1-3-3 3 3 0 0 1 3 3z'],
+    ].map(([name, h, d]) => ({ name, d, host: h + '.example.com', state: h === 'photos' ? 'updating' : 'running', stateColor: h === 'photos' ? t.warn : t.accent }));
+    const tunnelUp = idx >= 4;
+    return {
+      t,
+      where: atCore ? '192.168.1.40 · lan' : 'hub.example.com',
+      tunnel: { label: tunnelUp ? '● up' : s === 'tokenFail' ? '✕ failed' : '○ down', color: tunnelUp ? t.accent : s === 'tokenFail' ? t.err : t.sub },
+      inSetup, inHome: !inSetup,
+      progress: num(Math.min(idx, 6)) + ' / 07',
+      done: steps.slice(0, Math.min(idx, 7)).map((x, i) => ({ ...x, open: go(i <= 3 && idx > 3 ? s : x.key) })),
+      pending: steps.slice(idx + 1).map((x, i) => ({ ...x, num: num(idx + 1 + i) })),
+      cur: { num: num(Math.min(idx, 6)), name: step.name, help: step.help, action: s === 'tokenFail' ? 'TRY AGAIN ↵' : step.action, go: go(nextOf[s]), canSkip: s === 'ssh', skip: go('home') },
+      is: { token: s === 'token', tokenFail: s === 'tokenFail', domain: s === 'domain', routes: s === 'routes', verify: s === 'verify', admin: s === 'admin', kit: s === 'kit', ssh: s === 'ssh' },
+      logs: [
+        { text: '10:42:01 INF Starting tunnel tunnelID=6f2c1d0e', color: t.termText },
+        { text: '10:42:02 ERR Register tunnel error from server side error="Unauthorized: Invalid tunnel secret" connIndex=0', color: dark ? '#ff7b72' : '#ff9a92' },
+        { text: '10:42:02 INF Retrying connection in up to 2s connIndex=0', color: t.termText },
+      ],
+      routes: [{ host: 'hub.example.com', border: '0' }, { host: '*.example.com', border: sep }],
+      fields: [
+        { id: 'b-user', label: 'USERNAME', type: 'text', ph: 'maya' },
+        { id: 'b-pass', label: 'PASSWORD · 12+ CHARS', type: 'password', ph: '' },
+        { id: 'b-pass2', label: 'CONFIRM', type: 'password', ph: '' },
+      ],
+      kit: [
+        { label: 'RECOVERY CODE · ADMIN + TUNNEL REPAIR', value: 'K7QD-2MXP-94VA-TRE3' },
+        { label: 'BACKUP ENCRYPTION KEY', value: 'age1qy8…f3k2' },
+        { label: 'DISK RECOVERY KEY', value: '402918-117325-660041-…' },
+      ],
+      hasApps: s === 'home', noApps: s === 'empty',
+      appCount: s === 'home' ? '8 installed' : '0 installed',
+      apps,
+    };
+  }
+}
+</script>
+</body>
+</html>

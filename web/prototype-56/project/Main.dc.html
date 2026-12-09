@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A · Calm minimal</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; overflow-y: auto; font-family: Inter, system-ui, sans-serif; background: {{t.bg}}; color: {{t.text}}; display: flex; flex-direction: column">
+
+<div style="display: flex; align-items: center; justify-content: space-between; height: 52px; padding: 0 8px; flex-shrink: 0">
+<sc-if value="{{nav.canBack}}" hint-placeholder-val="{{ true }}">
+<button onClick="{{nav.back}}" style="min-width: 72px; height: 44px; border: 0; background: none; color: {{t.accent}}; font: inherit; font-size: 17px; text-align: left; padding: 0 8px; cursor: pointer">‹ Back</button>
+</sc-if>
+<sc-if value="{{nav.noBack}}" hint-placeholder-val="{{ false }}"><span style="min-width: 72px"></span></sc-if>
+<span style="font-size: 13px; font-weight: 600; color: {{t.sub}}">{{nav.caption}}</span>
+<sc-if value="{{nav.hasPrimary}}" hint-placeholder-val="{{ true }}">
+<button onClick="{{nav.primary}}" style="min-width: 72px; height: 44px; border: 0; background: none; color: {{t.accent}}; font: inherit; font-size: 17px; font-weight: 600; text-align: right; padding: 0 8px; cursor: pointer">{{nav.primaryLabel}}</button>
+</sc-if>
+<sc-if value="{{nav.noRight}}" hint-placeholder-val="{{ false }}"><span style="min-width: 72px"></span></sc-if>
+<sc-if value="{{nav.gear}}" hint-placeholder-val="{{ false }}">
+<button aria-label="Settings, 1 Alert" style="position: relative; width: 72px; height: 44px; border: 0; background: none; color: {{t.accent}}; cursor: pointer; display: flex; justify-content: flex-end; align-items: center; padding: 0 12px">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg>
+<span style="position: absolute; top: 8px; right: 8px; min-width: 16px; height: 16px; border-radius: 8px; background: {{t.danger}}; color: #ffffff; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center">1</span>
+</button>
+</sc-if>
+</div>
+
+<div style="padding: 0 20px 4px">
+<h1 style="margin: 0; font-size: 32px; line-height: 38px; font-weight: 700; letter-spacing: -0.02em">{{title}}</h1>
+<p style="margin: 4px 0 0; font-size: 13px; color: {{t.sub}}">{{address}}</p>
+</div>
+
+<div style="padding: 20px 16px 40px; display: flex; flex-direction: column; gap: 8px">
+
+<sc-if value="{{is.token}}" hint-placeholder-val="{{ true }}">
+<div style="background: {{t.card}}; border-radius: 12px; padding: 12px 16px">
+<label for="a-token" style="display: block; font-size: 13px; color: {{t.sub}}; margin-bottom: 6px">Tunnel token</label>
+<textarea id="a-token" rows="4" placeholder="eyJhIjoiN2Y0…" style="width: 100%; box-sizing: border-box; border: 0; background: none; color: {{t.text}}; font: 15px/1.4 ui-monospace, Menlo, monospace; resize: none; outline: none"></textarea>
+</div>
+<p style="margin: 0 16px 16px; font-size: 13px; line-height: 18px; color: {{t.sub}}">In the Cloudflare dashboard, open Networking › Tunnels, create a tunnel and copy its install command. Paste it here: the Hub runs the connector itself and saves nothing until it connects.</p>
+<div style="background: {{t.card}}; border-radius: 12px">
+<a href="#" style="display: flex; justify-content: space-between; align-items: center; min-height: 44px; padding: 0 16px; color: {{t.accent}}; text-decoration: none; font-size: 17px">Show me how<span style="color: {{t.sub}}">›</span></a>
+</div>
+</sc-if>
+
+<sc-if value="{{is.tokenFail}}" hint-placeholder-val="{{ false }}">
+<div style="background: {{t.card}}; border-radius: 12px; padding: 14px 16px; display: flex; gap: 12px; align-items: flex-start">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{{t.danger}}" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 7v6M12 17h.01"></path></svg>
+<div><div style="font-size: 17px; font-weight: 600">The connector didn't reach Cloudflare</div><div style="font-size: 15px; color: {{t.sub}}; margin-top: 2px">Nothing was saved. Check that you copied the whole token.</div></div>
+</div>
+<p style="margin: 16px 16px 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.02em; color: {{t.sub}}">Last lines from the connector</p>
+<div style="background: {{t.card}}; border-radius: 12px; padding: 12px 16px; font: 12px/1.5 ui-monospace, Menlo, monospace; color: {{t.sub}}; overflow-wrap: anywhere">
+<sc-for list="{{logs}}" as="l" hint-placeholder-count="3"><div>{{l}}</div></sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{is.domain}}" hint-placeholder-val="{{ false }}">
+<div style="background: {{t.card}}; border-radius: 12px; padding: 0 16px; display: flex; align-items: center; min-height: 48px; gap: 12px">
+<label for="a-domain" style="font-size: 17px; width: 70px">Domain</label>
+<input id="a-domain" value="example.com" style="flex: 1; border: 0; background: none; color: {{t.text}}; font: inherit; font-size: 17px; outline: none; min-height: 44px">
+</div>
+<p style="margin: 0 16px 16px; font-size: 13px; line-height: 18px; color: {{t.sub}}">A domain of your own, on your Cloudflare account. Your Hub will be at hub.example.com and each App at its own name, like notes.example.com.</p>
+</sc-if>
+
+<sc-if value="{{is.routes}}" hint-placeholder-val="{{ false }}">
+<p style="margin: 0 16px 6px; font-size: 13px; line-height: 18px; color: {{t.sub}}">In your tunnel's Routes, add a published application for each name, both pointing at the same service URL.</p>
+<div style="background: {{t.card}}; border-radius: 12px">
+<sc-for list="{{routes}}" as="r" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; justify-content: space-between; min-height: 56px; padding: 0 16px; border-top: {{r.border}}">
+<div><div style="font-size: 13px; color: {{t.sub}}">{{r.label}}</div><div style="font: 16px ui-monospace, Menlo, monospace">{{r.value}}</div></div>
+<button style="height: 44px; border: 0; background: none; color: {{t.accent}}; font: inherit; font-size: 15px; cursor: pointer">Copy</button>
+</div>
+</sc-for>
+</div>
+<p style="margin: 0 16px; font-size: 13px; line-height: 18px; color: {{t.sub}}">If Cloudflare doesn't add a DNS record for *.example.com itself, add a proxied CNAME named * pointing at your tunnel.</p>
+</sc-if>
+
+<sc-if value="{{is.verify}}" hint-placeholder-val="{{ false }}">
+<div style="background: {{t.card}}; border-radius: 12px; padding: 16px; display: flex; gap: 12px; align-items: center">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{{t.sub}}" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg>
+<div style="font-size: 15px">Waiting for your Hub to be reached through the Tunnel…</div>
+</div>
+<p style="margin: 0 16px 16px; font-size: 13px; line-height: 18px; color: {{t.sub}}">Open hub.example.com on this device to finish setup there. The link works once, for 10 minutes. After that, this address stops serving setup.</p>
+<button onClick="{{next}}" style="min-height: 50px; border: 0; border-radius: 12px; background: {{t.accent}}; color: #ffffff; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer">Open hub.example.com</button>
+</sc-if>
+
+<sc-if value="{{is.admin}}" hint-placeholder-val="{{ false }}">
+<p style="margin: 0 16px 6px; font-size: 13px; color: {{t.sub}}">Your Tunnel works. Now make the first Admin.</p>
+<div style="background: {{t.card}}; border-radius: 12px">
+<sc-for list="{{fields}}" as="f" hint-placeholder-count="4">
+<div style="display: flex; align-items: center; min-height: 48px; padding: 0 16px; gap: 12px; border-top: {{f.border}}">
+<label for="{{f.id}}" style="font-size: 17px; width: 96px; flex-shrink: 0">{{f.label}}</label>
+<input id="{{f.id}}" type="{{f.type}}" placeholder="{{f.ph}}" style="flex: 1; min-width: 0; border: 0; background: none; color: {{t.text}}; font: inherit; font-size: 17px; outline: none; min-height: 44px">
+</div>
+</sc-for>
+</div>
+<p style="margin: 0 16px 16px; font-size: 13px; color: {{t.sub}}">At least 12 characters.</p>
+<div style="background: {{t.card}}; border-radius: 12px">
+<a href="#" style="display: flex; justify-content: space-between; align-items: center; min-height: 44px; padding: 0 16px; color: {{t.accent}}; text-decoration: none; font-size: 17px">Restore a Hub from a backup instead<span style="color: {{t.sub}}">›</span></a>
+</div>
+</sc-if>
+
+<sc-if value="{{is.kit}}" hint-placeholder-val="{{ false }}">
+<p style="margin: 0 16px 6px; font-size: 13px; line-height: 18px; color: {{t.sub}}">Print it or save it somewhere outside the Hub. It's the only way back in if you lose your password or your Tunnel.</p>
+<div style="background: {{t.card}}; border-radius: 12px">
+<sc-for list="{{kit}}" as="k" hint-placeholder-count="3">
+<div style="padding: 12px 16px; border-top: {{k.border}}">
+<div style="font-size: 13px; color: {{t.sub}}">{{k.label}}</div>
+<div style="font: 15px ui-monospace, Menlo, monospace; margin-top: 2px; overflow-wrap: anywhere">{{k.value}}</div>
+</div>
+</sc-for>
+</div>
+<button style="min-height: 50px; margin-top: 8px; border: 0; border-radius: 12px; background: {{t.card}}; color: {{t.accent}}; font: inherit; font-size: 17px; cursor: pointer">Download Recovery Kit (PDF)</button>
+<label style="display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 0 16px; font-size: 15px"><input type="checkbox" style="width: 20px; height: 20px; accent-color: {{t.accent}}">I've saved it outside the Hub</label>
+</sc-if>
+
+<sc-if value="{{is.ssh}}" hint-placeholder-val="{{ false }}">
+<div style="background: {{t.card}}; border-radius: 12px; padding: 12px 16px">
+<label for="a-ssh" style="display: block; font-size: 13px; color: {{t.sub}}; margin-bottom: 6px">Public key (optional)</label>
+<textarea id="a-ssh" rows="3" placeholder="ssh-ed25519 AAAAC3Nza… you@laptop" style="width: 100%; box-sizing: border-box; border: 0; background: none; color: {{t.text}}; font: 15px/1.4 ui-monospace, Menlo, monospace; resize: none; outline: none"></textarea>
+</div>
+<p style="margin: 0 16px; font-size: 13px; line-height: 18px; color: {{t.sub}}">Lets you log in to the Core for repairs, only from your home network and never with a password. You can add or change it later in Settings.</p>
+</sc-if>
+
+<sc-if value="{{is.home}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; align-items: center; gap: 8px; background: {{t.fill}}; border-radius: 10px; padding: 0 10px; min-height: 40px; margin-bottom: 12px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="{{t.sub}}" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+<label for="a-search" style="position: absolute; left: -9999px">Search Apps</label>
+<input id="a-search" placeholder="Search" style="flex: 1; border: 0; background: none; color: {{t.text}}; font: inherit; font-size: 17px; outline: none; min-height: 40px">
+</div>
+<div style="background: {{t.card}}; border-radius: 12px">
+<sc-for list="{{apps}}" as="app" hint-placeholder-count="6">
+<a href="#" style="display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 0 16px; text-decoration: none; color: {{t.text}}">
+<span style="width: 34px; height: 34px; border-radius: 8px; background: {{app.color}}; display: flex; align-items: center; justify-content: center; flex-shrink: 0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{app.d}}"></path></svg></span>
+<span style="flex: 1; display: flex; flex-direction: column; border-bottom: {{app.border}}; min-height: 60px; justify-content: center"><span style="font-size: 17px">{{app.name}}</span><span style="font-size: 13px; color: {{t.sub}}">{{app.host}}</span></span>
+<span style="color: {{t.sub}}; font-size: 20px">›</span>
+</a>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{is.empty}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; align-items: center; text-align: center; padding: 96px 24px 0; gap: 10px">
+<span style="width: 64px; height: 64px; border-radius: 16px; background: {{t.fill}}; display: flex; align-items: center; justify-content: center"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="{{t.sub}}" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"></rect><rect x="14" y="3" width="7" height="7" rx="2"></rect><rect x="3" y="14" width="7" height="7" rx="2"></rect><path d="M17.5 14v7M14 17.5h7"></path></svg></span>
+<div style="font-size: 20px; font-weight: 600">No Apps yet</div>
+<div style="font-size: 15px; line-height: 21px; color: {{t.sub}}; max-width: 280px">Apps you install from the Shop show up here for everyone you let open them.</div>
+<button style="margin-top: 8px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 22px; background: {{t.accent}}; color: #ffffff; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer">Open the Shop</button>
+</div>
+</sc-if>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["system","light","dark"],"default":"system"},"screen":{"editor":"enum","options":["token","tokenFail","domain","routes","verify","admin","kit","ssh","home","empty"],"default":"token"},"accent":{"editor":"color","options":["#0a62d0","#5b4bd6","#0f7a5a"],"default":"#0a62d0"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { screen: props.screen || 'token', sysDark: false }; }
+  componentDidMount() {
+    if (!window.matchMedia) return;
+    this.mq = window.matchMedia('(prefers-color-scheme: dark)');
+    this.onMq = () => this.setState({ sysDark: this.mq.matches });
+    this.onMq();
+    this.mq.addEventListener('change', this.onMq);
+  }
+  componentWillUnmount() { if (this.mq) this.mq.removeEventListener('change', this.onMq); }
+  componentDidUpdate(prev) { if (prev.screen !== this.props.screen && this.props.screen) this.setState({ screen: this.props.screen }); }
+  renderVals() {
+    const theme = this.props.theme || 'system';
+    const dark = theme === 'dark' || (theme === 'system' && this.state.sysDark);
+    const accent = this.props.accent || '#0a62d0';
+    const t = dark
+      ? { bg: '#000000', card: '#1c1c1e', text: '#f2f2f7', sub: '#98989f', sep: '#38383a', fill: '#2c2c2e', accent: accent === '#0a62d0' ? '#4c9bff' : accent, danger: '#ff6961' }
+      : { bg: '#f2f2f7', card: '#ffffff', text: '#1c1c1e', sub: '#636366', sep: '#d1d1d6', fill: '#e3e3e8', accent: accent, danger: '#c4291c' };
+    const s = this.state.screen;
+    const go = (to) => () => this.setState({ screen: to });
+    const flow = {
+      token: { title: 'Connect your Tunnel', cap: 'Step 1 of 4', back: null, next: 'domain', label: 'Connect' },
+      tokenFail: { title: "Couldn't connect", cap: 'Step 1 of 4', back: 'token', next: 'token', label: 'Try again' },
+      domain: { title: 'Your domain', cap: 'Step 2 of 4', back: 'token', next: 'routes', label: 'Next' },
+      routes: { title: 'Add two routes', cap: 'Step 3 of 4', back: 'domain', next: 'verify', label: 'Done' },
+      verify: { title: 'Open your Hub', cap: 'Step 4 of 4', back: 'routes', next: 'admin', label: null },
+      admin: { title: 'First Admin', cap: 'Almost done', back: null, next: 'kit', label: 'Create' },
+      kit: { title: 'Recovery Kit', cap: 'Almost done', back: null, next: 'ssh', label: 'Next' },
+      ssh: { title: 'SSH key', cap: 'Optional', back: 'kit', next: 'home', label: 'Skip' },
+      home: { title: 'Apps', cap: '', back: null, next: null, label: null },
+      empty: { title: 'Apps', cap: '', back: null, next: null, label: null },
+    }[s] || {};
+    const atCore = ['token', 'tokenFail', 'domain', 'routes', 'verify'].includes(s);
+    const sep = '0.5px solid ' + t.sep;
+    const firstless = (xs) => xs.map((x, i) => ({ ...x, border: i === 0 ? '0' : sep }));
+    const apps = [
+      ['Help Wiki', 'help', '#5e5ce6', 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5'],
+      ['Notes', 'notes', '#d98a00', 'M6 3h9l5 5v13H6zM14 3v6h6M9 13h8M9 17h6'],
+      ['Photos', 'photos', '#d93a6a', 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6'],
+      ['Files', 'files', '#1f7ae0', 'M3 6h6l2 2h10v11H3z'],
+      ['Recipes', 'recipes', '#2f9e44', 'M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 10h20M9 6c0-2 2-2 2-4M14 6c0-2 2-2 2-4'],
+      ['Budget', 'budget', '#0b8a8a', 'M3 7h16a2 2 0 0 1 2 2v9H3zM3 7l12-4v4M16 13h2'],
+      ['Calendar', 'calendar', '#e5484d', 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4'],
+      ['Music', 'music', '#8e4ec6', 'M9 18V5l11-2v13M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zM20 16a3 3 0 1 1-3-3 3 3 0 0 1 3 3z'],
+    ].map(([name, h, color, d], i, xs) => ({ name, host: h + '.example.com', color, d, border: i === xs.length - 1 ? '0' : sep }));
+    return {
+      t,
+      title: flow.title,
+      address: s === 'home' || s === 'empty' ? 'Good evening, Maya' : atCore ? 'Setup at 192.168.1.40, home network only' : 'hub.example.com, through your Tunnel',
+      nav: {
+        canBack: !!flow.back, noBack: !flow.back, back: go(flow.back), caption: flow.cap,
+        hasPrimary: !!flow.label, primary: go(flow.next), primaryLabel: flow.label,
+        gear: s === 'home' || s === 'empty',
+        noRight: !flow.label && !(s === 'home' || s === 'empty'),
+      },
+      next: go(flow.next),
+      is: { token: s === 'token', tokenFail: s === 'tokenFail', domain: s === 'domain', routes: s === 'routes', verify: s === 'verify', admin: s === 'admin', kit: s === 'kit', ssh: s === 'ssh', home: s === 'home', empty: s === 'empty' },
+      logs: [
+        '10:42:01 INF Starting tunnel tunnelID=6f2c1d0e',
+        '10:42:02 ERR Register tunnel error from server side error="Unauthorized: Invalid tunnel secret" connIndex=0',
+        '10:42:02 INF Retrying connection in up to 2s connIndex=0',
+      ],
+      routes: firstless([
+        { label: 'Hub', value: 'hub.example.com' },
+        { label: 'Every App', value: '*.example.com' },
+        { label: 'Service URL, for both', value: 'http://caddy:8081' },
+      ]),
+      fields: firstless([
+        { id: 'a-name', label: 'Name', type: 'text', ph: 'Maya Ortiz' },
+        { id: 'a-user', label: 'Username', type: 'text', ph: 'maya' },
+        { id: 'a-pass', label: 'Password', type: 'password', ph: 'Required' },
+        { id: 'a-pass2', label: 'Confirm', type: 'password', ph: 'Required' },
+      ]),
+      kit: firstless([
+        { label: 'Recovery code: Admin access and Tunnel Repair', value: 'K7QD-2MXP-94VA-TRE3' },
+        { label: 'Backup encryption key', value: 'age1qy8…f3k2 (full key on the PDF)' },
+        { label: 'Disk recovery key', value: '402918-117325-660041-…' },
+      ]),
+      apps,
+    };
+  }
+}
+</script>
+</body>
+</html>

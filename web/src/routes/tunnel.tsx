@@ -2,9 +2,11 @@ import { Globe } from "lucide-react";
 import * as React from "react";
 
 import { api, ApiError, type Tunnel, type TunnelChange } from "@/api";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CopyButton } from "@/components/copy-button";
-import { LoadedView, SectionPage, StatusDot, SubHeading } from "@/components/section-page";
+import { ConfirmDialog } from "@/components/dialog";
+import { LoadedView } from "@/components/loaded-view";
+import { PageHeader, SectionHeading } from "@/components/page-header";
+import { StatusDot } from "@/components/status-dot";
 import { CloudflareCosts, ConnectorLogs, ContinueAtHub, DomainField, RouteList, TokenGuide, TunnelTokenField } from "@/components/tunnel-parts";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -36,12 +38,15 @@ export function TunnelPage() {
     return { tunnel, last };
   });
   return (
-    <SectionPage
-      title="Tunnel"
-      lede="Every device reaches the Hub and every App through a Cloudflare Tunnel in your own Cloudflare account, at home and away alike."
-    >
-      <LoadedView value={data}>{(d) => <TunnelBody tunnel={d.tunnel} last={d.last} reload={reload} />}</LoadedView>
-    </SectionPage>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Tunnel"
+        lede="Every device reaches the Hub and every App through a Cloudflare Tunnel in your own Cloudflare account, at home and away alike."
+      />
+      <LoadedView value={data} retry={reload}>
+        {(d) => <TunnelBody tunnel={d.tunnel} last={d.last} reload={reload} />}
+      </LoadedView>
+    </div>
   );
 }
 
@@ -92,7 +97,7 @@ function TunnelStatus({ tunnel }: { tunnel: Tunnel }) {
         <div className="min-w-0 flex-1">
           <a
             href={tunnel.hubUrl}
-            className="font-semibold text-link underline-offset-4 [overflow-wrap:anywhere] hover:underline focus-visible:underline"
+            className="rounded-sm font-semibold text-link underline-offset-4 [overflow-wrap:anywhere] hover:underline"
           >
             {tunnel.hubUrl}
           </a>
@@ -138,13 +143,11 @@ function ChangeForm({ tunnel, onStarted }: { tunnel: Tunnel; onStarted: (change:
   const next = tidyDomain(domain) || current;
   return (
     <section aria-labelledby="change-tunnel" className="flex flex-col gap-4">
-      <div>
-        <SubHeading id="change-tunnel">Change the tunnel or the domain</SubHeading>
-        <p className="mt-1 max-w-prose text-[15px] leading-relaxed text-muted-foreground">
-          The Hub checks the change first. It saves nothing until your browser has reached it through the changed Tunnel, and
-          goes back to how it was otherwise.
-        </p>
-      </div>
+      <SectionHeading
+        id="change-tunnel"
+        title="Change the tunnel or the domain"
+        lede="The Hub checks the change first. It saves nothing until your browser has reached it through the changed Tunnel, and goes back to how it was otherwise."
+      />
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -187,7 +190,7 @@ function ChangeForm({ tunnel, onStarted }: { tunnel: Tunnel; onStarted: (change:
       <CloudflareCosts />
       <ConfirmDialog
         open={confirming}
-        onOpenChange={setConfirming}
+        onClose={() => setConfirming(false)}
         title={effects.movesDomain ? `Move the Hub to ${next}?` : "Change the tunnel now?"}
         confirmLabel={effects.movesDomain ? "Move the Hub" : "Change the tunnel"}
         pendingLabel="Starting…"
@@ -261,7 +264,7 @@ function ChangeUnderWay({
   if (silence === "moved")
     return (
       <Card className="flex flex-col items-start gap-3 p-5" role="status">
-        <SubHeading>The Hub has moved</SubHeading>
+        <SectionHeading title="The Hub has moved" />
         <p className="leading-relaxed text-muted-foreground">
           It is now at <strong className="text-foreground">{host}</strong>, and this address no longer works. Sign in again
           there. Apps that are still restarting are back in a few minutes.
@@ -284,9 +287,10 @@ function ChangeUnderWay({
   const open = change.state === "connecting" || change.state === "verifying";
   return (
     <section aria-labelledby="changing" className="flex flex-col gap-4">
-      <SubHeading id="changing">
-        {change.domain === tunnel.domain ? "Changing the tunnel" : `Moving to ${change.domain}`}
-      </SubHeading>
+      <SectionHeading
+        id="changing"
+        title={change.domain === tunnel.domain ? "Changing the tunnel" : `Moving to ${change.domain}`}
+      />
       <Working>{progress[change.state]}</Working>
       {change.state === "verifying" && change.expiresAt && silence === "" && (
         <p className="text-[15px] text-muted-foreground">

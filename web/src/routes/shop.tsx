@@ -1,18 +1,21 @@
-import { CheckCircle2, ExternalLink, PackageOpen, RotateCw, Search, Smartphone } from "lucide-react";
+import { CheckCircle2, ExternalLink, PackageOpen, RotateCw, Smartphone } from "lucide-react";
 import * as React from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 
-import { api, type InstalledApp, type ShopApp, type ShopQuery } from "@/api";
+import { api, ApiError, type InstalledApp, type ShopApp, type ShopQuery } from "@/api";
 import { SourceBadge, Tag } from "@/components/app-badges";
 import { AppIcon } from "@/components/app-icon";
-import { BackLink, PageHeader } from "@/components/page-header";
+import { LoadFailed } from "@/components/load-failed";
+import { BackLink, PageHeader, SectionHeading } from "@/components/page-header";
+import { SearchField } from "@/components/search-field";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { Working } from "@/components/working";
-import { needsList } from "@/lib/app-format";
+import { needsList } from "@/lib/format";
 import { type SettingDraft, settingDraft, settingValues } from "@/lib/app-settings";
 import { shopQuery, shopSearch } from "@/lib/shop-query";
 import { useAction } from "@/lib/use-action";
@@ -23,9 +26,6 @@ type Listing =
   | { state: "loading" }
   | { state: "loaded"; apps: ShopApp[]; categories: string[] }
   | { state: "failed"; message: string };
-
-const selectClass =
-  "h-11 min-w-0 cursor-pointer rounded-full border-2 border-input bg-card px-4 text-[15px] font-semibold text-foreground outline-none focus-visible:border-ring focus-visible:ring-4 focus-visible:ring-ring/25";
 
 /**
  * ShopPage is the Shop: every App the two Sources list, as a grid to
@@ -85,7 +85,7 @@ export function ShopPage() {
   const categoryOptions = query.category && !categories.includes(query.category) ? [query.category, ...categories] : categories;
 
   return (
-    <div>
+    <div className="flex flex-col gap-5">
       <PageHeader
         title="Shop"
         lede="Apps from the Official Source are reviewed by OllinOne. Apps from the Community Source pass automated checks but nobody at OllinOne has reviewed them. The Shop refreshes both Sources on its own."
@@ -97,28 +97,15 @@ export function ShopPage() {
         }
       />
 
-      <div className="mb-5 flex flex-col gap-3">
-        <div className="flex min-h-13 items-center gap-2.5 rounded-full border-2 border-border bg-card px-5 focus-within:border-ring focus-within:ring-4 focus-within:ring-ring/25">
-          <Search className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <label htmlFor="shop-search" className="sr-only">
-            Search the Shop
-          </label>
-          <input
-            id="shop-search"
-            type="search"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            placeholder="Search by name"
-            className="min-h-11 min-w-0 flex-1 bg-transparent text-[17px] outline-none placeholder:text-muted-foreground"
-          />
-        </div>
+      <div className="flex flex-col gap-3">
+        <SearchField label="Search the Shop by name" value={typed} onChange={setTyped} />
         <div className="flex flex-wrap gap-2">
           <label htmlFor="shop-category" className="sr-only">
             Category
           </label>
-          <select
+          <Select
             id="shop-category"
-            className={cn(selectClass, "w-full sm:w-auto")}
+            className="w-full sm:w-auto"
             value={query.category}
             onChange={(e) => setQuery({ category: e.target.value })}
           >
@@ -128,26 +115,20 @@ export function ShopPage() {
                 {c}
               </option>
             ))}
-          </select>
+          </Select>
           <SourceFilter value={query.source} onChange={(source) => setQuery({ source })} />
         </div>
       </div>
 
       {refresh.error && (
-        <Alert variant="destructive" className="mb-4">
+        <Alert variant="destructive">
           The Shop could not refresh every Source. {refresh.error}
         </Alert>
       )}
 
       {listing.state === "loading" && <LoadingShop />}
       {listing.state === "failed" && (
-        <div className="flex flex-col items-start gap-3">
-          <Alert variant="destructive">The Shop could not be loaded. {listing.message}</Alert>
-          <Button variant="secondary" onClick={() => setReload((n) => n + 1)}>
-            <RotateCw aria-hidden="true" />
-            Try again
-          </Button>
-        </div>
+        <LoadFailed message={`The Shop could not be loaded. ${listing.message}`} retry={() => setReload((n) => n + 1)} />
       )}
       {listing.state === "loaded" && listing.apps.length === 0 && (
         <Card className="flex flex-col items-center gap-2 p-8 text-center">
@@ -182,23 +163,27 @@ const sources = [
 /** SourceFilter picks which Source the Shop shows: both, or one. */
 function SourceFilter({ value, onChange }: { value: SourceChoice; onChange: (v: SourceChoice) => void }) {
   return (
-    <div role="radiogroup" aria-label="Source" className="flex h-11 w-full rounded-full border-2 border-input bg-card p-0.5 sm:w-auto">
+    <fieldset className="flex h-11 w-full rounded-full border-2 border-input bg-card p-0.5 sm:w-auto">
+      <legend className="sr-only">Source</legend>
       {sources.map((s) => (
-        <button
+        <label
           key={s.value}
-          type="button"
-          role="radio"
-          aria-checked={value === s.value}
-          onClick={() => onChange(s.value)}
           className={cn(
-            "flex-1 cursor-pointer rounded-full px-3 text-sm whitespace-nowrap font-semibold outline-none focus-visible:ring-4 focus-visible:ring-ring/40",
+            "focus-label flex flex-1 cursor-pointer items-center justify-center rounded-full px-3 text-sm font-semibold whitespace-nowrap",
             value === s.value ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-secondary",
           )}
         >
+          <input
+            type="radio"
+            name="source"
+            className="sr-only"
+            checked={value === s.value}
+            onChange={() => onChange(s.value)}
+          />
           {s.label}
-        </button>
+        </label>
       ))}
-    </div>
+    </fieldset>
   );
 }
 
@@ -207,7 +192,7 @@ function ShopCard({ app, search }: { app: ShopApp; search: string }) {
     <Link
       to={encodeURIComponent(app.id)}
       state={{ shop: search }}
-      className="flex h-full flex-col gap-3 rounded-2xl border-2 border-border bg-card p-4 outline-none transition-colors hover:border-primary/50 focus-visible:ring-4 focus-visible:ring-ring/40"
+      className="flex h-full flex-col gap-3 rounded-2xl border-2 border-border bg-card p-4 transition-colors hover:border-primary/50"
     >
       <div className="flex items-start gap-3">
         <AppIcon id={app.id} name={app.name} src={app.icon} className="size-14 rounded-2xl [&_span]:text-2xl" />
@@ -249,30 +234,33 @@ export function ShopAppPage() {
   const from = (location.state as { shop?: string } | null)?.shop;
   const back = { to: "/settings/shop" + (from ? `?${from}` : ""), label: "Shop" };
   const [app, setApp] = React.useState<ShopApp | null>(null);
-  const [error, setError] = React.useState("");
+  const [error, setError] = React.useState<{ text: string; missing: boolean } | null>(null);
   const load = React.useCallback(() => {
-    setError("");
+    setError(null);
     api
       .shopApp(id)
       .then(({ app }) => setApp(app))
-      .catch((err) => setError(errorText(err)));
+      .catch((err) => setError({ text: errorText(err), missing: err instanceof ApiError && err.status === 404 }));
   }, [id]);
   React.useEffect(load, [load]);
   // The App's page opens at its top, not wherever the Shop was scrolled to.
-  React.useEffect(() => window.scrollTo(0, 0), [id]);
+  React.useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [id]);
 
   if (error) {
     return (
-      <div>
-        <PageHeader back={back} title="App not found" />
-        <Alert variant="destructive">{error}</Alert>
+      <div className="flex flex-col gap-5">
+        <PageHeader back={back} title={error.missing ? "App not found" : "This App could not be loaded"} />
+        {error.missing ? <Alert variant="destructive">{error.text}</Alert> : <LoadFailed message={error.text} retry={load} />}
       </div>
     );
   }
   if (!app) {
     return (
-      <div role="status" aria-label="Loading the App">
-        <PageHeader back={back} title={<span className="block h-8 w-40 animate-pulse rounded-full bg-muted" />} />
+      <div className="flex flex-col gap-3" role="status" aria-label="Loading the App">
+        <BackLink {...back} />
+        <div className="h-20 animate-pulse rounded-2xl bg-muted" />
         <div className="h-64 animate-pulse rounded-2xl bg-muted" />
       </div>
     );
@@ -281,12 +269,12 @@ export function ShopAppPage() {
   const needs = needsList(app.needs);
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <BackLink {...back} />
-        <div className="flex items-center gap-4">
-          <AppIcon id={app.id} name={app.name} src={app.icon} />
-          <div className="min-w-0">
-            <h2 className="font-display text-[26px] leading-8 font-black tracking-tight break-words">{app.name}</h2>
+      <PageHeader
+        back={back}
+        title={app.name}
+        icon={<AppIcon id={app.id} name={app.name} src={app.icon} />}
+        details={
+          <>
             <p className="text-muted-foreground">
               {app.author} · version {app.version}
             </p>
@@ -294,9 +282,9 @@ export function ShopAppPage() {
               <SourceBadge unreviewed={app.unreviewed} />
               {app.category && <Tag>{app.category}</Tag>}
             </div>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {app.unreviewed && (
         <div role="note" className="rounded-2xl border-2 border-shape-a bg-card px-4 py-3 leading-snug">
@@ -317,7 +305,7 @@ export function ShopAppPage() {
           <ul className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 md:mx-0 md:px-0">
             {app.screenshots.map((src, i) => (
               <li key={src} className="shrink-0 snap-start">
-                <a href={src} target="_blank" rel="noreferrer" className="block rounded-2xl outline-none focus-visible:ring-4 focus-visible:ring-ring/40">
+                <a href={src} target="_blank" rel="noreferrer" className="block rounded-2xl">
                   <img
                     src={src}
                     alt={`Screenshot ${i + 1} of ${app.name}`}
@@ -331,10 +319,8 @@ export function ShopAppPage() {
         </section>
       )}
 
-      <section aria-labelledby="details">
-        <h3 id="details" className="mb-2 font-display text-lg font-extrabold">
-          Details
-        </h3>
+      <section aria-labelledby="details" className="flex flex-col gap-2">
+        <SectionHeading id="details" title="Details" />
         <dl className="divide-y-2 divide-border rounded-2xl border-2 border-border bg-card">
           <Detail label="Version">{app.version}</Detail>
           <Detail label="App Author">{app.author}</Detail>

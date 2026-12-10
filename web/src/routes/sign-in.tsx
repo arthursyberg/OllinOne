@@ -138,7 +138,7 @@ function CodeStep({
           <Button
             type="button"
             variant="link"
-            className="mt-1 h-auto min-h-11 self-start px-0 text-left whitespace-normal"
+            className="mt-1 self-start px-0 text-left"
             onClick={onLost}
           >
             Lost your authenticator? Admins can use the Recovery Kit

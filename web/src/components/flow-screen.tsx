@@ -4,6 +4,7 @@ import * as React from "react";
 import { Illustration } from "@/components/illustration";
 import { Wordmark } from "@/components/wordmark";
 import { Button } from "@/components/ui/button";
+import { useScreenTitle } from "@/lib/use-screen-title";
 import { cn } from "@/lib/utils";
 
 /**
@@ -29,6 +30,7 @@ export function FlowScreen({
   onBack?: () => void;
   children?: React.ReactNode;
 }) {
+  const heading = useScreenTitle(title);
   return (
     <div className="flex min-h-dvh flex-col print:block print:min-h-0">
       <header className="mx-auto flex h-16 w-full max-w-md shrink-0 items-center justify-center px-4 print:hidden">
@@ -51,7 +53,13 @@ export function FlowScreen({
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-6 pb-8 print:block print:max-w-none print:p-0">
         <Illustration icon={icon} className="mt-2 mb-5 print:hidden" />
         {kicker && <p className="font-display text-[13px] font-extrabold tracking-wide text-link print:hidden">{kicker}</p>}
-        <h1 className="mt-1 mb-2 font-display text-[30px] leading-9 font-black tracking-tight print:hidden">{title}</h1>
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          className="mt-1 mb-2 font-display text-[30px] leading-9 font-black tracking-tight outline-none print:hidden"
+        >
+          {title}
+        </h1>
         {lede && <p className="mb-5 text-base leading-relaxed text-muted-foreground print:hidden">{lede}</p>}
         {children}
       </main>
@@ -74,7 +82,7 @@ function Progress({ step, of }: { step: number; of: number }) {
       {Array.from({ length: of }, (_, i) => (
         <span
           key={i}
-          className={cn("h-2 rounded-full", i + 1 === step ? "w-7" : "w-2", i + 1 <= step ? "bg-primary" : "bg-border")}
+          className={cn("h-2 rounded-full", i + 1 === step ? "w-7" : "w-2", i + 1 <= step ? "bg-primary" : "bg-input")}
         />
       ))}
     </div>

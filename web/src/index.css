@@ -6,7 +6,9 @@
 @import "tailwindcss";
 
 /* The warm consumer direction picked in #56: coral accent, cream
-   background, soft illustration shapes. Light and dark follow the system. */
+   background, soft illustration shapes. Light and dark follow the system.
+   Text meets WCAG AA (4.5:1) on every background it is used on; --input, the
+   edge of a field, and --ring, the focus outline, meet 3:1. */
 :root {
   --background: #fff8f1;
   --foreground: #2b1d16;
@@ -25,7 +27,7 @@
   --destructive: #b3261e;
   --destructive-foreground: #ffffff;
   --border: #f1dccb;
-  --input: #f1dccb;
+  --input: #98745f;
   --ring: #c4402a;
   --link: #b03a24;
   --shape-a: #ffc2ad;
@@ -54,11 +56,11 @@
     --destructive: #ff8f84;
     --destructive-foreground: #2a0d0a;
     --border: #46352c;
-    --input: #46352c;
+    --input: #9a7d6c;
     --ring: #ff8a6b;
     --link: #ff9e84;
     --shape-a: #7a3b2c;
-    --shape-b: #8a6a24;
+    --shape-b: #80611f;
     --shape-c: #1f6b62;
     --shadow-color: rgb(0 0 0 / 0.4);
   }
@@ -100,15 +102,39 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
+  }
+  /* Whatever has the keyboard's focus shows it the same way everywhere. An
+     outline, not a ring: a ring is a shadow, which high-contrast modes drop. */
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
   }
   html {
     color-scheme: light dark;
     -webkit-text-size-adjust: 100%;
+    /* What is scrolled into view, such as what Tab leads to, stays clear of
+       the top bar, which sticks there. */
+    scroll-padding-top: 5rem;
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
     min-height: 100dvh;
+  }
+}
+
+/* For a row of a list, whose box would cut off an outline around it. */
+@utility focus-inset {
+  &:focus-visible {
+    outline-offset: -3px;
+  }
+}
+
+/* For a label drawn as the control, whose own input is out of sight. */
+@utility focus-label {
+  &:has(:focus-visible) {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
   }
 }
 

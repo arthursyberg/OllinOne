@@ -67,7 +67,7 @@ export function DomainField({ label, ...props }: { label: string } & React.Compo
 export function TokenGuide() {
   return (
     <details className="rounded-2xl border-2 border-border bg-card px-4 py-3">
-      <summary className="cursor-pointer rounded-lg py-1 text-[15px] font-semibold text-link outline-none focus-visible:ring-4 focus-visible:ring-ring/40">
+      <summary className="cursor-pointer rounded-lg py-1 text-[15px] font-semibold text-link">
         Where do I find it?
       </summary>
       <ol className="mt-2 flex list-decimal flex-col gap-3 pb-1 pl-5 text-[15px] leading-relaxed">
@@ -120,7 +120,7 @@ export function ConnectorLogs({ lines }: { lines: string[] }) {
   if (lines.length === 0) return null;
   return (
     <details className="rounded-2xl border-2 border-border bg-card px-4 py-3">
-      <summary className="cursor-pointer rounded-lg py-1 text-[15px] font-semibold outline-none focus-visible:ring-4 focus-visible:ring-ring/40">
+      <summary className="cursor-pointer rounded-lg py-1 text-[15px] font-semibold">
         What the connector said
       </summary>
       <pre className="mt-2 max-h-48 overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
@@ -161,7 +161,7 @@ function RoutePart({ name, value }: { name: string; value: string }) {
         <p className="text-sm text-muted-foreground">{name}</p>
         <p className="font-mono text-[15px] font-semibold [overflow-wrap:anywhere]">{value}</p>
       </div>
-      <CopyButton text={value} what={value} variant="secondary" size="sm" className="h-11" />
+      <CopyButton text={value} what={value} variant="secondary" size="sm" className="min-h-11" />
     </div>
   );
 }

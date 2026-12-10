@@ -11,9 +11,14 @@ export function byteSize(bytes: number): string {
   return `${i === 0 ? bytes : bytes.toFixed(1)} ${units[i]}`;
 }
 
-/** dateTime is a moment from the Hub in the reader's own format. */
-export function dateTime(iso: string): string {
+/** when is a moment from the Hub as the reader's device writes dates and times. */
+export function when(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** whenDay is the day of a moment from the Hub, as the reader's device writes it. */
+export function whenDay(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
 }
 
 /** needsList is what an App Package declares the App needs from the Core, one line each. */

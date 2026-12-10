@@ -1,11 +1,8 @@
 import {
   AlertTriangle,
   ChevronRight,
-  type LucideIcon,
   Plus,
   RotateCw,
-  Search,
-  ShieldAlert,
   Smartphone,
   Sparkles,
 } from "lucide-react";
@@ -16,9 +13,12 @@ import { useAlerts } from "@/alerts";
 import { api, type InstalledApp, type User } from "@/api";
 import { AppIcon } from "@/components/app-icon";
 import { Illustration } from "@/components/illustration";
+import { NoticeCard, RecoveryKitNotice } from "@/components/notice-card";
+import { SearchField } from "@/components/search-field";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { useScreenTitle } from "@/lib/use-screen-title";
 import { errorText, useUser } from "@/session";
 
 type Apps = { state: "loading" } | { state: "loaded"; apps: InstalledApp[] } | { state: "failed"; message: string };
@@ -39,6 +39,7 @@ export function Launcher() {
   const user = useUser();
   const [apps, setApps] = React.useState<Apps>({ state: "loading" });
   const [query, setQuery] = React.useState("");
+  const heading = useScreenTitle("");
 
   const load = React.useCallback(() => {
     setApps({ state: "loading" });
@@ -58,7 +59,13 @@ export function Launcher() {
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 pt-6 pb-10">
       <div>
         <p className="text-[15px] text-muted-foreground">{greeting()}</p>
-        <h1 className="font-display text-[30px] leading-9 font-black tracking-tight break-words">{user.username}</h1>
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          className="font-display text-[30px] leading-9 font-black tracking-tight break-words outline-none"
+        >
+          {user.username}
+        </h1>
       </div>
 
       {user.role === "admin" && <HubSettingsCard user={user} />}
@@ -76,20 +83,7 @@ export function Launcher() {
       {apps.state === "loaded" && apps.apps.length === 0 && <EmptyLauncher admin={user.role === "admin"} />}
       {apps.state === "loaded" && apps.apps.length > 0 && (
         <>
-          <div className="flex min-h-13 items-center gap-2.5 rounded-full border-2 border-border bg-card px-5 focus-within:border-ring focus-within:ring-4 focus-within:ring-ring/25">
-            <Search className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <label htmlFor="find-app" className="sr-only">
-              Find an App
-            </label>
-            <input
-              id="find-app"
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Find an App"
-              className="min-h-11 flex-1 bg-transparent text-[17px] outline-none placeholder:text-muted-foreground"
-            />
-          </div>
+          <SearchField label="Find an App" value={query} onChange={setQuery} />
           {shown.length === 0 ? (
             <p className="text-center text-muted-foreground" role="status">
               No App is called “{query.trim()}”.
@@ -100,7 +94,7 @@ export function Launcher() {
                 <li key={a.id}>
                   <a
                     href={a.url}
-                    className="group flex flex-col items-center gap-2 rounded-3xl p-1 text-center outline-none focus-visible:ring-4 focus-visible:ring-ring/40"
+                    className="group flex flex-col items-center gap-2 rounded-3xl p-1 text-center"
                   >
                     <AppIcon id={a.id} name={a.name} src={a.icon} className="transition-transform group-hover:-translate-y-0.5" />
                     <span className="line-clamp-2 text-sm font-semibold break-words">{a.name}</span>
@@ -161,7 +155,7 @@ function PhoneApps({ apps }: { apps: InstalledApp[] }) {
           <Link
             key={a.id}
             to={`/pairing/${encodeURIComponent(a.id)}`}
-            className="flex min-h-14 items-center gap-3 px-4 py-2 outline-none hover:bg-secondary focus-visible:bg-secondary"
+            className="focus-inset flex min-h-14 items-center gap-3 px-4 py-2 hover:bg-secondary"
           >
             <Smartphone className="size-5 shrink-0 text-primary" aria-hidden="true" />
             <span className="flex-1">Connect your phone to {a.name}</span>
@@ -203,32 +197,7 @@ function HubSettingsCard({ user }: { user: User }) {
   return (
     <div className="flex flex-col gap-3">
       <NoticeCard to={to} icon={warn ? AlertTriangle : Sparkles} title="Hub settings" detail={detail} />
-      {kitOutdated && (
-        <NoticeCard
-          to="/recovery-kit"
-          icon={ShieldAlert}
-          title="Update your Recovery Kit"
-          detail="Add your backup key to it, so your backups can be restored"
-        />
-      )}
+      {kitOutdated && <RecoveryKitNotice />}
     </div>
-  );
-}
-
-function NoticeCard({ to, icon: Icon, title, detail }: { to: string; icon: LucideIcon; title: string; detail: string }) {
-  return (
-    <Link
-      to={to}
-      className="flex items-center gap-3.5 rounded-3xl bg-secondary p-4 outline-none hover:bg-secondary/80 focus-visible:ring-4 focus-visible:ring-ring/40"
-    >
-      <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-card">
-        <Icon className="size-[22px] text-primary" aria-hidden="true" />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block font-bold">{title}</span>
-        <span className="line-clamp-2 block text-sm text-muted-foreground">{detail}</span>
-      </span>
-      <ChevronRight className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-    </Link>
   );
 }

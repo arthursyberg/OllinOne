@@ -5,13 +5,12 @@ import { Link } from "react-router";
 import { api, type AppRestriction, type InstalledApp } from "@/api";
 import { AppIcon } from "@/components/app-icon";
 import { LoadFailed } from "@/components/load-failed";
-import { PageHeading } from "@/components/page-heading";
-import { Alert } from "@/components/ui/alert";
+import { PageHeader } from "@/components/page-header";
+import { RestrictionForm } from "@/components/restriction-form";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { restrictionSummary } from "@/lib/people";
-import { useAction } from "@/lib/use-action";
-import { cn } from "@/lib/utils";
+import { useFormFocus } from "@/lib/use-form-focus";
 import { errorText } from "@/session";
 
 type Data =
@@ -35,8 +34,8 @@ export function RestrictionsPage() {
   React.useEffect(load, [load]);
 
   return (
-    <div>
-      <PageHeading
+    <div className="flex flex-col gap-5">
+      <PageHeader
         title="Restrictions"
         lede="Who may open each App. Anyone left out does not see it on their home screen and cannot sign in to it."
       />
@@ -76,13 +75,7 @@ function RestrictionCard({ app, usernames }: { app: InstalledApp; usernames: str
   const [current, setCurrent] = React.useState<Current>({ state: "loading" });
   const [editing, setEditing] = React.useState(false);
   const [saved, setSaved] = React.useState(false);
-  // Focus goes back to Change once the form closes.
-  const change = React.useRef<HTMLButtonElement>(null);
-  const opened = React.useRef(false);
-  React.useEffect(() => {
-    if (editing) opened.current = true;
-    else if (opened.current) change.current?.focus();
-  }, [editing]);
+  const focus = useFormFocus(editing);
 
   React.useEffect(() => {
     api
@@ -125,7 +118,7 @@ function RestrictionCard({ app, usernames }: { app: InstalledApp; usernames: str
           </span>
           {current.state === "loaded" && !editing && (
             <Button
-              ref={change}
+              ref={focus.opener}
               variant="outline"
               size="sm"
               aria-label={`Change who can open ${app.name}`}
@@ -139,121 +132,22 @@ function RestrictionCard({ app, usernames }: { app: InstalledApp; usernames: str
           )}
         </div>
         {current.state === "loaded" && editing && (
-          <RestrictionForm
-            appName={app.name}
-            initial={current.r}
-            usernames={usernames}
-            onCancel={() => setEditing(false)}
-            onSave={async (r) => {
-              const got = await api.setAppRestriction(app.id, r);
-              setCurrent({ state: "loaded", r: got });
-              setEditing(false);
-              setSaved(true);
-            }}
-          />
+          <div ref={focus.form} className="mt-4 border-t-2 border-border pt-4">
+            <RestrictionForm
+              appName={app.name}
+              saved={current.r}
+              usernames={usernames}
+              onCancel={() => setEditing(false)}
+              onSave={async (r) => {
+                const got = await api.setAppRestriction(app.id, r);
+                setCurrent({ state: "loaded", r: got });
+                setEditing(false);
+                setSaved(true);
+              }}
+            />
+          </div>
         )}
       </Card>
     </li>
-  );
-}
-
-function RestrictionForm({
-  appName,
-  initial,
-  usernames,
-  onCancel,
-  onSave,
-}: {
-  appName: string;
-  initial: AppRestriction;
-  usernames: string[];
-  onCancel: () => void;
-  onSave: (r: AppRestriction) => Promise<void>;
-}) {
-  const [restricted, setRestricted] = React.useState(initial.restricted);
-  const [chosen, setChosen] = React.useState(() => new Set(initial.users));
-  const save = useAction(() => onSave({ restricted, users: restricted ? usernames.filter((u) => chosen.has(u)) : [] }));
-  const name = React.useId();
-  const toggle = (u: string) =>
-    setChosen((s) => {
-      const next = new Set(s);
-      if (next.has(u)) next.delete(u);
-      else next.add(u);
-      return next;
-    });
-
-  return (
-    <form
-      className="mt-4 flex flex-col gap-3 border-t-2 border-border pt-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save.run();
-      }}
-    >
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-2 font-semibold">Who can open {appName}?</legend>
-        <Choice name={name} checked={!restricted} onChange={() => setRestricted(false)}>
-          Every User
-        </Choice>
-        <Choice name={name} checked={restricted} onChange={() => setRestricted(true)}>
-          Only the Users I choose
-        </Choice>
-      </fieldset>
-      {restricted && (
-        <fieldset className="flex flex-col gap-1 rounded-2xl bg-secondary/60 p-3">
-          <legend className="sr-only">Users who can open {appName}</legend>
-          {usernames.map((u) => (
-            <label
-              key={u}
-              className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-2 hover:bg-secondary has-focus-visible:ring-4 has-focus-visible:ring-ring/40"
-            >
-              <input
-                type="checkbox"
-                checked={chosen.has(u)}
-                onChange={() => toggle(u)}
-                className="size-5 shrink-0 accent-primary outline-none"
-              />
-              <span className="font-semibold break-all">{u}</span>
-            </label>
-          ))}
-          {chosen.size === 0 && (
-            <p className="px-2 pt-1 text-sm text-muted-foreground">With nobody ticked, nobody can open it.</p>
-          )}
-        </fieldset>
-      )}
-      {save.error && <Alert variant="destructive">{save.error}</Alert>}
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="ghost" onClick={onCancel} disabled={save.pending}>
-          Cancel
-        </Button>
-        <Button type="submit" disabled={save.pending}>
-          {save.pending ? "Saving…" : "Save"}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-function Choice({
-  name,
-  checked,
-  onChange,
-  children,
-}: {
-  name: string;
-  checked: boolean;
-  onChange: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <label
-      className={cn(
-        "flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl border-2 px-4 has-focus-visible:ring-4 has-focus-visible:ring-ring/40",
-        checked ? "border-primary bg-secondary/60" : "border-border",
-      )}
-    >
-      <input type="radio" name={name} checked={checked} onChange={onChange} className="size-5 shrink-0 accent-primary outline-none" />
-      <span className="font-semibold">{children}</span>
-    </label>
   );
 }

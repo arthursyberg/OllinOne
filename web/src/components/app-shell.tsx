@@ -1,4 +1,5 @@
 import { Bell, LogOut, Settings, ShieldCheck } from "lucide-react";
+import * as React from "react";
 import { Link, Outlet, useNavigate } from "react-router";
 
 import { AlertsProvider, useAlerts } from "@/alerts";
@@ -11,6 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Loading } from "@/components/flow-screen";
 import { Wordmark } from "@/components/wordmark";
 import { useSession, useUser } from "@/session";
 
@@ -29,8 +31,10 @@ export function AppShell() {
           Skip to content
         </a>
         <TopBar />
-        <main id="main" className="flex-1">
-          <Outlet />
+        <main id="main" tabIndex={-1} className="flex-1 outline-none">
+          <React.Suspense fallback={<Loading />}>
+            <Outlet />
+          </React.Suspense>
         </main>
       </div>
     </AlertsProvider>
@@ -89,7 +93,7 @@ function UserMenu() {
         <button
           type="button"
           aria-label={`Signed in as ${user.username}`}
-          className="flex size-11 cursor-pointer items-center justify-center rounded-full bg-shape-b font-display text-lg font-black text-foreground uppercase outline-none focus-visible:ring-4 focus-visible:ring-ring/40"
+          className="flex size-11 cursor-pointer items-center justify-center rounded-full bg-shape-b font-display text-lg font-black text-foreground uppercase"
         >
           {user.username.slice(0, 1)}
         </button>

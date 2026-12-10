@@ -3,8 +3,10 @@ import { Link } from "react-router";
 
 import { api, type Alert } from "@/api";
 import { Illustration } from "@/components/illustration";
-import { LoadedView, SectionPage, when } from "@/components/section-page";
+import { LoadedView } from "@/components/loaded-view";
+import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
+import { when } from "@/lib/format";
 import { useLoad } from "@/lib/use-load";
 
 const backups = { to: "/settings/backups", label: "Go to Backups" };
@@ -27,10 +29,11 @@ const sectionFor: Record<string, { to: string; label: string } | undefined> = {
  * clears by itself once what raised it is fixed.
  */
 export function AlertsPage() {
-  const [alerts] = useLoad(async () => (await api.alerts()).alerts);
+  const [alerts, reload] = useLoad(async () => (await api.alerts()).alerts);
   return (
-    <SectionPage title="Alerts" lede="What the Hub needs you to look at. Each one clears by itself once it is fixed.">
-      <LoadedView value={alerts}>
+    <div className="flex flex-col gap-6">
+      <PageHeader title="Alerts" lede="What the Hub needs you to look at. Each one clears by itself once it is fixed." />
+      <LoadedView value={alerts} retry={reload}>
         {(list) =>
           list.length === 0 ? (
             <Card className="flex flex-col items-center gap-2 px-6 py-8 text-center">
@@ -47,7 +50,7 @@ export function AlertsPage() {
           )
         }
       </LoadedView>
-    </SectionPage>
+    </div>
   );
 }
 
@@ -68,7 +71,7 @@ function AlertItem({ alert }: { alert: Alert }) {
           {go && (
             <Link
               to={go.to}
-              className="mt-2 inline-flex min-h-9 items-center gap-1 text-[15px] font-semibold text-link outline-none hover:underline focus-visible:underline"
+              className="mt-2 inline-flex min-h-9 items-center gap-1 rounded-full text-[15px] font-semibold text-link hover:underline"
             >
               {go.label}
               <ChevronRight className="size-4" aria-hidden="true" />

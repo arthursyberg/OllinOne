@@ -15,9 +15,11 @@ import {
 import * as React from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useMatch } from "react-router";
 
+import { Loading } from "@/components/flow-screen";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { useScreenTitle } from "@/lib/use-screen-title";
 import { useUser } from "@/session";
 
 interface Section {
@@ -49,26 +51,43 @@ export function SettingsLayout() {
   // On a phone the overview is the list of sections, so the tabs show only
   // once a section is open.
   const atOverview = useMatch("/settings") !== null;
-  // The tabs scroll sideways: bring the open section's into view.
-  const nav = React.useRef<HTMLElement>(null);
+  // The tabs scroll sideways: keep the open section's in the middle, also
+  // when the sidebar turns into tabs, as a phone or a window does on turning
+  // or narrowing. Only the row scrolls, never the page.
+  const tabs = React.useRef<HTMLUListElement>(null);
   const { pathname } = useLocation();
   React.useEffect(() => {
-    nav.current?.querySelector("[aria-current=page]")?.scrollIntoView({ block: "nearest", inline: "center" });
+    const row = tabs.current;
+    if (!row) return;
+    const centre = () => {
+      const open = row.querySelector("[aria-current=page]")?.getBoundingClientRect();
+      if (!open) return;
+      const { left, width } = row.getBoundingClientRect();
+      row.scrollLeft += open.left + open.width / 2 - (left + width / 2);
+    };
+    centre();
+    const resized = new ResizeObserver(centre);
+    resized.observe(row);
+    return () => resized.disconnect();
   }, [pathname]);
   if (user.role !== "admin") return <Navigate to="/" replace />;
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pt-6 pb-10 md:flex-row md:gap-10">
       <aside className="md:w-60 md:shrink-0">
-        <h1 className="mb-3 px-1 font-display text-[26px] font-black tracking-tight">Hub settings</h1>
-        <nav ref={nav} aria-label="Settings" className={cn(atOverview && "hidden md:block")}>
-          <ul className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:mx-0 md:flex-col md:gap-1 md:overflow-visible md:px-0">
+        {/* An open section has a title of its own; then this one is only the sidebar's. */}
+        {atOverview || !user.secondFactor ? <OverviewTitle /> : <p className={areaTitle}>Hub settings</p>}
+        <nav aria-label="Settings" className={cn(atOverview && "hidden md:block")}>
+          <ul
+            ref={tabs}
+            className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1.5 [scrollbar-width:none] md:mx-0 md:flex-col md:gap-1 md:overflow-visible md:px-0 md:py-0"
+          >
             {sections.map((s) => (
               <li key={s.path} className="shrink-0">
                 <NavLink
                   to={s.path}
                   className={({ isActive }) =>
                     cn(
-                      "flex min-h-11 items-center gap-3 rounded-full px-4 text-[15px] font-semibold whitespace-nowrap outline-none focus-visible:ring-4 focus-visible:ring-ring/40",
+                      "flex min-h-11 items-center gap-3 rounded-full px-4 text-[15px] font-semibold whitespace-nowrap",
                       isActive ? "bg-primary text-primary-foreground" : "bg-secondary md:bg-transparent md:hover:bg-secondary",
                     )
                   }
@@ -81,8 +100,21 @@ export function SettingsLayout() {
           </ul>
         </nav>
       </aside>
-      <div className="min-w-0 flex-1">{user.secondFactor ? <Outlet /> : <SecondFactorNeeded />}</div>
+      <div className="min-w-0 flex-1">
+        <React.Suspense fallback={<Loading />}>{user.secondFactor ? <Outlet /> : <SecondFactorNeeded />}</React.Suspense>
+      </div>
     </div>
+  );
+}
+
+const areaTitle = "mb-3 px-1 font-display text-[26px] font-black tracking-tight outline-none";
+
+function OverviewTitle() {
+  const heading = useScreenTitle("Hub settings");
+  return (
+    <h1 ref={heading} tabIndex={-1} className={areaTitle}>
+      Hub settings
+    </h1>
   );
 }
 
@@ -94,7 +126,7 @@ export function SettingsOverview() {
         <Link
           key={s.path}
           to={s.path}
-          className="flex min-h-16 items-center gap-3.5 px-4 py-3 outline-none hover:bg-secondary focus-visible:bg-secondary"
+          className="focus-inset flex min-h-16 items-center gap-3.5 px-4 py-3 hover:bg-secondary"
         >
           <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-secondary">
             <s.icon className="size-5 text-primary" aria-hidden="true" />

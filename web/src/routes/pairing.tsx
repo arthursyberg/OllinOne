@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { countdown } from "@/lib/people";
 import { useAction } from "@/lib/use-action";
 import { useNow } from "@/lib/use-now";
+import { useScreenTitle } from "@/lib/use-screen-title";
 import { errorText } from "@/session";
 
 // How often the page asks whether the phone has connected.
@@ -126,6 +127,8 @@ function Pairing({ app }: { app: InstalledApp }) {
     await loadDevices();
   });
 
+  const title = `Connect your phone to ${app.name}`;
+  const heading = useScreenTitle(title);
   const stores = app.sisterApp?.stores ?? {};
   return (
     <div className="flex min-h-dvh flex-col">
@@ -140,8 +143,12 @@ function Pairing({ app }: { app: InstalledApp }) {
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-5 px-6 pt-2 pb-10">
         <div>
           <p className="font-display text-[13px] font-extrabold tracking-wide text-link">Pairing</p>
-          <h1 className="mt-1 font-display text-[30px] leading-9 font-black tracking-tight break-words">
-            Connect your phone to {app.name}
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="mt-1 font-display text-[30px] leading-9 font-black tracking-tight break-words outline-none"
+          >
+            {title}
           </h1>
         </div>
         <ol className="flex list-decimal flex-col gap-1 pl-5 leading-relaxed">
@@ -179,7 +186,7 @@ function Pairing({ app }: { app: InstalledApp }) {
 
 function StoreLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="font-semibold text-link underline-offset-4 hover:underline">
+    <a href={href} target="_blank" rel="noopener noreferrer" className="rounded-sm font-semibold text-link underline underline-offset-4">
       {children}
     </a>
   );

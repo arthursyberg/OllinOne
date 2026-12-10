@@ -14,11 +14,11 @@ import {
 import * as React from "react";
 
 import { api, type Device, type Invite, type Link, type UserDeletion, type UserInfo } from "@/api";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DeviceList } from "@/components/device-list";
+import { ConfirmDialog } from "@/components/dialog";
 import { LoadFailed } from "@/components/load-failed";
 import { OneTimeLink } from "@/components/one-time-link";
-import { PageHeading, SectionHeading } from "@/components/page-heading";
+import { PageHeader, SectionHeading } from "@/components/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -29,9 +29,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { when } from "@/lib/format";
 import { erasureProgress, timeLeft } from "@/lib/people";
 import { useAction } from "@/lib/use-action";
 import { useNow } from "@/lib/use-now";
+import { useReveal } from "@/lib/use-reveal";
 import { cn } from "@/lib/utils";
 import { errorText, useSession, useUser } from "@/session";
 
@@ -82,6 +84,8 @@ export function UsersPage() {
     if (said) setNotice(said);
   });
 
+  const said = useReveal<HTMLDivElement>(action.error || notice || shown);
+
   const invite = () =>
     action.run(async () => {
       const link = await api.createInvite();
@@ -89,9 +93,31 @@ export function UsersPage() {
       await reload();
     });
 
-  if (data.state === "loading") return <LoadingList />;
-  if (data.state === "failed") {
-    return <LoadFailed message={`The Users could not be loaded. ${data.message}`} retry={load} />;
+  const header = (
+    <PageHeader
+      title="Users"
+      lede="Everyone who can sign in to this Hub. Admins also manage the Hub."
+      actions={
+        data.state === "loaded" && (
+          <Button onClick={() => void invite()} disabled={action.pending}>
+            <UserPlus aria-hidden="true" />
+            Invite someone
+          </Button>
+        )
+      }
+    />
+  );
+  if (data.state !== "loaded") {
+    return (
+      <div className="flex flex-col gap-5">
+        {header}
+        {data.state === "loading" ? (
+          <LoadingList />
+        ) : (
+          <LoadFailed message={`The Users could not be loaded. ${data.message}`} retry={load} />
+        )}
+      </div>
+    );
   }
 
   const pending = data.deletions.filter((d) => d.canUndo);
@@ -99,14 +125,9 @@ export function UsersPage() {
 
   return (
     <div className="flex flex-col gap-8">
-      <div>
-        <PageHeading title="Users" lede="Everyone who can sign in to this Hub. Admins also manage the Hub.">
-          <Button onClick={() => void invite()} disabled={action.pending}>
-            <UserPlus aria-hidden="true" />
-            Invite someone
-          </Button>
-        </PageHeading>
-        <div className="flex flex-col gap-3" aria-live="polite">
+      <div className="flex flex-col gap-4">
+        {header}
+        <div ref={said} className="flex flex-col gap-3 empty:hidden">
           {action.error && <Alert variant="destructive">{action.error}</Alert>}
           {notice && <Alert>{notice}</Alert>}
           {shown && <OneTimeLink key={shown.link.url} title={shown.title} link={shown.link} onDismiss={() => setShown(null)} />}
@@ -114,7 +135,7 @@ export function UsersPage() {
       </div>
 
       {pending.length > 0 && (
-        <section aria-labelledby="pending-deletions">
+        <section aria-labelledby="pending-deletions" className="flex flex-col gap-3">
           <SectionHeading
             id="pending-deletions"
             title="Being deleted"
@@ -161,7 +182,7 @@ export function UsersPage() {
         </Card>
       </section>
 
-      <section aria-labelledby="invites">
+      <section aria-labelledby="invites" className="flex flex-col gap-3">
         <SectionHeading
           id="invites"
           title="Open invites"
@@ -179,8 +200,8 @@ export function UsersPage() {
                       Invite by {i.createdBy || "a former Admin"}
                     </span>
                     <span className="block text-sm text-muted-foreground">
-                      Made {new Date(i.createdAt).toLocaleString()} · works until{" "}
-                      {new Date(i.expiresAt).toLocaleString()}
+                      Made {when(i.createdAt)} · works until{" "}
+                      {when(i.expiresAt)}
                     </span>
                   </span>
                   <Button
@@ -195,7 +216,7 @@ export function UsersPage() {
                       })
                     }
                   >
-                    Revoke
+                    Revoke<span className="sr-only"> the invite made {when(i.createdAt)}</span>
                   </Button>
                 </li>
               ))}
@@ -205,7 +226,7 @@ export function UsersPage() {
       </section>
 
       {past.length > 0 && (
-        <section aria-labelledby="erased">
+        <section aria-labelledby="erased" className="flex flex-col gap-3">
           <SectionHeading
             id="erased"
             title="Deleted Users"
@@ -221,7 +242,7 @@ export function UsersPage() {
 
       <ConfirmDialog
         open={deleting !== null}
-        onOpenChange={(open) => !open && setDeleting(null)}
+        onClose={() => setDeleting(null)}
         title={`Delete ${deleting?.username ?? ""}?`}
         confirmLabel="Delete"
         pendingLabel="Deleting…"
@@ -265,7 +286,7 @@ function PendingDeletion({ deletion: d, busy, onUndo }: { deletion: UserDeletion
           <span className="block text-sm text-muted-foreground">
             Deleted by {d.deletedBy || "a former Admin"}. Erased in{" "}
             <strong className="text-foreground">{timeLeft(d.eraseAt, now)}</strong>, at{" "}
-            {new Date(d.eraseAt).toLocaleString()}, unless you undo it.
+            {when(d.eraseAt)}, unless you undo it.
           </span>
         </span>
         <Button variant="secondary" disabled={busy} onClick={onUndo} aria-label={`Undo deleting ${who}`}>
@@ -283,11 +304,11 @@ function ErasedUser({ deletion: d }: { deletion: UserDeletion }) {
     <li>
       <Card className="p-4">
         <details className="group">
-          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-xl outline-none focus-visible:ring-4 focus-visible:ring-ring/40 [&::-webkit-details-marker]:hidden">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-xl [&::-webkit-details-marker]:hidden">
             <span className="min-w-0 flex-1">
               <span className="block font-semibold">{who}</span>
               <span className="block text-sm text-muted-foreground">
-                {d.erasedAt ? `Erased ${new Date(d.erasedAt).toLocaleString()}. ` : ""}
+                {d.erasedAt ? `Erased ${when(d.erasedAt)}. ` : ""}
                 {erasureProgress(d)}.
               </span>
             </span>
@@ -303,13 +324,13 @@ function ErasedUser({ deletion: d }: { deletion: UserDeletion }) {
                   <span className="font-semibold">{a.name}</span>
                   <span className="text-muted-foreground">
                     {a.confirmedAt
-                      ? `confirmed ${new Date(a.confirmedAt).toLocaleString()}`
+                      ? `confirmed ${when(a.confirmedAt)}`
                       : !a.installed
                         ? "waiting until it is installed again"
                         : "not yet confirmed" +
                           (a.attempts
                             ? `, ${a.attempts} tries (${a.lastError ?? "no answer"}); trying again ${
-                                a.nextAttemptAt ? new Date(a.nextAttemptAt).toLocaleString() : "soon"
+                                a.nextAttemptAt ? when(a.nextAttemptAt) : "soon"
                               }`
                             : "")}
                   </span>
@@ -372,7 +393,7 @@ function UserRow({
             )}
           </span>
           <span className="block text-sm text-muted-foreground">
-            {u.lastSignInAt ? `Last signed in ${new Date(u.lastSignInAt).toLocaleString()}` : "Never signed in"}
+            {u.lastSignInAt ? `Last signed in ${when(u.lastSignInAt)}` : "Never signed in"}
           </span>
         </span>
         <DropdownMenu>

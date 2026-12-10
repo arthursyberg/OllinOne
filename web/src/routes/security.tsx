@@ -6,13 +6,14 @@ import { api, type Device, type SessionInfo } from "@/api";
 import { DeviceList } from "@/components/device-list";
 import { LoadFailed } from "@/components/load-failed";
 import { NewPasswordFields, newPassword } from "@/components/new-password";
-import { PageHeading, SectionHeading } from "@/components/page-heading";
+import { PageHeader, SectionHeading } from "@/components/page-header";
 import { QrCode } from "@/components/qr-code";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { when, whenDay } from "@/lib/format";
 import { useAction } from "@/lib/use-action";
 import { errorText, useSession, useUser } from "@/session";
 
@@ -33,7 +34,7 @@ export function SecurityPage() {
   }, []);
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-5 pt-6 pb-10">
-      <PageHeading title="Password and sign-in" lede="How you sign in to this Hub, and where you are signed in." />
+      <PageHeader title="Password and sign-in" lede="How you sign in to this Hub, and where you are signed in." />
       <SecondFactor />
       <Sessions />
       <Phones />
@@ -66,7 +67,7 @@ function SecondFactor() {
   });
 
   return (
-    <section aria-labelledby="two-factor">
+    <section aria-labelledby="two-factor" className="flex flex-col gap-3">
       <SectionHeading
         id="two-factor"
         title="Two-factor sign-in"
@@ -119,7 +120,7 @@ function SecondFactor() {
         )}
         {user.secondFactor && user.role !== "admin" && (
           <details className="group border-t-2 border-border pt-3">
-            <summary className="flex min-h-11 cursor-pointer list-none items-center font-semibold text-link outline-none focus-visible:underline [&::-webkit-details-marker]:hidden">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center font-semibold text-link [&::-webkit-details-marker]:hidden">
               Turn off two-factor sign-in
             </summary>
             <div className="pt-2">
@@ -209,9 +210,9 @@ function Sessions() {
   });
 
   return (
-    <section aria-labelledby="sessions">
+    <section aria-labelledby="sessions" className="flex flex-col gap-3">
       <SectionHeading id="sessions" title="Where you are signed in" lede="Sign out a browser you no longer use." />
-      {revoke.error && <Alert variant="destructive" className="mb-3">{revoke.error}</Alert>}
+      {revoke.error && <Alert variant="destructive">{revoke.error}</Alert>}
       <LoadedList list={sessions} retry={load}>
         {(items: SessionInfo[]) => (
           <Card className="overflow-hidden">
@@ -224,8 +225,8 @@ function Sessions() {
                   <span className="min-w-0 flex-1">
                     <span className="block font-semibold break-words">{s.device || "Unknown browser"}</span>
                     <span className="block text-sm text-muted-foreground">
-                      Signed in {new Date(s.createdAt).toLocaleDateString()} · last seen{" "}
-                      {new Date(s.lastSeenAt).toLocaleString()}
+                      Signed in {whenDay(s.createdAt)} · last seen{" "}
+                      {when(s.lastSeenAt)}
                     </span>
                   </span>
                   {s.current ? (
@@ -266,21 +267,21 @@ function Phones() {
   });
 
   return (
-    <section aria-labelledby="phones">
+    <section aria-labelledby="phones" className="flex flex-col gap-3">
       <SectionHeading
         id="phones"
         title="Connected phones"
         lede={
           <>
             Disconnecting a phone signs its app out at once. Connect one from an App on your{" "}
-            <Link to="/" className="font-semibold text-link underline-offset-4 hover:underline">
+            <Link to="/" className="rounded-sm font-semibold text-link underline underline-offset-4">
               home screen
             </Link>
             .
           </>
         }
       />
-      {disconnect.error && <Alert variant="destructive" className="mb-3">{disconnect.error}</Alert>}
+      {disconnect.error && <Alert variant="destructive">{disconnect.error}</Alert>}
       <LoadedList list={devices} retry={load}>
         {(items: Device[]) => (
           <DeviceList devices={items} onDisconnect={disconnect.run} />
@@ -314,7 +315,7 @@ function ChangePassword() {
     setDone(true);
   });
   return (
-    <section aria-labelledby="password">
+    <section aria-labelledby="password" className="flex flex-col gap-3">
       <SectionHeading
         id="password"
         title="Change your password"

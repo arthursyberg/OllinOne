@@ -2,12 +2,16 @@ import { ArrowRight, CircleCheck, PackageCheck } from "lucide-react";
 import * as React from "react";
 
 import { api, ApiError, type AppUpdate, type Update } from "@/api";
-import { LoadedView, SectionPage, StatusDot, SubHeading, when } from "@/components/section-page";
+import { LoadedView } from "@/components/loaded-view";
+import { PageHeader, SectionHeading } from "@/components/page-header";
+import { StatusDot } from "@/components/status-dot";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { when } from "@/lib/format";
 import { useAction } from "@/lib/use-action";
 import { useLoad } from "@/lib/use-load";
+import { useReveal } from "@/lib/use-reveal";
 
 const outcomes: Record<Update["outcome"], { text: string; ok: boolean }> = {
   updated: { text: "Updated", ok: true },
@@ -26,7 +30,7 @@ function releaseName(v: string | null): string {
  * what changed in each.
  */
 export function UpdatesPage() {
-  const [release] = useLoad(() => api.updates());
+  const [release, reloadRelease] = useLoad(() => api.updates());
   const [apps, reloadApps] = useLoad(async () => {
     try {
       return (await api.appUpdates()).updates;
@@ -37,10 +41,12 @@ export function UpdatesPage() {
     }
   });
   const [feedback, setFeedback] = React.useState("");
+  const said = useReveal<HTMLDivElement>(feedback);
 
   return (
-    <SectionPage title="Updates" lede="The Release this Hub runs, and new versions of your Apps.">
-      <LoadedView value={release}>
+    <div className="flex flex-col gap-6">
+      <PageHeader title="Updates" lede="The Release this Hub runs, and new versions of your Apps." />
+      <LoadedView value={release} retry={reloadRelease}>
         {(u) => (
           <Card className="flex flex-col gap-3 p-5">
             <div className="flex items-center gap-3">
@@ -73,9 +79,11 @@ export function UpdatesPage() {
       </LoadedView>
 
       <section aria-labelledby="app-updates" className="flex flex-col gap-3">
-        <SubHeading id="app-updates">App updates</SubHeading>
-        {feedback && <Alert>{feedback}</Alert>}
-        <LoadedView value={apps}>
+        <SectionHeading id="app-updates" title="App updates" />
+        <div ref={said} className="empty:hidden">
+          {feedback && <Alert>{feedback}</Alert>}
+        </div>
+        <LoadedView value={apps} retry={reloadApps}>
           {(list) =>
             list.length === 0 ? (
               <Card className="flex items-center gap-3 p-4">
@@ -101,7 +109,7 @@ export function UpdatesPage() {
       </section>
 
       {release.state === "loaded" && <ReleaseHistory history={release.data.history} />}
-    </SectionPage>
+    </div>
   );
 }
 
@@ -146,7 +154,7 @@ function AppUpdateItem({ update: u, onUpdated }: { update: AppUpdate; onUpdated:
 function ReleaseHistory({ history }: { history: Update[] }) {
   return (
     <section aria-labelledby="release-history" className="flex flex-col gap-3">
-      <SubHeading id="release-history">Release history</SubHeading>
+      <SectionHeading id="release-history" title="Release history" />
       {history.length === 0 ? (
         <p className="text-muted-foreground">No updates yet.</p>
       ) : (

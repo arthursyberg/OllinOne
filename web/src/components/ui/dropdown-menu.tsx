@@ -24,7 +24,7 @@ function DropdownMenuContent({
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         className={cn(
-          "z-50 min-w-48 overflow-hidden rounded-2xl border-2 border-border bg-popover p-1.5 text-popover-foreground shadow-soft",
+          "z-50 min-w-48 overflow-hidden rounded-2xl border-2 border-border bg-popover p-1.5 text-popover-foreground shadow-soft outline-none",
           className,
         )}
         {...props}
@@ -48,7 +48,7 @@ function DropdownMenuItem({ className, ...props }: React.ComponentProps<typeof D
     <DropdownMenuPrimitive.Item
       data-slot="dropdown-menu-item"
       className={cn(
-        "flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 text-[15px] font-semibold outline-none select-none data-[disabled]:opacity-50 data-[highlighted]:bg-secondary [&_svg]:size-5 [&_svg]:text-muted-foreground",
+        "focus-inset flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 text-[15px] font-semibold select-none data-[disabled]:opacity-50 data-[highlighted]:bg-secondary [&_svg]:size-5 [&_svg]:text-muted-foreground",
         className,
       )}
       {...props}

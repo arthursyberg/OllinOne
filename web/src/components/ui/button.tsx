@@ -5,7 +5,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full font-display font-extrabold transition-[color,background-color,box-shadow,opacity] outline-none focus-visible:ring-4 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-60 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-5",
+  "inline-flex max-w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full text-center leading-tight [overflow-wrap:anywhere] font-display font-extrabold transition-[color,background-color,box-shadow,opacity] disabled:pointer-events-none disabled:opacity-60 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-5",
   {
     variants: {
       variant: {
@@ -17,9 +17,9 @@ const buttonVariants = cva(
         destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
       },
       size: {
-        default: "h-11 px-5 text-base",
-        sm: "h-9 px-4 text-sm",
-        lg: "h-14 px-8 text-lg",
+        default: "min-h-11 px-5 py-1.5 text-base",
+        sm: "min-h-9 px-4 py-1 text-sm",
+        lg: "min-h-14 px-8 py-2 text-lg",
         icon: "size-11",
       },
     },

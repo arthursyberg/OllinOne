@@ -4,6 +4,7 @@ import * as React from "react";
 import type { Device } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { when, whenDay } from "@/lib/format";
 
 /** DeviceList lists phones connected by Pairing, each with a way to disconnect it. */
 export function DeviceList({
@@ -30,8 +31,8 @@ export function DeviceList({
                 {d.name} <span className="font-normal text-muted-foreground">· {d.appName}</span>
               </span>
               <span className="block text-sm text-muted-foreground">
-                Connected {new Date(d.connectedAt).toLocaleDateString()} · last used{" "}
-                {new Date(d.lastSeenAt).toLocaleString()}
+                Connected {whenDay(d.connectedAt)} · last used{" "}
+                {when(d.lastSeenAt)}
               </span>
             </span>
             <Button

@@ -104,8 +104,7 @@ func TestFrontEndIsServedByTheHub(t *testing.T) {
 	hub := harness.Start(t)
 	c := hub.Client(t)
 	// Every screen's address opens the front end, which routes on the
-	// client: the launcher, sign-in, the settings area, the people screens
-	// and the legacy route.
+	// client: the launcher, sign-in, the settings area and the people screens.
 	for _, path := range []string{"/", "/sign-in", "/settings", "/settings/users", "/settings/restrictions",
 		"/security", "/pairing/notes", "/join", "/reset-password", "/recovery-kit"} {
 		r := c.Get(path)
@@ -118,13 +117,19 @@ func TestFrontEndIsServedByTheHub(t *testing.T) {
 	}
 
 	// The page and its stylesheets load everything from the Hub itself,
-	// fonts included: nothing is fetched from another host.
+	// fonts and the scripts of screens fetched when they first open included:
+	// nothing is fetched from another host.
 	page := c.Get("/")
 	assets := assetRefs(t, string(page.Body))
 	var scripts, styles, fonts int
+	seen := map[string]bool{}
 	for len(assets) > 0 {
 		path := assets[0]
 		assets = assets[1:]
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
 		r := c.Get(path)
 		if r.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s: %s", path, r.Status)
@@ -139,6 +144,7 @@ func TestFrontEndIsServedByTheHub(t *testing.T) {
 			if !strings.HasPrefix(ct, "text/javascript") {
 				t.Errorf("GET %s: Content-Type %q", path, ct)
 			}
+			assets = append(assets, scriptRefs(string(r.Body))...)
 		case strings.HasSuffix(path, ".css"):
 			styles++
 			if !strings.HasPrefix(ct, "text/css") {
@@ -156,8 +162,8 @@ func TestFrontEndIsServedByTheHub(t *testing.T) {
 			}
 		}
 	}
-	if scripts == 0 || styles == 0 || fonts == 0 {
-		t.Fatalf("the front end loads %d scripts, %d stylesheets and %d fonts, want each bundled", scripts, styles, fonts)
+	if scripts < 2 || styles == 0 || fonts == 0 {
+		t.Fatalf("the front end loads %d scripts, %d stylesheets and %d fonts, want each bundled, and screens in scripts of their own", scripts, styles, fonts)
 	}
 
 	if r := c.Get("/api/v1/no-such-endpoint"); r.StatusCode != http.StatusNotFound || errorCode(t, r) != "not_found" {
@@ -168,6 +174,9 @@ func TestFrontEndIsServedByTheHub(t *testing.T) {
 var (
 	htmlRef = regexp.MustCompile(`(?:src|href)="([^"]+)"`)
 	cssRef  = regexp.MustCompile(`url\(\s*['"]?([^'")]+)['"]?\s*\)`)
+	// The bundler writes the script of a screen as ./name-hash.js where it
+	// is imported.
+	scriptRef = regexp.MustCompile("[\"'`]\\./([\\w-]+\\.js)[\"'`]")
 )
 
 // assetRefs returns the Hub paths of the scripts and stylesheets a page
@@ -183,6 +192,15 @@ func assetRefs(t *testing.T, page string) []string {
 		if strings.HasSuffix(m[1], ".js") || strings.HasSuffix(m[1], ".css") {
 			paths = append(paths, m[1])
 		}
+	}
+	return paths
+}
+
+// scriptRefs returns the Hub paths of the scripts a script loads.
+func scriptRefs(script string) []string {
+	var paths []string
+	for _, m := range scriptRef.FindAllStringSubmatch(script, -1) {
+		paths = append(paths, "/assets/"+m[1])
 	}
 	return paths
 }

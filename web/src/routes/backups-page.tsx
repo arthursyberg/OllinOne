@@ -1,27 +1,25 @@
-import { ChevronRight, Cloud, HardDrive, type LucideIcon, Network, Plus, ShieldAlert, Usb } from "lucide-react";
+import { Cloud, HardDrive, type LucideIcon, Network, Plus, Usb } from "lucide-react";
 import * as React from "react";
-import { Link } from "react-router";
 
 import { api, type Backup, type Backups, type Destination, type DestinationKind } from "@/api";
 import { BucketFields, ExternalFields, externalKinds } from "@/components/destination-fields";
-import {
-  ConfirmButton,
-  LoadedView,
-  SectionPage,
-  Select,
-  StatusDot,
-  SubHeading,
-  type Tone,
-  toneOf,
-  when,
-} from "@/components/section-page";
+import { ConfirmButton } from "@/components/dialog";
+import { LoadedView } from "@/components/loaded-view";
+import { RecoveryKitNotice } from "@/components/notice-card";
+import { PageHeader, SectionHeading } from "@/components/page-header";
+import { StatusDot, type Tone, toneOf } from "@/components/status-dot";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import { Working } from "@/components/working";
 import { backupGlance, testRestoreGlance, testRestoreSummary } from "@/lib/backup-status";
+import { when } from "@/lib/format";
 import { useAction } from "@/lib/use-action";
+import { useFormFocus } from "@/lib/use-form-focus";
 import { useLoad } from "@/lib/use-load";
+import { cn } from "@/lib/utils";
 
 interface BackupsData {
   backups: Backups;
@@ -53,11 +51,15 @@ async function loadBackups(): Promise<BackupsData> {
   };
 }
 
-/** Feedback is what the last action on the screen did. */
-type Feedback = { text: string; ok: boolean } | null;
+/**
+ * Feedback is what the last action on the screen did. at is where it was
+ * asked for, and so where it is told: "now" for the buttons at the top, a
+ * Backup Destination's name or a backup's id.
+ */
+type Feedback = { at: string; text: string; ok: boolean } | null;
 
 /** Done records an action that changed backups: it reloads the screen, then says what happened. */
-type Done = (text: string, ok?: boolean) => Promise<void>;
+type Done = (at: string, text: string, ok?: boolean) => Promise<void>;
 
 /**
  * BackupsPage shows where backups go, with how the last backup to each
@@ -67,17 +69,20 @@ type Done = (text: string, ok?: boolean) => Promise<void>;
 export function BackupsPage() {
   const [data, reload] = useLoad(loadBackups);
   const [feedback, setFeedback] = React.useState<Feedback>(null);
-  const done: Done = async (text: string, ok = true) => {
+  const done: Done = async (at, text, ok = true) => {
     await reload();
-    setFeedback({ text, ok });
+    setFeedback({ at, text, ok });
   };
   return (
-    <SectionPage
-      title="Backups"
-      lede="Every night the Hub backs up all Apps' data and its own state, encrypted, to its own disk and to every place below."
-    >
-      <LoadedView value={data}>{(d) => <BackupsBody data={d} feedback={feedback} done={done} />}</LoadedView>
-    </SectionPage>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Backups"
+        lede="Every night the Hub backs up all Apps' data and its own state, encrypted, to its own disk and to every place below."
+      />
+      <LoadedView value={data} retry={reload}>
+        {(d) => <BackupsBody data={d} feedback={feedback} done={done} />}
+      </LoadedView>
+    </div>
   );
 }
 
@@ -93,12 +98,12 @@ function BackupsBody({
   const describe = (name: string) => data.destinations.find((d) => d.name === name)?.description ?? name;
   const backUp = useAction(async () => {
     await api.takeBackup();
-    await done("Backup taken.");
+    await done("now", "Backup taken.");
   });
   const test = useAction(async () => {
     const { results } = await api.testRestore();
     const summary = testRestoreSummary(results, describe);
-    await done(summary.text + (summary.ok ? "" : " See below."), summary.ok);
+    await done("now", summary.text + (summary.ok ? "" : " See below."), summary.ok);
   });
   const sampleName = (app: string) => (app === "hub" ? "the Hub's own state" : (data.names.get(app) ?? app));
   const external = data.destinations.find((d) => d.name === "external");
@@ -107,25 +112,8 @@ function BackupsBody({
 
   return (
     <>
-      {data.kitOutdated && (
-        <Link
-          to="/recovery-kit"
-          className="flex items-center gap-3.5 rounded-3xl bg-secondary p-4 outline-none hover:bg-secondary/80 focus-visible:ring-4 focus-visible:ring-ring/40"
-        >
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-card">
-            <ShieldAlert className="size-[22px] text-primary" aria-hidden="true" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block font-bold">Update your Recovery Kit</span>
-            <span className="block text-sm text-muted-foreground">
-              Add your backup key to it: without it, nobody can open your backups
-            </span>
-          </span>
-          <ChevronRight className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        </Link>
-      )}
+      {data.kitOutdated && <RecoveryKitNotice />}
 
-      {feedback && <Alert variant={feedback.ok ? "default" : "destructive"}>{feedback.text}</Alert>}
       {hubDiskBackup.state === "failed" && (
         <Alert variant="destructive">The last backup failed: {hubDiskBackup.error}</Alert>
       )}
@@ -144,27 +132,36 @@ function BackupsBody({
             {test.pending ? "Test-restoring…" : "Test restore now"}
           </Button>
         </div>
+        {backUp.pending && <Working>Backing everything up. This can take a few minutes.</Working>}
+        {test.pending && <Working>Test-restoring a sampled App from each place. This can take a few minutes.</Working>}
         {(backUp.error || test.error) && <Alert variant="destructive">{backUp.error || test.error}</Alert>}
+        <Said at="now" feedback={feedback} />
       </div>
 
       <section aria-labelledby="destinations" className="flex flex-col gap-3">
-        <SubHeading id="destinations">Where backups go</SubHeading>
-        <p className="max-w-prose text-[15px] leading-relaxed text-muted-foreground">
-          Keep copies off this machine too: on a drive or a share on your network, and in a bucket you own with an
-          S3-compatible provider such as Backblaze B2. Every week the Hub restores a sampled App from each place, to
-          prove its backups can be read back.
-        </p>
+        <SectionHeading
+          id="destinations"
+          title="Where backups go"
+          lede="Keep copies off this machine too: on a drive or a share on your network, and in a bucket you own with an S3-compatible provider such as Backblaze B2. Every week the Hub restores a sampled App from each place, to prove its backups can be read back."
+        />
         <ul className="flex flex-col gap-3">
           {data.destinations.map((d) => (
-            <DestinationItem key={d.name} d={d} filesystems={data.filesystems} sampleName={sampleName} done={done} />
+            <DestinationItem
+              key={d.name}
+              d={d}
+              filesystems={data.filesystems}
+              sampleName={sampleName}
+              feedback={feedback}
+              done={done}
+            />
           ))}
           {!external && (
-            <AddDestination label="Add a drive or share" icon={Usb}>
+            <AddDestination name="external" label="Add a drive or share" icon={Usb} feedback={feedback}>
               {(close) => <ExternalForm filesystems={data.filesystems} onCancel={close} done={done} />}
             </AddDestination>
           )}
           {!bucket && (
-            <AddDestination label="Add a bucket" icon={Cloud}>
+            <AddDestination name="bucket" label="Add a bucket" icon={Cloud} feedback={feedback}>
               {(close) => <BucketForm onCancel={close} done={done} />}
             </AddDestination>
           )}
@@ -172,17 +169,18 @@ function BackupsBody({
       </section>
 
       <section aria-labelledby="on-disk" className="flex flex-col gap-3">
-        <SubHeading id="on-disk">Backups on the Hub's disk</SubHeading>
-        <p className="text-[15px] text-muted-foreground">
-          Kept: the last backup of each of 7 days, 4 weeks and 12 months.
-        </p>
+        <SectionHeading
+          id="on-disk"
+          title="Backups on the Hub's disk"
+          lede="Kept: the last backup of each of 7 days, 4 weeks and 12 months."
+        />
         {data.backups.backups.length === 0 ? (
           <p className="text-muted-foreground">No backups yet.</p>
         ) : (
           <Card className="overflow-hidden">
             <ul className="divide-y-2 divide-border">
               {data.backups.backups.map((b) => (
-                <BackupItem key={b.id} backup={b} names={data.names} done={done} />
+                <BackupItem key={b.id} backup={b} names={data.names} feedback={feedback} done={done} />
               ))}
             </ul>
           </Card>
@@ -190,6 +188,12 @@ function BackupsBody({
       </section>
     </>
   );
+}
+
+/** Said is the last action's feedback, if it was asked for at this place. */
+function Said({ at, feedback }: { at: string; feedback: Feedback }) {
+  if (feedback?.at !== at) return null;
+  return <Alert variant={feedback.ok ? "default" : "destructive"}>{feedback.text}</Alert>;
 }
 
 const kindIcons: Record<DestinationKind, LucideIcon> = {
@@ -214,22 +218,21 @@ function DestinationItem({
   d,
   filesystems,
   sampleName,
+  feedback,
   done,
 }: {
   d: Destination;
   filesystems: string[];
   sampleName: (app: string) => string;
+  feedback: Feedback;
   done: Done;
 }) {
   const [editing, setEditing] = React.useState(false);
-  const saved: Done = async (text) => {
+  const focus = useFormFocus(editing);
+  const saved: Done = async (at, text) => {
     setEditing(false);
-    await done(text);
+    await done(at, text);
   };
-  const remove = useAction(async () => {
-    await api.removeDestination(d.name);
-    await done(`Backups no longer go to ${d.description}.`);
-  });
   const Icon = kindIcons[d.kind] ?? HardDrive;
   const backup = backupGlance(d);
   const test = testRestoreGlance(d);
@@ -272,7 +275,7 @@ function DestinationItem({
         </dl>
         {d.name !== "hub-disk" &&
           (editing ? (
-            <div className="border-t-2 border-border pt-4">
+            <div ref={focus.form} className="border-t-2 border-border pt-4">
               {d.name === "external" ? (
                 <ExternalForm filesystems={filesystems} current={d} onCancel={() => setEditing(false)} done={saved} />
               ) : (
@@ -281,19 +284,26 @@ function DestinationItem({
             </div>
           ) : (
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>
-                Edit
+              <Button ref={focus.opener} type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>
+                Edit<span className="sr-only"> {d.description}</span>
               </Button>
               <ConfirmButton
-                label="Stop backing up here"
-                question={`Stop backing up to ${d.description}? The backups already there stay.`}
+                variant="outline"
+                size="sm"
+                title="Stop backing up here?"
+                question={`Backups no longer go to ${d.description}. The backups already there stay.`}
                 confirmLabel="Stop backing up here"
-                pending={remove.pending}
-                onConfirm={remove.run}
-              />
+                pendingLabel="Stopping…"
+                confirm={async () => {
+                  await api.removeDestination(d.name);
+                  await done(d.name, `Backups no longer go to ${d.description}.`);
+                }}
+              >
+                Stop backing up here<span className="sr-only">: {d.description}</span>
+              </ConfirmButton>
             </div>
           ))}
-        {remove.error && <Alert variant="destructive">{remove.error}</Alert>}
+        <Said at={d.name} feedback={feedback} />
       </Card>
     </li>
   );
@@ -309,47 +319,54 @@ function Glance({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex gap-2.5 rounded-2xl bg-secondary/60 px-3.5 py-2.5">
-      <StatusDot tone={tone} />
-      <div className="min-w-0 text-[15px] leading-snug">
-        <dt className="text-sm font-semibold text-muted-foreground">{label}</dt>
-        <dd className={tone === "failed" ? "break-words text-destructive" : "break-words"}>{children}</dd>
-      </div>
+    <div className="rounded-2xl bg-secondary/60 px-3.5 py-2.5 text-[15px] leading-snug">
+      <dt className="flex items-start gap-2.5 text-sm font-semibold text-muted-foreground">
+        <StatusDot tone={tone} />
+        {label}
+      </dt>
+      <dd className={cn("pl-5 break-words", tone === "failed" && "text-destructive")}>{children}</dd>
     </div>
   );
 }
 
 /** AddDestination is a button that opens the form adding a Backup Destination. */
 function AddDestination({
+  name,
   label,
   icon: Icon,
+  feedback,
   children,
 }: {
+  name: Destination["name"];
   label: string;
   icon: LucideIcon;
+  feedback: Feedback;
   children: (close: () => void) => React.ReactNode;
 }) {
   const [open, setOpen] = React.useState(false);
+  const focus = useFormFocus(open);
   return (
-    <li>
+    <li className="flex flex-col gap-2">
       {open ? (
-        <Card className="flex flex-col gap-3 p-4">
-          <p className="flex items-center gap-2 font-display text-lg font-extrabold">
+        <Card ref={focus.form} className="flex flex-col gap-3 p-4">
+          <h3 className="flex items-center gap-2 font-display text-lg font-extrabold">
             <Icon className="size-5 text-primary" aria-hidden="true" />
             {label}
-          </p>
+          </h3>
           {children(() => setOpen(false))}
         </Card>
       ) : (
         <button
+          ref={focus.opener}
           type="button"
           onClick={() => setOpen(true)}
-          className="flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-2xl border-2 border-dashed border-border px-4 py-3 text-left font-semibold outline-none hover:bg-secondary focus-visible:ring-4 focus-visible:ring-ring/40"
+          className="flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-2xl border-2 border-dashed border-border px-4 py-3 text-left font-semibold hover:bg-secondary"
         >
           <Plus className="size-5 text-primary" aria-hidden="true" />
           {label}
         </button>
       )}
+      <Said at={name} feedback={feedback} />
     </li>
   );
 }
@@ -393,11 +410,7 @@ function DestinationForm({
           Cancel
         </Button>
       </div>
-      {save.pending && (
-        <p className="text-sm text-muted-foreground" role="status">
-          The Hub is reaching it and checking it can write there.
-        </p>
-      )}
+      {save.pending && <Working>The Hub is reaching it and checking it can write there.</Working>}
     </form>
   );
 }
@@ -420,7 +433,7 @@ function ExternalForm({
     <DestinationForm
       name="external"
       onCancel={onCancel}
-      onSaved={() => done("The Hub reached it, checked it and will back up there every night.")}
+      onSaved={() => done("external", "The Hub reached it, checked it and will back up there every night.")}
     >
       <div className="flex flex-col gap-2">
         <Label htmlFor={kindId}>What is it?</Label>
@@ -451,7 +464,7 @@ function BucketForm({
     <DestinationForm
       name="bucket"
       onCancel={onCancel}
-      onSaved={() => done("The Hub reached the bucket, checked it and will back up there every night.")}
+      onSaved={() => done("bucket", "The Hub reached the bucket, checked it and will back up there every night.")}
     >
       <input type="hidden" name="kind" value="s3" />
       <BucketFields current={current} />
@@ -469,19 +482,17 @@ const backupKinds: Record<Backup["kind"], string> = {
 function BackupItem({
   backup: b,
   names,
+  feedback,
   done,
 }: {
   backup: Backup;
   names: Map<string, string>;
+  feedback: Feedback;
   done: Done;
 }) {
   const [app, setApp] = React.useState(b.apps[0] ?? "");
   const pickId = React.useId();
   const name = names.get(app) ?? app;
-  const restore = useAction(async () => {
-    await api.restoreApp(b.id, app);
-    await done(`${name} was restored to the backup of ${when(b.takenAt)}.`);
-  });
   return (
     <li className="flex flex-col gap-3 px-4 py-3">
       <div>
@@ -504,16 +515,21 @@ function BackupItem({
             ))}
           </Select>
           <ConfirmButton
-            label="Restore this App"
-            question={`Restore ${name} to this backup? Its data now will be replaced by the backup's.`}
+            variant="outline"
+            title={`Restore ${name}?`}
+            question={`Its data now will be replaced by the backup of ${when(b.takenAt)}.`}
             confirmLabel={`Restore ${name}`}
-            pending={restore.pending}
-            onConfirm={restore.run}
-            size="default"
-          />
+            pendingLabel="Restoring…"
+            confirm={async () => {
+              await api.restoreApp(b.id, app);
+              await done(b.id, `${name} was restored to the backup of ${when(b.takenAt)}.`);
+            }}
+          >
+            Restore this App<span className="sr-only"> from the backup of {when(b.takenAt)}</span>
+          </ConfirmButton>
         </div>
       )}
-      {restore.error && <Alert variant="destructive">{restore.error}</Alert>}
+      <Said at={b.id} feedback={feedback} />
     </li>
   );
 }

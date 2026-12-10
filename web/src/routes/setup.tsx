@@ -9,7 +9,6 @@ import { FormFooter } from "@/components/form-footer";
 import { NewPasswordFields, newPassword } from "@/components/new-password";
 import { RecoveryKitSheet } from "@/components/recovery-kit-sheet";
 import { RepairKeyField } from "@/components/repair-key-field";
-import { Select } from "@/components/section-page";
 import {
   CloudflareCosts,
   ConnectorLogs,
@@ -25,6 +24,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { Working } from "@/components/working";
 import { setupScreen } from "@/lib/setup-screen";
 import { tidyDomain } from "@/lib/tunnel-change";
@@ -423,7 +423,7 @@ function AdminStep({
         </div>
         <FormFooter error={create.error} pending={create.pending} label="Continue" pendingLabel="Creating…">
           {status.canRestore && (
-            <Button type="button" variant="ghost" size="lg" className="h-auto min-h-14 w-full whitespace-normal" onClick={() => setRestoring(true)}>
+            <Button type="button" variant="ghost" size="lg" className="w-full" onClick={() => setRestoring(true)}>
               Bringing back an old Hub? Restore from a backup
             </Button>
           )}

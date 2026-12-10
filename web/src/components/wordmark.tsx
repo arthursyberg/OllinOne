@@ -9,7 +9,7 @@ export function Wordmark({ className }: { className?: string }) {
       to="/"
       aria-label="OllinOne, home"
       className={cn(
-        "rounded-full font-display text-xl font-black tracking-tight text-foreground outline-none focus-visible:ring-4 focus-visible:ring-ring/40",
+        "rounded-full font-display text-xl font-black tracking-tight text-foreground",
         className,
       )}
     >

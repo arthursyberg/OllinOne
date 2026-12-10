@@ -1,9 +1,9 @@
 import * as React from "react";
 
 import type { Destination, DestinationKind } from "@/api";
-import { Select } from "@/components/section-page";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 
 // The fields that reach a Backup Destination, shared by the Backups screen,
 // which adds one, and a Hub Restore, which reads one.

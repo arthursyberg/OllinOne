@@ -5,16 +5,22 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { api, ApiError, type AppRestriction, type AppStatus, type KeptData, type LogLine } from "@/api";
 import { SourceBadge, StateBadge, stateText, Tag } from "@/components/app-badges";
 import { AppIcon } from "@/components/app-icon";
-import { Dialog } from "@/components/dialog";
-import { BackLink, PageHeader } from "@/components/page-header";
+import { ConfirmDialog, Dialog, DialogActions } from "@/components/dialog";
+import { LoadFailed } from "@/components/load-failed";
+import { LoadedView } from "@/components/loaded-view";
+import { BackLink, PageHeader, SectionHeading } from "@/components/page-header";
+import { RestrictionForm } from "@/components/restriction-form";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Working } from "@/components/working";
-import { byteSize, dateTime } from "@/lib/app-format";
+import { byteSize, when } from "@/lib/format";
+import { restrictionSummary } from "@/lib/people";
 import { useAction } from "@/lib/use-action";
+import { useLoad } from "@/lib/use-load";
+import { useReveal } from "@/lib/use-reveal";
 import { cn } from "@/lib/utils";
 import { errorText } from "@/session";
 
@@ -67,7 +73,7 @@ export function AppsPage() {
 
   return (
     <div className="flex flex-col gap-8">
-      <section>
+      <section className="flex flex-col gap-5">
         <PageHeader
           title="Apps"
           lede="The Apps installed on this Hub, whether they are running and healthy, and who may open them."
@@ -81,18 +87,10 @@ export function AppsPage() {
           }
         />
         {outcome && (
-          <Alert variant={outcome.error ? "destructive" : "default"} className="mb-4">
-            {outcome.text}
-          </Alert>
+          <Alert variant={outcome.error ? "destructive" : "default"}>{outcome.text}</Alert>
         )}
         {error && (
-          <div className="flex flex-col items-start gap-3">
-            <Alert variant="destructive">The installed Apps could not be loaded. {error}</Alert>
-            <Button variant="secondary" onClick={() => setReload((n) => n + 1)}>
-              <RotateCw aria-hidden="true" />
-              Try again
-            </Button>
-          </div>
+          <LoadFailed message={`The installed Apps could not be loaded. ${error}`} retry={() => setReload((n) => n + 1)} />
         )}
         {!error && rows === null && (
           <div className="flex flex-col gap-2" role="status" aria-label="Loading the installed Apps">
@@ -125,12 +123,6 @@ export function AppsPage() {
   );
 }
 
-/** whoCanOpen says who an App's Restriction lets open it. */
-function whoCanOpen(r: AppRestriction): string {
-  if (!r.restricted) return "Every User can open it";
-  return r.users.length === 0 ? "Nobody can open it" : `Only ${r.users.join(", ")} can open it`;
-}
-
 function AppRow({ row }: { row: Row }) {
   const id = "app" in row ? row.app.id : row.id;
   const name = "app" in row ? row.app.name : row.name;
@@ -138,7 +130,7 @@ function AppRow({ row }: { row: Row }) {
   return (
     <Link
       to={encodeURIComponent(id)}
-      className="flex min-h-20 items-center gap-3.5 px-4 py-3 outline-none hover:bg-secondary focus-visible:bg-secondary"
+      className="focus-inset flex min-h-20 items-center gap-3.5 px-4 py-3 hover:bg-secondary"
     >
       <AppIcon id={id} name={name} src={icon} className="size-12 rounded-2xl shadow-none [&_span]:text-xl" />
       <span className="min-w-0 flex-1">
@@ -157,7 +149,7 @@ function AppRow({ row }: { row: Row }) {
           )}
         </span>
         {"app" in row && (
-          <span className="mt-1 block truncate text-sm text-muted-foreground">{whoCanOpen(row.restriction)}</span>
+          <span className="mt-1 block truncate text-sm text-muted-foreground">{restrictionSummary(row.restriction)} can open it</span>
         )}
       </span>
       <ChevronRight className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -171,6 +163,7 @@ function KeptDataSection() {
   const [error, setError] = React.useState("");
   const [purging, setPurging] = React.useState<KeptData | null>(null);
   const [purged, setPurged] = React.useState("");
+  const said = useReveal<HTMLDivElement>(purged);
   const load = React.useCallback(() => {
     api
       .keptData()
@@ -183,16 +176,16 @@ function KeptDataSection() {
   React.useEffect(load, [load]);
 
   return (
-    <section aria-labelledby="kept-data">
-      <h2 id="kept-data" className="font-display text-xl font-black">
-        Kept App Data
-      </h2>
-      <p className="mt-1 mb-3 max-w-prose text-muted-foreground">
-        An Uninstalled App keeps its App Data, so installing it again from the Shop picks up where it left off. Purge it
-        to destroy it for good.
-      </p>
-      {purged && <Alert className="mb-3">{purged}</Alert>}
-      {error && <Alert variant="destructive">The kept App Data could not be loaded. {error}</Alert>}
+    <section aria-labelledby="kept-data" className="flex flex-col gap-3">
+      <SectionHeading
+        id="kept-data"
+        title="Kept App Data"
+        lede="An Uninstalled App keeps its App Data, so installing it again from the Shop picks up where it left off. Purge it to destroy it for good."
+      />
+      <div ref={said} className="empty:hidden">
+        {purged && <Alert>{purged}</Alert>}
+      </div>
+      {error && <LoadFailed message={`The kept App Data could not be loaded. ${error}`} retry={load} />}
       {!error && kept === null && <div className="h-16 animate-pulse rounded-2xl bg-muted" role="status" aria-label="Loading" />}
       {kept !== null && kept.length === 0 && (
         <p className="rounded-2xl bg-secondary px-4 py-3 text-[15px]">No App Data is kept. Apps you Uninstall keep theirs here.</p>
@@ -205,15 +198,17 @@ function KeptDataSection() {
                 <span className="block font-semibold">{k.name}</span>
                 <span className="block text-sm text-muted-foreground">
                   {k.bytes === null ? "Size unknown" : byteSize(k.bytes)}
-                  {k.uninstalledAt && ` · Uninstalled ${dateTime(k.uninstalledAt)}`}
+                  {k.uninstalledAt && ` · Uninstalled ${when(k.uninstalledAt)}`}
                 </span>
               </span>
               <span className="flex gap-2">
                 <Button asChild variant="secondary" size="sm">
-                  <Link to={`/settings/shop/${encodeURIComponent(k.appId)}`}>Install again</Link>
+                  <Link to={`/settings/shop/${encodeURIComponent(k.appId)}`}>
+                    Install again<span className="sr-only">: {k.name}</span>
+                  </Link>
                 </Button>
                 <Button variant="outline" size="sm" className="text-destructive" onClick={() => setPurging(k)}>
-                  Purge…
+                  Purge…<span className="sr-only"> the App Data of {k.name}</span>
                 </Button>
               </span>
             </li>
@@ -310,10 +305,6 @@ function ConfirmName({
   );
 }
 
-function DialogActions({ children }: { children: React.ReactNode }) {
-  return <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{children}</div>;
-}
-
 /**
  * AppPage manages one installed App: its state, health and logs, stopping
  * and starting it, its updates, who may open it, and Uninstalling it.
@@ -337,14 +328,20 @@ export function AppPage() {
     void load();
   }, [load]);
   // The App opens at its top, not wherever the list was scrolled to.
-  React.useEffect(() => window.scrollTo(0, 0), [id]);
+  React.useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [id]);
   const back = { to: "/settings/apps", label: "Apps" };
 
   if (error && !st) {
     return (
-      <div className="flex flex-col gap-3">
-        <BackLink {...back} />
-        <Alert variant="destructive">{error.missing ? "This App is not installed." : error.text}</Alert>
+      <div className="flex flex-col gap-5">
+        <PageHeader back={back} title={error.missing ? "App not found" : "This App could not be loaded"} />
+        {error.missing ? (
+          <Alert variant="destructive">This App is not installed.</Alert>
+        ) : (
+          <LoadFailed message={error.text} retry={() => void load()} />
+        )}
       </div>
     );
   }
@@ -360,32 +357,32 @@ export function AppPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <BackLink {...back} />
-        <div className="flex flex-wrap items-center gap-4">
-          <AppIcon id={st.id} name={st.name} src={st.icon} />
-          <div className="min-w-0 flex-1">
-            <h2 className="font-display text-[26px] leading-8 font-black tracking-tight break-words">{st.name}</h2>
-            <p className="text-muted-foreground">
-              Version {st.version}
-            </p>
+      <PageHeader
+        back={back}
+        title={st.name}
+        icon={<AppIcon id={st.id} name={st.name} src={st.icon} />}
+        details={
+          <>
+            <p className="text-muted-foreground">Version {st.version}</p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               <StateBadge status={st} />
               <SourceBadge unreviewed={st.source === "community"} />
             </div>
-          </div>
+          </>
+        }
+        actions={
           <Button asChild variant="secondary" className="w-full sm:w-auto">
             <a href={st.url}>
               Open
               <ExternalLink aria-hidden="true" />
             </a>
           </Button>
-        </div>
-      </div>
+        }
+      />
       {error && <Alert variant="destructive">The state shown may be out of date. {error.text}</Alert>}
       <RunningCard st={st} onChange={setSt} />
       <VersionCard st={st} onChange={load} />
-      <RestrictionCard appId={st.id} />
+      <RestrictionCard app={st} />
       <LogsCard appId={st.id} onLoaded={() => void load()} />
       <UninstallCard st={st} />
     </div>
@@ -395,10 +392,8 @@ export function AppPage() {
 function CardSection({ title, children, className }: { title: string; children: React.ReactNode; className?: string }) {
   const id = React.useId();
   return (
-    <section aria-labelledby={id}>
-      <h3 id={id} className="mb-2 font-display text-lg font-extrabold">
-        {title}
-      </h3>
+    <section aria-labelledby={id} className="flex flex-col gap-2">
+      <SectionHeading id={id} title={title} />
       <Card className={cn("flex flex-col gap-4 p-5", className)}>{children}</Card>
     </section>
   );
@@ -486,7 +481,6 @@ function VersionCard({ st, onChange }: { st: AppStatus; onChange: () => Promise<
       await api.rollBackApp(st.id);
       setDone(`${st.name} was rolled back to ${version}.`);
     } finally {
-      setConfirmRollback(false);
       await onChange();
     }
   });
@@ -523,7 +517,7 @@ function VersionCard({ st, onChange }: { st: AppStatus; onChange: () => Promise<
       {st.rollback && (
         <div className="flex flex-col gap-3">
           <p>
-            Updated from {st.rollback.version} on {dateTime(st.rollback.updatedAt)}.
+            Updated from {st.rollback.version} on {when(st.rollback.updatedAt)}.
           </p>
           <Button
             variant="outline"
@@ -534,137 +528,53 @@ function VersionCard({ st, onChange }: { st: AppStatus; onChange: () => Promise<
             <RotateCcw aria-hidden="true" />
             Roll back to {st.rollback.version}…
           </Button>
-          <Dialog
+          <ConfirmDialog
             open={confirmRollback}
             onClose={() => setConfirmRollback(false)}
-            busy={rollback.pending}
             title={`Roll ${st.name} back to ${st.rollback.version}?`}
-            description={
-              <>
-                Rolling back restores the backup taken just before the update, on {dateTime(st.rollback.updatedAt)}.{" "}
-                <strong className="text-foreground">Everything changed in {st.name} since then is lost.</strong>
-              </>
-            }
+            confirmLabel="Roll back"
+            pendingLabel="Rolling back…"
+            destructive
+            confirm={() => rollback.run(st.rollback!.version)}
           >
-            <div className="flex flex-col gap-4">
-              {rollback.pending && <Working>Restoring the backup and rolling {st.name} back…</Working>}
-              <DialogActions>
-                <Button variant="secondary" onClick={() => setConfirmRollback(false)} disabled={rollback.pending}>
-                  Cancel
-                </Button>
-                <Button variant="destructive" onClick={() => void rollback.run(st.rollback!.version)} disabled={rollback.pending}>
-                  Roll back
-                </Button>
-              </DialogActions>
-            </div>
-          </Dialog>
+            <p>
+              Rolling back restores the backup taken just before the update, on {when(st.rollback.updatedAt)}.{" "}
+              <strong className="text-foreground">Everything changed in {st.name} since then is lost.</strong>
+            </p>
+            {rollback.pending && <Working>Restoring the backup and rolling {st.name} back…</Working>}
+          </ConfirmDialog>
         </div>
       )}
     </CardSection>
   );
 }
 
-/**
- * RestrictionCard sets the App's Restriction: every User may open it, or
- * only those ticked. Users left out don't see it and are refused at
- * sign-in to it.
- */
-function RestrictionCard({ appId }: { appId: string }) {
-  const [saved, setSaved] = React.useState<AppRestriction | null>(null);
-  const [draft, setDraft] = React.useState<AppRestriction | null>(null);
-  const [usernames, setUsernames] = React.useState<string[]>([]);
-  const [loadError, setLoadError] = React.useState("");
-  const [justSaved, setJustSaved] = React.useState(false);
-  React.useEffect(() => {
-    Promise.all([api.appRestriction(appId), api.users()])
-      .then(([r, { users }]) => {
-        setSaved(r);
-        setDraft(r);
-        setUsernames(users.map((u) => u.username));
-      })
-      .catch((err) => setLoadError(errorText(err)));
-  }, [appId]);
-  const save = useAction(async () => {
-    if (!draft) return;
-    const r = await api.setAppRestriction(appId, draft);
-    setSaved(r);
-    setDraft(r);
-    setJustSaved(true);
+/** RestrictionCard shows who may open the App, and changes it. */
+function RestrictionCard({ app }: { app: AppStatus }) {
+  const [data, reload] = useLoad(async () => {
+    const [saved, { users }] = await Promise.all([api.appRestriction(app.id), api.users()]);
+    return { saved, usernames: users.map((u) => u.username) };
   });
-  const group = React.useId();
-
-  if (loadError) {
-    return (
-      <CardSection title="Who can open it">
-        <Alert variant="destructive">{loadError}</Alert>
-      </CardSection>
-    );
-  }
-  if (!saved || !draft) {
-    return (
-      <CardSection title="Who can open it">
-        <div className="h-24 animate-pulse rounded-2xl bg-muted" role="status" aria-label="Loading" />
-      </CardSection>
-    );
-  }
-  const changed = draft.restricted !== saved.restricted || [...draft.users].sort().join() !== [...saved.users].sort().join();
-  const edit = (r: AppRestriction) => {
-    setDraft(r);
-    setJustSaved(false);
-  };
   return (
     <CardSection title="Who can open it">
-      <p className="text-muted-foreground">{whoCanOpen(saved)}. Users who can't open it don't see it on their home screen.</p>
-      <fieldset className="flex flex-col gap-1" disabled={save.pending}>
-        <legend className="sr-only">Who can open it</legend>
-        <label className="flex min-h-11 cursor-pointer items-center gap-3 font-semibold">
-          <input
-            type="radio"
-            name={group}
-            className="size-5 accent-primary"
-            checked={!draft.restricted}
-            onChange={() => edit({ ...draft, restricted: false })}
-          />
-          Every User
-        </label>
-        <label className="flex min-h-11 cursor-pointer items-center gap-3 font-semibold">
-          <input
-            type="radio"
-            name={group}
-            className="size-5 accent-primary"
-            checked={draft.restricted}
-            onChange={() => edit({ ...draft, restricted: true })}
-          />
-          Only the Users I pick
-        </label>
-        {draft.restricted && (
-          <ul className="mt-1 ml-8 grid gap-1 sm:grid-cols-2" aria-label="Users who can open it">
-            {usernames.map((u) => (
-              <li key={u}>
-                <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-2 hover:bg-secondary">
-                  <input
-                    type="checkbox"
-                    className="size-5 accent-primary"
-                    checked={draft.users.includes(u)}
-                    onChange={(e) =>
-                      edit({
-                        ...draft,
-                        users: e.target.checked ? [...draft.users, u] : draft.users.filter((x) => x !== u),
-                      })
-                    }
-                  />
-                  <span className="truncate">{u}</span>
-                </label>
-              </li>
-            ))}
-          </ul>
+      <LoadedView value={data} retry={reload}>
+        {({ saved, usernames }) => (
+          <>
+            <p className="text-muted-foreground">
+              {restrictionSummary(saved)} can open it. Users who can't open it don't see it on their home screen.
+            </p>
+            <RestrictionForm
+              appName={app.name}
+              saved={saved}
+              usernames={usernames}
+              onSave={async (r) => {
+                await api.setAppRestriction(app.id, r);
+                await reload();
+              }}
+            />
+          </>
         )}
-      </fieldset>
-      {save.error && <Alert variant="destructive">{save.error}</Alert>}
-      {justSaved && <Alert>Saved.</Alert>}
-      <Button className="self-start" onClick={() => void save.run()} disabled={!changed || save.pending}>
-        {save.pending ? "Saving…" : "Save"}
-      </Button>
+      </LoadedView>
     </CardSection>
   );
 }
@@ -691,7 +601,7 @@ function LogsCard({ appId, onLoaded }: { appId: string; onLoaded: () => void }) 
           tabIndex={0}
           role="log"
           aria-label="Logs"
-          className="max-h-96 overflow-auto rounded-xl bg-[#1d1512] p-3 font-mono text-xs leading-relaxed text-[#fbeee4] outline-none focus-visible:ring-4 focus-visible:ring-ring/40"
+          className="max-h-96 overflow-auto rounded-xl bg-[#1d1512] p-3 font-mono text-xs leading-relaxed text-[#fbeee4]"
         >
           {lines.length === 0 ? (
             <p>No logs yet.</p>
@@ -750,10 +660,8 @@ function UninstallCard({ st }: { st: AppStatus }) {
   };
   const size = byteSize(st.dataBytes);
   return (
-    <section aria-labelledby="uninstall">
-      <h3 id="uninstall" className="mb-2 font-display text-lg font-extrabold">
-        Uninstall
-      </h3>
+    <section aria-labelledby="uninstall" className="flex flex-col gap-2">
+      <SectionHeading id="uninstall" title="Uninstall" />
       <Card className="flex flex-col gap-3 border-destructive/30 p-5">
         <p className="text-muted-foreground">
           Uninstalling removes {st.name} from the Hub and from everyone's home screen. Its App Data ({size}) is kept, so

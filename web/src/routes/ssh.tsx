@@ -3,29 +3,38 @@ import * as React from "react";
 
 import { api, type RepairKey } from "@/api";
 import { RepairKeyField } from "@/components/repair-key-field";
-import { ConfirmButton, LoadedView, SectionPage, SubHeading } from "@/components/section-page";
+import { ConfirmButton } from "@/components/dialog";
+import { LoadedView } from "@/components/loaded-view";
+import { PageHeader, SectionHeading } from "@/components/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useAction } from "@/lib/use-action";
 import { useLoad } from "@/lib/use-load";
+import { useReveal } from "@/lib/use-reveal";
 
 /** SshPage shows the Repair Key, the one SSH key that may log in to the Core, and adds, replaces or removes it. */
 export function SshPage() {
   const [key, reload] = useLoad(async () => (await api.repairKey()).key);
   const [done, setDone] = React.useState("");
+  const said = useReveal<HTMLDivElement>(done);
   const changed = async (text: string) => {
     await reload();
     setDone(text);
   };
   return (
-    <SectionPage
-      title="SSH"
-      lede="For repairs by hand: one SSH key may log in to the Core as root, from your home network only. Never through the Tunnel, and never with a password."
-    >
-      {done && <Alert>{done}</Alert>}
-      <LoadedView value={key}>{(k) => <SshBody current={k} changed={changed} onStart={() => setDone("")} />}</LoadedView>
-    </SectionPage>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="SSH"
+        lede="For repairs by hand: one SSH key may log in to the Core as root, from your home network only. Never through the Tunnel, and never with a password."
+      />
+      <div ref={said} className="empty:hidden">
+        {done && <Alert>{done}</Alert>}
+      </div>
+      <LoadedView value={key} retry={reload}>
+        {(k) => <SshBody current={k} changed={changed} onStart={() => setDone("")} />}
+      </LoadedView>
+    </div>
   );
 }
 
@@ -44,15 +53,10 @@ function SshBody({
     form.reset();
     await changed(current ? "The Repair Key is replaced. The old key can no longer log in." : "The Repair Key is added.");
   });
-  const remove = useAction(async () => {
-    onStart();
-    await api.removeRepairKey();
-    await changed("The Repair Key is removed. Nobody can log in over SSH.");
-  });
   return (
     <>
       <section aria-labelledby="repair-key" className="flex flex-col gap-3">
-        <SubHeading id="repair-key">Repair Key</SubHeading>
+        <SectionHeading id="repair-key" title="Repair Key" />
         <Card className="flex flex-col gap-4 p-4">
           <div className="flex items-start gap-3">
             <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-secondary">
@@ -76,19 +80,26 @@ function SshBody({
           {current && (
             <div>
               <ConfirmButton
-                label="Remove this key"
-                question="Remove the Repair Key? Nobody can log in over SSH until you add another."
+                variant="outline"
+                size="sm"
+                title="Remove the Repair Key?"
+                question="Nobody can log in over SSH until you add another."
                 confirmLabel="Remove it"
-                pending={remove.pending}
-                onConfirm={remove.run}
-              />
+                pendingLabel="Removing…"
+                confirm={async () => {
+                  onStart();
+                  await api.removeRepairKey();
+                  await changed("The Repair Key is removed. Nobody can log in over SSH.");
+                }}
+              >
+                Remove this key
+              </ConfirmButton>
             </div>
           )}
-          {remove.error && <Alert variant="destructive">{remove.error}</Alert>}
         </Card>
       </section>
       <section aria-labelledby="set-key" className="flex flex-col gap-3">
-        <SubHeading id="set-key">{current ? "Replace it" : "Add a key"}</SubHeading>
+        <SectionHeading id="set-key" title={current ? "Replace it" : "Add a key"} />
         <form
           className="flex flex-col items-start gap-4 [&>div]:w-full"
           onSubmit={(e) => {

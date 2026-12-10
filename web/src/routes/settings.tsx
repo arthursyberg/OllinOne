@@ -3,6 +3,7 @@ import {
   Bell,
   ChevronRight,
   Globe,
+  KeyRound,
   LayoutGrid,
   LockKeyhole,
   type LucideIcon,
@@ -11,12 +12,11 @@ import {
   Store,
   Users,
 } from "lucide-react";
-import { Link, Navigate, NavLink, Outlet, useMatch, useParams } from "react-router";
+import * as React from "react";
+import { Link, Navigate, NavLink, Outlet, useLocation, useMatch } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { LegacyScreen } from "@/legacy/legacy-screen";
-import type { LegacyScreenName } from "@/legacy/legacy";
 import { cn } from "@/lib/utils";
 import { useUser } from "@/session";
 
@@ -25,8 +25,6 @@ interface Section {
   label: string;
   detail: string;
   icon: LucideIcon;
-  /** The old screen that draws the section until it is ported; ported ones have a route of their own. */
-  legacy?: LegacyScreenName;
 }
 
 // The settings area's sections, in sidebar order.
@@ -38,7 +36,8 @@ const sections: Section[] = [
   { path: "backups", label: "Backups", detail: "Where backups go, and test restores", icon: Archive },
   { path: "updates", label: "Updates", detail: "The Release this Hub runs, and App updates", icon: RefreshCw },
   { path: "alerts", label: "Alerts", detail: "What needs a look", icon: Bell },
-  { path: "tunnel", label: "Tunnel", detail: "How the Hub is reached", icon: Globe, legacy: "tunnel" },
+  { path: "tunnel", label: "Tunnel", detail: "How the Hub is reached", icon: Globe },
+  { path: "ssh", label: "SSH", detail: "The key that may log in for repairs", icon: KeyRound },
 ];
 
 /**
@@ -50,12 +49,18 @@ export function SettingsLayout() {
   // On a phone the overview is the list of sections, so the tabs show only
   // once a section is open.
   const atOverview = useMatch("/settings") !== null;
+  // The tabs scroll sideways: bring the open section's into view.
+  const nav = React.useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  React.useEffect(() => {
+    nav.current?.querySelector("[aria-current=page]")?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [pathname]);
   if (user.role !== "admin") return <Navigate to="/" replace />;
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pt-6 pb-10 md:flex-row md:gap-10">
       <aside className="md:w-60 md:shrink-0">
         <h1 className="mb-3 px-1 font-display text-[26px] font-black tracking-tight">Hub settings</h1>
-        <nav aria-label="Settings" className={cn(atOverview && "hidden md:block")}>
+        <nav ref={nav} aria-label="Settings" className={cn(atOverview && "hidden md:block")}>
           <ul className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:mx-0 md:flex-col md:gap-1 md:overflow-visible md:px-0">
             {sections.map((s) => (
               <li key={s.path} className="shrink-0">
@@ -103,14 +108,6 @@ export function SettingsOverview() {
       ))}
     </Card>
   );
-}
-
-/** SettingsSection is the open section of the settings area. */
-export function SettingsSection() {
-  const { section } = useParams();
-  const s = sections.find((x) => x.path === section);
-  if (!s?.legacy) return <Navigate to="/settings" replace />;
-  return <LegacyScreen key={s.path} screen={s.legacy} />;
 }
 
 function SecondFactorNeeded() {

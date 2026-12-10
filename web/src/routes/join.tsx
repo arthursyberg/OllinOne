@@ -4,8 +4,8 @@ import { Link, useNavigate } from "react-router";
 
 import { api } from "@/api";
 import { FlowScreen } from "@/components/flow-screen";
+import { FormFooter } from "@/components/form-footer";
 import { NewPasswordFields, newPassword } from "@/components/new-password";
-import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -51,7 +51,7 @@ export function JoinPage() {
           <Input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus />
           <NewPasswordFields />
         </div>
-        <Footer error={join.error} pending={join.pending} label="Join" pendingLabel="Joining…" />
+        <FormFooter error={join.error} pending={join.pending} label="Join" pendingLabel="Joining…" />
       </form>
     </FlowScreen>
   );
@@ -94,20 +94,9 @@ export function ResetPasswordPage() {
         <div className="flex flex-col gap-3">
           <NewPasswordFields label="New password" autoFocus />
         </div>
-        <Footer error={reset.error} pending={reset.pending} label="Set password" pendingLabel="Saving…" />
+        <FormFooter error={reset.error} pending={reset.pending} label="Set password" pendingLabel="Saving…" />
       </form>
     </FlowScreen>
-  );
-}
-
-function Footer({ error, pending, label, pendingLabel }: { error: string; pending: boolean; label: string; pendingLabel: string }) {
-  return (
-    <div className="mt-auto flex flex-col gap-2 pt-6">
-      {error && <Alert variant="destructive">{error}</Alert>}
-      <Button type="submit" size="lg" disabled={pending} className="w-full">
-        {pending ? pendingLabel : label}
-      </Button>
-    </div>
   );
 }
 

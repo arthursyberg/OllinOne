@@ -111,3 +111,24 @@
     min-height: 100dvh;
   }
 }
+
+/* On paper: black on white whatever the screen's theme, and margins that
+   leave a Recovery Kit room on one A4 or Letter page. */
+@page {
+  margin: 16mm;
+}
+
+@media print {
+  :root {
+    --background: #ffffff;
+    --foreground: #000000;
+    --muted-foreground: #333333;
+    --border: #999999;
+  }
+  html {
+    color-scheme: light;
+  }
+  body {
+    min-height: 0;
+  }
+}

@@ -69,6 +69,12 @@ export interface SignedIn {
   recoveryKit?: { recoveryCode: string };
 }
 
+/** A published application the tunnel needs in the Cloudflare dashboard. */
+export interface TunnelRoute {
+  hostname: string;
+  service: string;
+}
+
 /** The steps of first-run setup, in order; see internal/api/tunnel.go. */
 export type SetupStep = "tunnel" | "domain" | "verify" | "admin" | "done";
 
@@ -76,7 +82,7 @@ export interface SetupStatus {
   step: SetupStep;
   open: boolean;
   /** The door the page was reached by: the Core's own address, or the Tunnel. */
-  door: "core" | "tunnel" | "https" | "";
+  door: "core" | "tunnel" | "";
   homeNetwork: boolean;
   /** Whether this browser arrived through the Tunnel with the setup link. */
   claimed: boolean;
@@ -85,7 +91,9 @@ export interface SetupStatus {
   domain?: string;
   hubUrl?: string;
   /** The routes to add in the Cloudflare dashboard, once the domain is typed. */
-  routes?: { hostname: string; service: string }[];
+  routes?: TunnelRoute[];
+  /** Whether the first Admin may still set or skip a Repair Key as setup's last step. */
+  sshKeyStep?: boolean;
   // Present when first-run setup can restore a whole Hub from a backup.
   canRestore?: boolean;
   filesystems?: string[];
@@ -101,9 +109,16 @@ export interface HubRestoreStatus {
   updatedAt: string;
 }
 
+/** The keys of a Recovery Kit. */
+export interface RecoveryKit {
+  recoveryCode?: string;
+  diskRecoveryKey?: string;
+  backupKey?: string;
+}
+
 export interface SetupStarted {
   setupToken: string;
-  recoveryKit: { recoveryCode: string; diskRecoveryKey?: string; backupKey?: string };
+  recoveryKit: RecoveryKit & { recoveryCode: string };
 }
 
 export interface RecoveryKitStatus {
@@ -263,7 +278,7 @@ export interface TunnelChange {
   tunnelId: string;
   hubUrl: string;
   /** The routes to add in the Cloudflare dashboard for the new tunnel. */
-  routes: { hostname: string; service: string }[];
+  routes: TunnelRoute[];
   /** When a verifying change is given up. */
   expiresAt?: string;
   /** The one-time link that proves the routes work; shown only when made. */
@@ -280,6 +295,13 @@ export interface TunnelRepairStatus {
   domain?: string;
   hubUrl?: string;
   change?: TunnelChange;
+}
+
+/** The Repair Key: the one SSH key that may log in to the Core; see internal/api/ssh_key.go. */
+export interface RepairKey {
+  type: string;
+  fingerprint: string;
+  comment: string;
 }
 
 export interface SisterApp {
@@ -403,6 +425,8 @@ export const api = {
   setupDomain: (domain: string) => call<SetupStatus>("POST", "/setup/domain", { domain }),
   setupLink: () => call<{ url: string }>("POST", "/setup/verify"),
   claimSetup: (token: string) => call<SetupStatus>("POST", "/setup/claim", { token }),
+  setupRepairKey: (key: string) => call<{ key: RepairKey }>("POST", "/setup/ssh-key", { key }),
+  skipRepairKey: () => call<void>("POST", "/setup/ssh-key/skip"),
   restoreHub: (body: Record<string, string>) => call<{ backup: { id: string; takenAt: string } }>("POST", "/setup/restore", body),
   session: () => call<{ user: User }>("GET", "/session"),
   signIn: (req: SignInRequest) => call<SignedIn>("POST", "/session", req),
@@ -452,6 +476,10 @@ export const api = {
   tunnelRepair: () => call<TunnelRepairStatus>("GET", "/tunnel-repair"),
   repairTunnel: (recoveryCode: string, token: string, domain: string) =>
     call<{ change: TunnelChange }>("POST", "/tunnel-repair", { recoveryCode, token, domain }),
+
+  repairKey: () => call<{ key: RepairKey | null }>("GET", "/ssh-key"),
+  setRepairKey: (key: string) => call<{ key: RepairKey }>("PUT", "/ssh-key", { key }),
+  removeRepairKey: () => call<void>("DELETE", "/ssh-key"),
 
   shop: (query: ShopQuery = {}) => {
     const params = new URLSearchParams();

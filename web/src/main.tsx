@@ -2,22 +2,25 @@ import "./index.css";
 
 import * as React from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 
 import { AppShell } from "@/components/app-shell";
 import { AlertsPage } from "@/routes/alerts-page";
 import { BackupsPage } from "@/routes/backups-page";
 import { AppPage, AppsPage } from "@/routes/apps";
-import { FlowLegacy, NotFound, SignedIn } from "@/routes/gates";
+import { NotFound, SignedIn } from "@/routes/gates";
 import { JoinPage, ResetPasswordPage } from "@/routes/join";
 import { Launcher } from "@/routes/launcher";
 import { RecoveryKitPage } from "@/routes/recovery-kit";
 import { PairingPage } from "@/routes/pairing";
 import { RestrictionsPage } from "@/routes/restrictions";
 import { SecurityPage } from "@/routes/security";
-import { SettingsLayout, SettingsOverview, SettingsSection } from "@/routes/settings";
+import { SettingsLayout, SettingsOverview } from "@/routes/settings";
+import { SetupPage } from "@/routes/setup";
 import { ShopAppPage, ShopPage } from "@/routes/shop";
 import { AppSignInPage, SignInPage } from "@/routes/sign-in";
+import { SshPage } from "@/routes/ssh";
+import { TunnelPage } from "@/routes/tunnel";
 import { UpdatesPage } from "@/routes/updates-page";
 import { UsersPage } from "@/routes/users";
 import { TunnelChangePage } from "@/routes/tunnel-change";
@@ -30,7 +33,7 @@ function App() {
       {/* Full-screen flows. */}
       <Route path="/sign-in" element={<SignInPage />} />
       <Route path="/app-sign-in" element={<AppSignInPage />} />
-      <Route path="/setup" element={<FlowLegacy screen="setup" />} />
+      <Route path="/setup" element={<SetupPage />} />
       <Route
         path="/recovery-kit"
         element={
@@ -72,7 +75,9 @@ function App() {
           <Route path="shop/:id" element={<ShopAppPage />} />
           <Route path="users" element={<UsersPage />} />
           <Route path="restrictions" element={<RestrictionsPage />} />
-          <Route path=":section" element={<SettingsSection />} />
+          <Route path="tunnel" element={<TunnelPage />} />
+          <Route path="ssh" element={<SshPage />} />
+          <Route path="*" element={<Navigate to="/settings" replace />} />
         </Route>
         <Route path="security" element={<SecurityPage />} />
       </Route>

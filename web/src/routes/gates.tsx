@@ -4,10 +4,7 @@ import { Navigate, useLocation } from "react-router";
 
 import { api } from "@/api";
 import { FlowScreen, Loading } from "@/components/flow-screen";
-import { Wordmark } from "@/components/wordmark";
 import { Button } from "@/components/ui/button";
-import { LegacyScreen } from "@/legacy/legacy-screen";
-import type { LegacyScreenName } from "@/legacy/legacy";
 import { useSession } from "@/session";
 
 /**
@@ -42,21 +39,7 @@ function SignedOutHome() {
   }, []);
   if (setup === "loading") return <Loading />;
   if (setup === "closed") return <Navigate to="/sign-in" replace />;
-  return <FlowLegacy screen="setup" />;
-}
-
-/** FlowLegacy is a full-screen flow the old renderer still draws, such as setup. */
-export function FlowLegacy({ screen }: { screen: LegacyScreenName }) {
-  return (
-    <div className="flex min-h-dvh flex-col">
-      <header className="flex h-16 shrink-0 items-center justify-center px-4 print:hidden">
-        <Wordmark />
-      </header>
-      <main className="flex-1 px-5 pt-2 pb-10">
-        <LegacyScreen screen={screen} />
-      </main>
-    </div>
-  );
+  return <Navigate to="/setup" replace />;
 }
 
 export function NotFound() {

@@ -3,12 +3,11 @@ import { Link, Navigate, useNavigate } from "react-router";
 
 import { api } from "@/api";
 import { FlowScreen, Loading } from "@/components/flow-screen";
+import { RecoveryKitSheet } from "@/components/recovery-kit-sheet";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { download, recoveryKitText } from "@/lib/recovery-kit";
 import { useAction } from "@/lib/use-action";
 import { useLoad } from "@/lib/use-load";
 import { useUser } from "@/session";
@@ -55,22 +54,7 @@ function RecoveryKitPrompt() {
       title="Update your Recovery Kit"
       lede="Your Hub backs everything up every night, encrypted with the key below. Without it, nobody can open the backups, not even you, if this machine dies. Add it to your Recovery Kit and keep it outside the Hub."
     >
-      <Card className="flex flex-col gap-2 border-dashed p-5">
-        <p className="text-[15px] font-semibold">Backup encryption key</p>
-        <p className="font-mono text-lg tracking-wide break-all">{backupKey}</p>
-      </Card>
-      <div className="mt-3 flex gap-2 print:hidden">
-        <Button type="button" variant="secondary" onClick={() => window.print()}>
-          Print
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => download("ollinone-recovery-kit.txt", recoveryKitText("", undefined, backupKey))}
-        >
-          Download the updated Kit
-        </Button>
-      </div>
+      <RecoveryKitSheet kit={{ backupKey }} update />
       <form
         className="mt-6 flex flex-1 flex-col print:hidden"
         onSubmit={(e) => {

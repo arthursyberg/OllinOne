@@ -3,6 +3,7 @@ import * as React from "react";
 import { Link } from "react-router";
 
 import { api, type Backup, type Backups, type Destination, type DestinationKind } from "@/api";
+import { BucketFields, ExternalFields, externalKinds } from "@/components/destination-fields";
 import {
   ConfirmButton,
   LoadedView,
@@ -17,7 +18,6 @@ import {
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { backupGlance, testRestoreGlance, testRestoreSummary } from "@/lib/backup-status";
 import { useAction } from "@/lib/use-action";
@@ -354,49 +354,6 @@ function AddDestination({
   );
 }
 
-/** Field is a labelled text box, with a hint below it. */
-function Field({
-  label,
-  name,
-  defaultValue = "",
-  type = "text",
-  optional = false,
-  hint,
-}: {
-  label: string;
-  name: string;
-  defaultValue?: string;
-  type?: string;
-  optional?: boolean;
-  hint?: string;
-}) {
-  const id = React.useId();
-  return (
-    <div className="flex flex-col gap-2">
-      <Label htmlFor={id}>
-        {label}
-        {optional && <span className="font-normal text-muted-foreground"> (optional)</span>}
-      </Label>
-      <Input
-        id={id}
-        name={name}
-        type={type}
-        defaultValue={defaultValue}
-        required={!optional}
-        autoComplete={type === "password" ? "new-password" : "off"}
-        spellCheck={false}
-        aria-describedby={hint ? `${id}-hint` : undefined}
-        className="h-11 px-4 text-base"
-      />
-      {hint && (
-        <p id={`${id}-hint`} className="text-sm text-muted-foreground">
-          {hint}
-        </p>
-      )}
-    </div>
-  );
-}
-
 /**
  * DestinationForm sends a Backup Destination's settings to the Hub, which
  * reaches it and checks it before saving anything.
@@ -445,13 +402,6 @@ function DestinationForm({
   );
 }
 
-const externalKinds: { kind: DestinationKind; label: string }[] = [
-  { kind: "drive", label: "A drive plugged into this machine" },
-  { kind: "smb", label: "A Windows or NAS share (SMB)" },
-  { kind: "nfs", label: "An NFS share" },
-  { kind: "folder", label: "A folder where a drive or share is already mounted" },
-];
-
 /** ExternalForm adds or replaces the drive or share Backup Destination. */
 function ExternalForm({
   filesystems,
@@ -466,8 +416,6 @@ function ExternalForm({
 }) {
   const [kind, setKind] = React.useState<DestinationKind>(current?.kind ?? "drive");
   const kindId = React.useId();
-  const fsId = React.useId();
-  const same = current?.kind === kind;
   return (
     <DestinationForm
       name="external"
@@ -484,62 +432,7 @@ function ExternalForm({
           ))}
         </Select>
       </div>
-      {/* Only the fields of the kind picked are sent. Keyed by kind so each starts from what is saved. */}
-      <React.Fragment key={kind}>
-        {kind === "drive" && (
-          <>
-            <Field
-              label="Drive label"
-              name="label"
-              defaultValue={same ? current?.label : ""}
-              hint="The drive's name, as your computer shows it."
-            />
-            <div className="flex flex-col gap-2">
-              <Label htmlFor={fsId}>Filesystem</Label>
-              <Select id={fsId} name="filesystem" defaultValue={(same && current?.filesystem) || "exfat"}>
-                {filesystems.map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          </>
-        )}
-        {kind === "smb" && (
-          <>
-            <Field label="Server" name="server" defaultValue={same ? current?.server : ""} />
-            <Field label="Share" name="share" defaultValue={same ? current?.share : ""} />
-            <Field label="User name" name="username" defaultValue={same ? current?.username : ""} />
-            <Field
-              label="Password"
-              name="password"
-              type="password"
-              optional={same}
-              hint={same ? "Leave empty to keep the saved password." : undefined}
-            />
-          </>
-        )}
-        {kind === "nfs" && (
-          <>
-            <Field label="Server" name="server" defaultValue={same ? current?.server : ""} />
-            <Field
-              label="Exported folder"
-              name="share"
-              defaultValue={same ? current?.share : ""}
-              hint="Such as /srv/backups."
-            />
-          </>
-        )}
-        {kind === "folder" && (
-          <Field
-            label="Folder"
-            name="path"
-            defaultValue={same ? current?.path : ""}
-            hint="Such as /mnt/backups, on this machine."
-          />
-        )}
-      </React.Fragment>
+      <ExternalFields kind={kind} filesystems={filesystems} current={current} />
     </DestinationForm>
   );
 }
@@ -561,23 +454,7 @@ function BucketForm({
       onSaved={() => done("The Hub reached the bucket, checked it and will back up there every night.")}
     >
       <input type="hidden" name="kind" value="s3" />
-      <Field
-        label="Endpoint"
-        name="endpoint"
-        defaultValue={current?.endpoint}
-        hint="Your provider's S3 address, such as https://s3.us-west-004.backblazeb2.com."
-      />
-      <Field label="Bucket" name="bucket" defaultValue={current?.bucket} hint="Create it with your provider first." />
-      <Field label="Folder in the bucket" name="prefix" defaultValue={current?.prefix ?? "ollinone"} optional />
-      <Field label="Region" name="region" defaultValue={current?.region} optional />
-      <Field label="Access key id" name="accessKeyId" defaultValue={current?.accessKeyId} />
-      <Field
-        label="Secret access key"
-        name="secretAccessKey"
-        type="password"
-        optional={!!current}
-        hint={current ? "Leave empty to keep the saved key." : undefined}
-      />
+      <BucketFields current={current} />
     </DestinationForm>
   );
 }

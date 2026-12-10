@@ -30,7 +30,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       .then(({ user }) => !cancelled && setSession({ state: "signed-in", user }))
       .catch((err) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) setSession({ state: "signed-out" });
+        // 404: the Core's own address has no sessions, only setup and
+        // Tunnel Repair.
+        if (err instanceof ApiError && (err.status === 401 || err.status === 404)) setSession({ state: "signed-out" });
         else setSession({ state: "unreachable", message: errorText(err) });
       });
     return () => {

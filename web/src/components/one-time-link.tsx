@@ -1,7 +1,8 @@
-import { Check, Copy, Link as LinkIcon, X } from "lucide-react";
+import { Link as LinkIcon, X } from "lucide-react";
 import * as React from "react";
 
 import type { Link } from "@/api";
+import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
@@ -10,19 +11,7 @@ import { Card } from "@/components/ui/card";
  * invite or a password reset: the Hub sends no email.
  */
 export function OneTimeLink({ title, link, onDismiss }: { title: string; link: Link; onDismiss: () => void }) {
-  const [copied, setCopied] = React.useState(false);
   const inputId = React.useId();
-  const input = React.useRef<HTMLInputElement>(null);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(link.url);
-      setCopied(true);
-    } catch {
-      // Clipboard refused (an older browser or an insecure page): select the
-      // link so it can be copied by hand.
-      input.current?.select();
-    }
-  };
   return (
     <Card className="flex flex-col gap-3 border-primary/40 p-4">
       <div className="flex items-start gap-3">
@@ -44,17 +33,13 @@ export function OneTimeLink({ title, link, onDismiss }: { title: string; link: L
           {title}
         </label>
         <input
-          ref={input}
           id={inputId}
           readOnly
           value={link.url}
           onFocus={(e) => e.currentTarget.select()}
           className="h-11 min-w-0 flex-1 rounded-full border-2 border-input bg-background px-4 font-mono text-sm outline-none focus-visible:border-ring focus-visible:ring-4 focus-visible:ring-ring/25"
         />
-        <Button type="button" onClick={() => void copy()}>
-          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-          {copied ? "Copied" : "Copy link"}
-        </Button>
+        <CopyButton text={link.url} label="Copy link" />
       </div>
     </Card>
   );

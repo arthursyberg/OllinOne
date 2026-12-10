@@ -1,15 +1,14 @@
-import { ArrowLeft, KeyRound, LifeBuoy, LogIn, ShieldCheck, Smartphone } from "lucide-react";
+import { KeyRound, LifeBuoy, LogIn, ShieldCheck, Smartphone } from "lucide-react";
 import * as React from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 
 import { api, ApiError, type SignInRequest, type User } from "@/api";
 import { FlowScreen, Loading } from "@/components/flow-screen";
-import { Alert } from "@/components/ui/alert";
+import { FormFooter } from "@/components/form-footer";
+import { RecoveryKitSheet } from "@/components/recovery-kit-sheet";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { download, recoveryKitText } from "@/lib/recovery-kit";
 import { useAction } from "@/lib/use-action";
 import { errorText, useSession } from "@/session";
 
@@ -90,7 +89,7 @@ function PasswordStep({
           </Label>
           <Input id="password" name="password" type="password" autoComplete="current-password" required />
         </div>
-        <FormFooter error={action.error} pending={action.pending} label="Sign in" />
+        <FormFooter error={action.error} pending={action.pending} label="Sign in" pendingLabel="Signing in…" />
       </form>
     </FlowScreen>
   );
@@ -145,7 +144,7 @@ function CodeStep({
             Lost your authenticator? Admins can use the Recovery Kit
           </Button>
         </div>
-        <FormFooter error={action.error} pending={action.pending} label="Sign in" onBack={onBack} />
+        <FormFooter error={action.error} pending={action.pending} label="Sign in" pendingLabel="Signing in…" onBack={onBack} />
       </form>
     </FlowScreen>
   );
@@ -190,7 +189,7 @@ function RecoveryStep({
             className="font-mono"
           />
         </div>
-        <FormFooter error={action.error} pending={action.pending} label="Sign in" onBack={onBack} />
+        <FormFooter error={action.error} pending={action.pending} label="Sign in" pendingLabel="Signing in…" onBack={onBack} />
       </form>
     </FlowScreen>
   );
@@ -209,22 +208,7 @@ function NewCodeStep({ code, onDone }: { code: string; onDone: () => void }) {
       title="Your new recovery code"
       lede="The code you used no longer works. Replace it in your Recovery Kit with this one, which is shown only now."
     >
-      <Card className="flex flex-col gap-2 border-dashed p-5">
-        <p className="text-[15px] font-semibold">Emergency Admin recovery code</p>
-        <p className="font-mono text-2xl tracking-wider break-all">{code}</p>
-      </Card>
-      <div className="mt-3 flex gap-2 print:hidden">
-        <Button type="button" variant="secondary" onClick={() => window.print()}>
-          Print
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => download("ollinone-recovery-code.txt", recoveryKitText(code))}
-        >
-          Download
-        </Button>
-      </div>
+      <RecoveryKitSheet kit={{ recoveryCode: code }} update />
       <form
         className="mt-6 flex flex-1 flex-col print:hidden"
         onSubmit={(e) => {
@@ -236,39 +220,9 @@ function NewCodeStep({ code, onDone }: { code: string; onDone: () => void }) {
           <Label htmlFor="confirm">Type the new code to confirm you saved it</Label>
           <Input id="confirm" name="confirm" autoComplete="off" spellCheck={false} required className="font-mono" />
         </div>
-        <FormFooter error={action.error} pending={action.pending} label="Continue" />
+        <FormFooter error={action.error} pending={action.pending} label="Continue" pendingLabel="Checking…" />
       </form>
     </FlowScreen>
-  );
-}
-
-/** FormFooter holds a step's error and its main action at the bottom. */
-function FormFooter({
-  error,
-  pending,
-  label,
-  pendingLabel = "Signing in…",
-  onBack,
-}: {
-  error: string;
-  pending: boolean;
-  label: string;
-  pendingLabel?: string;
-  onBack?: () => void;
-}) {
-  return (
-    <div className="mt-auto flex flex-col gap-2 pt-6">
-      {error && <Alert variant="destructive">{error}</Alert>}
-      <Button type="submit" size="lg" disabled={pending} className="w-full">
-        {pending ? pendingLabel : label}
-      </Button>
-      {onBack && (
-        <Button type="button" variant="ghost" size="lg" className="w-full" onClick={onBack}>
-          <ArrowLeft aria-hidden="true" />
-          Back
-        </Button>
-      )}
-    </div>
   );
 }
 

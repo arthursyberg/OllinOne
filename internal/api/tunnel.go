@@ -273,7 +273,8 @@ func (s *server) tunnelError(w http.ResponseWriter, r *http.Request, err error) 
 		writeError(w, http.StatusBadRequest, "bad_token", err.Error())
 	case errors.Is(err, tunnel.ErrBadDomain):
 		writeError(w, http.StatusBadRequest, "bad_domain", err.Error())
-	case errors.Is(err, tunnel.ErrNoToken), errors.Is(err, tunnel.ErrNoDomain), errors.Is(err, tunnel.ErrVerified):
+	case errors.Is(err, tunnel.ErrNoToken), errors.Is(err, tunnel.ErrNoDomain), errors.Is(err, tunnel.ErrVerified),
+		errors.Is(err, tunnel.ErrNotVerified):
 		writeError(w, http.StatusConflict, "wrong_step", err.Error())
 	case errors.Is(err, tunnel.ErrBadSetupToken):
 		writeError(w, http.StatusGone, "setup_token_invalid", err.Error())

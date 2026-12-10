@@ -237,7 +237,7 @@ function restoreSection(filesystems: string[]): HTMLElement {
     h(
       "p",
       {},
-      "Bring back a Hub whose machine died: its Users, settings, Apps and their data. You need the backup encryption key from your Recovery Kit and the drive, share or bucket the Hub backed up to.",
+      "Bring back a Hub whose machine died: its Users, settings, Apps and their data. It keeps the Tunnel and domain you just set up, even if the backup had others, and every App moves to this domain. You need the backup encryption key from your Recovery Kit and the drive, share or bucket the Hub backed up to.",
     ),
     form(
       [
@@ -255,14 +255,15 @@ function restoreSection(filesystems: string[]): HTMLElement {
 }
 
 // showRestoring follows a whole-Hub restore until it ends. The Hub
-// restarts for it, and serves the restored certificate after.
+// restarts for it, and stays at this address, on the Tunnel set up just
+// before, after.
 function showRestoring() {
   show(
     h("h2", {}, "Restoring your Hub"),
     h(
       "p",
       {},
-      "The Hub restarts, puts back its own state, then brings back each App with its data. This can take a while; keep this page open. If your browser warns about the Hub's certificate, the restored one has taken over: reload the page.",
+      "The Hub restarts, puts back its own state, then brings back each App with its data. This can take a while; keep this page open. The Hub stays at this address, on the Tunnel you just set up, whatever domain the backup had.",
     ),
   );
   const poll = async () => {

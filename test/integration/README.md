@@ -57,8 +57,10 @@ What the harness gives you (`test/integration/harness`):
   logs are printed first. Options: `harness.WithEnv("OLLINONE_...", value)`
   sets a Hub setting (any variable `deploy/compose.yaml` passes through),
   `harness.WithHost(name)` changes the Hub's own name on the home network
-  (default `hub.home.arpa`), and `harness.WithoutTunnel()` stops at the
-  first step of setup.
+  (default `hub.home.arpa`), `harness.WithDomain(domain)` and
+  `harness.WithTunnelToken(harness.TunnelTokenFor(id, secret))` change the
+  domain and token those steps type and paste (`hub.Domain` is the domain),
+  and `harness.WithoutTunnel()` stops at the first step of setup.
 - `hub.Client(t)` is an edge client: it plays Cloudflare's edge, sending every
   request (for any name) over plain HTTP to Caddy's Tunnel listener with
   `Cf-Connecting-Ip` set, while keeping `https://` addresses so cookies and

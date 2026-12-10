@@ -149,6 +149,13 @@ func run(log *slog.Logger) error {
 			return apps.SetTunnelDomain(ctx, domain)
 		},
 	})
+	// A restored Hub runs on the Tunnel set up on this Core before the
+	// restore, not the backup's: its domain is the one read below.
+	if restoring != nil {
+		if err := tun.Adopt(ctx, restoring.Tunnel()); err != nil {
+			return err
+		}
+	}
 	domain, err := tun.Domain(ctx)
 	if err != nil {
 		return err

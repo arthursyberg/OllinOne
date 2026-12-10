@@ -1,7 +1,6 @@
 // The old hand-built renderer, mounted by the React shell for every
 // screen not yet ported (see LegacyScreen.tsx). It goes once all are.
 import "./legacy.css";
-import qrcode from "qrcode-generator";
 import {
   api,
   ApiError,
@@ -10,19 +9,15 @@ import {
   type AppSetting,
   type AppStatus,
   type Destination,
-  type Device,
   type InstalledApp,
   type KeptData,
-  type Link,
   type Tunnel,
   type SettingValues,
   type SetupStarted,
   type SetupStatus,
   type ShopApp,
   type ShopQuery,
-  type SisterApp,
   type User,
-  type UserDeletion,
 } from "../api";
 import { recoveryKitText } from "../lib/recovery-kit";
 import { errorText } from "../session";
@@ -32,10 +27,6 @@ let app: HTMLElement = document.createElement("div");
 
 // goTo moves to another screen of the front end without reloading it.
 let goTo: (path: string) => void = (path) => location.assign(path);
-
-// userChanged tells the shell the signed-in User changed (a second factor
-// turned on or off).
-let userChanged: (user: User) => void = () => {};
 
 // leave reloads the front end at path, for changes the shell must start
 // over from: signing in or out, and finishing setup.
@@ -113,14 +104,9 @@ function field(label: string, name: string, type = "text", autocomplete = ""): H
 /** The screens the old renderer still draws, by the shell's name for them. */
 export type LegacyScreenName =
   | "setup"
-  | "join"
-  | "reset-password"
-  | "security"
-  | "pairing"
   | "recovery-kit"
   | "apps"
   | "shop"
-  | "users"
   | "backups"
   | "updates"
   | "tunnel"
@@ -129,7 +115,7 @@ export type LegacyScreenName =
 export interface LegacyContext {
   /** The signed-in User; null on the screens reached signed out. */
   user: User | null;
-  /** The page's query parameters (pairing reads ?app=). */
+  /** The page's query parameters. */
   params: URLSearchParams;
   navigate: (path: string) => void;
   userChanged: (user: User) => void;
@@ -139,22 +125,13 @@ export interface LegacyContext {
 export function mountLegacy(root: HTMLElement, screen: LegacyScreenName, ctx: LegacyContext): void {
   app = root;
   goTo = ctx.navigate;
-  userChanged = ctx.userChanged;
-  // Links an Admin hands out carry their one-time token in the fragment,
-  // which never reaches a server log.
-  const token = location.hash.slice(1);
   if (screen === "setup") return void showSetupFlow();
-  if (screen === "join") return showJoin(token);
-  if (screen === "reset-password") return showPasswordReset(token);
   const user = ctx.user;
   if (!user) return leave("/sign-in");
-  const screens: Record<Exclude<LegacyScreenName, "setup" | "join" | "reset-password">, () => unknown> = {
-    security: () => showSecurity(user),
-    pairing: () => showPairing(user, ctx.params.get("app") ?? ""),
+  const screens: Record<Exclude<LegacyScreenName, "setup">, () => unknown> = {
     "recovery-kit": () => showRecoveryKitUpdate(),
     apps: () => showManageApps(user),
     shop: () => showShop(user),
-    users: () => showUsers(user),
     backups: () => showBackups(user),
     updates: () => showUpdates(user),
     tunnel: () => showTunnel(user),
@@ -329,38 +306,6 @@ function showRecoveryKit(started: SetupStarted) {
   );
 }
 
-function showJoin(token: string) {
-  show(
-    h("h2", {}, "Join this Hub"),
-    h("p", {}, "You were invited to this Hub. Choose your username and password."),
-    form(
-      [
-        field("Username", "username", "text", "username"),
-        field("Password (at least 12 characters)", "password", "password", "new-password"),
-      ],
-      "Join",
-      async (d) => {
-        await api.join(token, String(d.get("username")), String(d.get("password")));
-        leave("/");
-      },
-    ),
-  );
-}
-
-function showPasswordReset(token: string) {
-  show(
-    h("h2", {}, "Choose a new password"),
-    form(
-      [field("New password (at least 12 characters)", "password", "password", "new-password")],
-      "Set password",
-      async (d) => {
-        await api.completePasswordReset(token, String(d.get("password")));
-        leave("/sign-in");
-      },
-    ),
-  );
-}
-
 // showAlerts lists what the Hub has raised for Admins to look at.
 async function showAlerts() {
   let list;
@@ -392,19 +337,6 @@ async function showRecoveryKitUpdate() {
   }
   if (k.backupKeySaved || !k.backupKey) return show(h("h2", {}, "Your Recovery Kit"), h("p", {}, "Your Recovery Kit is up to date."));
   show(updatedKitPrompt(k.backupKey));
-}
-
-// showPairing connects a phone to the App with the given id.
-async function showPairing(user: User, appId: string) {
-  let apps;
-  try {
-    apps = (await api.apps()).apps;
-  } catch (err) {
-    return show(h("p", { class: "error" }, errorText(err)));
-  }
-  const a = apps.find((x) => x.id === appId);
-  if (!a?.sisterApp) return show(h("p", { class: "error" }, "This App has no phone app to connect."));
-  return showConnectPhone(user, a, a.sisterApp);
 }
 
 // updatedKitPrompt asks an Admin to save the backup key in their Recovery
@@ -1416,476 +1348,3 @@ function storeLink(label: string, href: string): HTMLElement {
   const a = h("a", { href, target: "_blank", rel: "noopener noreferrer" }, label);
   return h("span", { class: "store" }, a, " ");
 }
-
-// qrSvg draws a QR code as SVG elements (no images, which the Hub's
-// content security policy keeps to its own origin).
-function qrSvg(text: string, label: string): SVGSVGElement {
-  const qr = qrcode(0, "M");
-  qr.addData(text);
-  qr.make();
-  const n = qr.getModuleCount();
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", `-4 -4 ${n + 8} ${n + 8}`);
-  svg.setAttribute("class", "qr");
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", label);
-  const bg = document.createElementNS(ns, "rect");
-  for (const [k, v] of Object.entries({ x: "-4", y: "-4", width: `${n + 8}`, height: `${n + 8}`, fill: "#fff" }))
-    bg.setAttribute(k, v);
-  svg.append(bg);
-  for (let r = 0; r < n; r++) {
-    for (let c = 0; c < n; c++) {
-      if (!qr.isDark(r, c)) continue;
-      const cell = document.createElementNS(ns, "rect");
-      for (const [k, v] of Object.entries({ x: `${c}`, y: `${r}`, width: "1", height: "1" })) cell.setAttribute(k, v);
-      svg.append(cell);
-    }
-  }
-  return svg;
-}
-
-// showConnectPhone pairs the User's phone with an App: its Sister App
-// scans a QR code holding the Hub's address and a one-time code that works
-// for five minutes. The page watches the User's phones and says when the
-// new one has connected.
-async function showConnectPhone(_user: User, installed: InstalledApp, sister: SisterApp) {
-  const error = h("p", { class: "error", role: "alert" });
-  const area = h("div", {});
-  const stores: (Node | string)[] = [];
-  if (sister.stores.appStore) stores.push(h("a", { href: sister.stores.appStore, rel: "noopener" }, "App Store"));
-  if (sister.stores.playStore) {
-    if (stores.length) stores.push(" or ");
-    stores.push(h("a", { href: sister.stores.playStore, rel: "noopener" }, "Google Play"));
-  }
-  const back = h("button", { type: "button" }, "Back to Apps");
-  back.addEventListener("click", () => goTo("/"));
-  show(
-    h("h2", {}, `Connect your phone to ${installed.name}`),
-    h(
-      "ol",
-      {},
-      h("li", {}, `Install the ${installed.name} phone app from `, ...stores, "."),
-      h("li", {}, "Open it and scan this code."),
-    ),
-    area,
-    error,
-    h("p", { class: "actions" }, back),
-  );
-
-  let known: Set<number>;
-  try {
-    known = new Set((await api.devices()).devices.map((d) => d.id));
-  } catch (err) {
-    error.textContent = errorText(err);
-    return;
-  }
-  const newCode = async () => {
-    error.textContent = "";
-    const code = await api.startPairing(installed.id);
-    const expires = new Date(code.expiresAt);
-    area.replaceChildren(
-      qrSvg(code.uri, `QR code to connect your phone to ${installed.name}`),
-      h(
-        "p",
-        {},
-        `This code works once, until ${expires.toLocaleTimeString()}. Anyone who scans it is signed in as you, so only show it to your own phone.`,
-      ),
-    );
-    watch(expires);
-  };
-  let timer: number | undefined;
-  const watch = (expires: Date) => {
-    window.clearTimeout(timer);
-    const tick = async () => {
-      if (!area.isConnected) return; // the User went elsewhere
-      try {
-        const connected = (await api.devices()).devices.find((d) => d.appId === installed.id && !known.has(d.id));
-        if (connected) {
-          area.replaceChildren(h("p", { class: "notice" }, `Connected ${connected.name}. You can close this page.`));
-          return;
-        }
-      } catch {
-        // Try again on the next tick.
-      }
-      if (Date.now() >= expires.getTime()) {
-        area.replaceChildren(h("p", {}, "This code has expired."), button("Make a new code", newCode, error));
-        return;
-      }
-      timer = window.setTimeout(tick, 2000);
-    };
-    timer = window.setTimeout(tick, 2000);
-  };
-  try {
-    await newCode();
-  } catch (err) {
-    error.textContent = errorText(err);
-  }
-}
-
-// deviceList lists connected phones, each with a Disconnect button.
-function deviceList(devices: Device[], disconnect: (d: Device) => Promise<void>, error: HTMLElement): HTMLElement {
-  if (devices.length === 0) return h("p", {}, "No phones connected.");
-  return h(
-    "ul",
-    { class: "list" },
-    ...devices.map((d) =>
-      h(
-        "li",
-        {},
-        h("span", {}, `${d.name} · ${d.appName} · connected ${when(d.connectedAt)} · last used ${when(d.lastSeenAt)}`),
-        button("Disconnect", () => disconnect(d), error),
-      ),
-    ),
-  );
-}
-
-async function refreshUser(): Promise<User> {
-  const { user } = await api.session();
-  userChanged(user);
-  return user;
-}
-
-async function showSecurity(user: User) {
-  user = await refreshUser();
-  const secondFactor = h("section", {});
-  const twoFactorError = h("p", { class: "error", role: "alert" });
-  if (user.secondFactor) {
-    secondFactor.append(h("p", {}, "Two-factor sign-in is on."));
-    if (user.role === "admin") {
-      secondFactor.append(h("p", {}, "Admins must keep it on."));
-    } else {
-      secondFactor.append(
-        form(
-          [field("Code from your authenticator app", "code", "text", "one-time-code")],
-          "Turn off two-factor sign-in",
-          async (d) => {
-            await api.turnOffSecondFactor(String(d.get("code")));
-            showSecurity(user);
-          },
-        ),
-      );
-    }
-  } else {
-    secondFactor.append(
-      h(
-        "p",
-        {},
-        "Two-factor sign-in is off. With it on, signing in also takes a code from an authenticator app on your phone.",
-      ),
-      button(
-        "Turn on two-factor sign-in",
-        async () => {
-          const e = await api.startSecondFactor();
-          secondFactor.replaceChildren(
-            h("p", {}, "Scan this with your authenticator app, or type the key in by hand:"),
-            qrSvg(e.uri, "QR code for your authenticator app"),
-            h("pre", { class: "code" }, e.secret.replace(/(.{4})/g, "$1 ").trim()),
-            form([field("Code the app now shows", "code", "text", "one-time-code")], "Turn on", async (d) => {
-              await api.confirmSecondFactor(String(d.get("code")));
-              showSecurity(user);
-            }),
-          );
-        },
-        twoFactorError,
-      ),
-      twoFactorError,
-    );
-  }
-
-  const sessionsError = h("p", { class: "error", role: "alert" });
-  const [{ sessions }, { devices }] = await Promise.all([api.sessions(), api.devices()]);
-  const devicesError = h("p", { class: "error", role: "alert" });
-  const phones = deviceList(
-    devices,
-    async (d) => {
-      await api.disconnectDevice(d.id);
-      showSecurity(user);
-    },
-    devicesError,
-  );
-  const sessionList = h(
-    "ul",
-    { class: "list" },
-    ...sessions.map((s) =>
-      h(
-        "li",
-        {},
-        h(
-          "span",
-          {},
-          `${s.device || "Unknown device"} · signed in ${when(s.createdAt)} · last seen ${when(s.lastSeenAt)}`,
-        ),
-        s.current
-          ? h("em", {}, "this device")
-          : button(
-              "Sign out",
-              async () => {
-                await api.revokeSession(s.id);
-                showSecurity(user);
-              },
-              sessionsError,
-            ),
-      ),
-    ),
-  );
-
-  show(
-    h("h2", {}, "Two-factor sign-in"),
-    secondFactor,
-    h("h2", {}, "Where you are signed in"),
-    sessionList,
-    sessionsError,
-    h("h2", {}, "Connected phones"),
-    h("p", {}, "Disconnecting a phone signs its app out at once. Connect one from an App on the Home page."),
-    phones,
-    devicesError,
-    h("h2", {}, "Change your password"),
-    h("p", {}, "This signs you out everywhere else."),
-    form(
-      [
-        field("Current password", "current", "password", "current-password"),
-        field("New password (at least 12 characters)", "next", "password", "new-password"),
-      ],
-      "Change password",
-      async (d) => {
-        await api.changePassword(String(d.get("current")), String(d.get("next")));
-        showSecurity(user);
-      },
-    ),
-  );
-}
-
-// linkBox shows a one-time link for the Admin to pass on themselves: the
-// Hub sends no email.
-function linkBox(what: string, l: Link): HTMLElement {
-  const input = h("input", { readonly: "", value: l.url });
-  const copy = button("Copy", async () => {
-    await navigator.clipboard.writeText(l.url);
-  });
-  return h(
-    "div",
-    { class: "notice" },
-    h("p", {}, `${what} Send it yourself; it works once, until ${when(l.expiresAt)}.`),
-    input,
-    copy,
-  );
-}
-
-// deletedUsers lists User Deletions: those that can still be undone, and
-// for erased Users which Apps have confirmed erasing them.
-function deletedUsers(deletions: UserDeletion[], reload: () => Promise<void>, error: HTMLElement): Node[] {
-  if (deletions.length === 0) return [];
-  const items = deletions.map((d) => {
-    const who = d.username ?? `A deleted User (#${d.id})`;
-    if (d.canUndo) {
-      return h(
-        "li",
-        {},
-        h("span", {}, `${who}, deleted by ${d.deletedBy || "a former Admin"}; erased ${when(d.eraseAt)} unless undone.`),
-        button(
-          "Undo",
-          async () => {
-            await api.undoUserDeletion(d.id);
-            await reload();
-          },
-          error,
-        ),
-      );
-    }
-    const confirmed = d.apps.filter((a) => a.confirmedAt).length;
-    const status = d.erasedAt
-      ? d.complete
-        ? `Erased ${when(d.erasedAt)}; every App has confirmed.`
-        : `Erased ${when(d.erasedAt)}; ${confirmed} of ${d.apps.length} Apps have confirmed.`
-      : "Being erased now.";
-    return h(
-      "li",
-      {},
-      h("span", {}, `${who}: ${status}`),
-      h(
-        "ul",
-        {},
-        ...d.apps.map((a) =>
-          h(
-            "li",
-            {},
-            a.confirmedAt
-              ? `${a.name}: confirmed ${when(a.confirmedAt)}`
-              : !a.installed
-                ? `${a.name}: waiting until it is installed again`
-                : `${a.name}: not yet confirmed` +
-                  (a.attempts ? `, ${a.attempts} tries (${a.lastError ?? "no answer"}); trying again ${when(a.nextAttemptAt ?? null)}` : ""),
-          ),
-        ),
-      ),
-    );
-  });
-  return [h("h2", {}, "Deleted Users"), h("ul", { class: "list" }, ...items)];
-}
-
-async function showUsers(user: User) {
-  const error = h("p", { class: "error", role: "alert" });
-  const linkArea = h("div", {});
-  let users, invites, deletions;
-  try {
-    [{ users }, { invites }, { deletions }] = await Promise.all([api.users(), api.invites(), api.userDeletions()]);
-  } catch (err) {
-    return show(h("p", { class: "error" }, errorText(err)));
-  }
-  const reload = () => showUsers(user);
-
-  const rows = users.map((u) => {
-    const actions: Node[] = [];
-    if (u.role === "user") {
-      actions.push(
-        button(
-          "Make Admin",
-          async () => {
-            await api.setRole(u.username, "admin");
-            await reload();
-          },
-          error,
-        ),
-      );
-    } else {
-      actions.push(
-        button(
-          "Make User",
-          async () => {
-            await api.setRole(u.username, "user");
-            await reload();
-          },
-          error,
-        ),
-      );
-    }
-    actions.push(
-      button(
-        "Phones",
-        async () => {
-          const showPhones = async () => {
-            const { devices } = await api.userDevices(u.username);
-            linkArea.replaceChildren(
-              h(
-                "div",
-                { class: "notice" },
-                h("p", {}, `Phones ${u.username} has connected:`),
-                deviceList(
-                  devices,
-                  async (d) => {
-                    await api.disconnectUserDevice(u.username, d.id);
-                    await showPhones();
-                  },
-                  error,
-                ),
-              ),
-            );
-          };
-          await showPhones();
-        },
-        error,
-      ),
-    );
-    if (u.username !== user.username) {
-      actions.push(
-        button(
-          "Reset password",
-          async () => {
-            linkArea.replaceChildren(
-              linkBox(`Password reset link for ${u.username}.`, await api.createPasswordReset(u.username)),
-            );
-          },
-          error,
-        ),
-      );
-      if (u.secondFactor && u.role === "user") {
-        actions.push(
-          button(
-            "Clear two-factor",
-            async () => {
-              await api.resetSecondFactor(u.username);
-              await reload();
-            },
-            error,
-          ),
-        );
-      }
-      actions.push(
-        button(
-          "Delete",
-          async () => {
-            if (
-              !confirm(
-                `Delete ${u.username}? They are signed out everywhere now, phones included. ` +
-                  "You can undo this for 24 hours; after that every App erases everything of theirs, " +
-                  'keeping only what they shared with others, credited to "deleted user".',
-              )
-            )
-              return;
-            await api.deleteUser(u.username);
-            await reload();
-          },
-          error,
-        ),
-      );
-    }
-    return h(
-      "tr",
-      {},
-      h("td", {}, u.username),
-      h("td", {}, u.role === "admin" ? "Admin" : "User"),
-      h("td", {}, u.secondFactor ? "on" : "off"),
-      h("td", {}, when(u.lastSignInAt)),
-      h("td", {}, ...actions),
-    );
-  });
-
-  show(
-    h("h2", {}, "Users"),
-    h(
-      "table",
-      {},
-      h("thead", {}, h("tr", {}, ...["Username", "Role", "Two-factor", "Last sign-in", ""].map((t) => h("th", {}, t)))),
-      h("tbody", {}, ...rows),
-    ),
-    error,
-    linkArea,
-    ...deletedUsers(deletions, reload, error),
-    h("h2", {}, "Invites"),
-    button(
-      "Create invite link",
-      async () => {
-        const l = await api.createInvite();
-        await showUsers(user);
-        app.querySelector("#invite-link")?.replaceChildren(linkBox("Invite link.", l));
-      },
-      error,
-    ),
-    h("div", { id: "invite-link" }),
-    h(
-      "ul",
-      { class: "list" },
-      ...invites.map((i) =>
-        h(
-          "li",
-          {},
-          h(
-            "span",
-            {},
-            `Created by ${i.createdBy || "a former Admin"} ${when(i.createdAt)}, works until ${when(i.expiresAt)}`,
-          ),
-          button(
-            "Revoke",
-            async () => {
-              await api.revokeInvite(i.id);
-              await reload();
-            },
-            error,
-          ),
-        ),
-      ),
-    ),
-  );
-}
-

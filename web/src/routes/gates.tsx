@@ -61,8 +61,6 @@ export function FlowLegacy({ screen }: { screen: LegacyScreenName }) {
 
 // The old screens a signed-in User reaches outside the settings area.
 const userScreens: Record<string, LegacyScreenName> = {
-  security: "security",
-  pairing: "pairing",
   "recovery-kit": "recovery-kit",
 };
 

@@ -1,0 +1,483 @@
+import {
+  Clock,
+  KeyRound,
+  MoreHorizontal,
+  RotateCw,
+  ShieldCheck,
+  ShieldOff,
+  Smartphone,
+  Trash2,
+  Undo2,
+  UserCog,
+  UserPlus,
+  UserRound,
+} from "lucide-react";
+import * as React from "react";
+
+import { api, type Device, type Invite, type Link, type UserDeletion, type UserInfo } from "@/api";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { DeviceList } from "@/components/device-list";
+import { OneTimeLink } from "@/components/one-time-link";
+import { PageHeading, SectionHeading } from "@/components/page-heading";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { erasureProgress, timeLeft } from "@/lib/people";
+import { useAction } from "@/lib/use-action";
+import { useNow } from "@/lib/use-now";
+import { cn } from "@/lib/utils";
+import { errorText, useUser } from "@/session";
+
+type Data =
+  | { state: "loading" }
+  | { state: "failed"; message: string }
+  | { state: "loaded"; users: UserInfo[]; invites: Invite[]; deletions: UserDeletion[] };
+
+/** A one-time link just made, shown until the Admin hides it. */
+type Shown = { title: string; link: Link };
+
+/**
+ * UsersPage is where Admins manage people: invite them, make them Admins
+ * or not, reset their password or second factor, see their phones, and
+ * delete them, with each User Deletion's 24-hour undo shown until it ends.
+ */
+export function UsersPage() {
+  const me = useUser();
+  const [data, setData] = React.useState<Data>({ state: "loading" });
+  const [shown, setShown] = React.useState<Shown | null>(null);
+  const [notice, setNotice] = React.useState("");
+  const [deleting, setDeleting] = React.useState<UserInfo | null>(null);
+
+  const reload = React.useCallback(async () => {
+    const [{ users }, { invites }, { deletions }] = await Promise.all([
+      api.users(),
+      api.invites(),
+      api.userDeletions(),
+    ]);
+    setData({ state: "loaded", users, invites, deletions });
+  }, []);
+  const load = React.useCallback(() => {
+    setData({ state: "loading" });
+    reload().catch((err) => setData({ state: "failed", message: errorText(err) }));
+  }, [reload]);
+  React.useEffect(load, [load]);
+
+  // Every action on this screen reports here, above the list.
+  const action = useAction(async (run: () => Promise<string | void>) => {
+    setNotice("");
+    const said = await run();
+    if (said) setNotice(said);
+  });
+
+  const invite = () =>
+    action.run(async () => {
+      const link = await api.createInvite();
+      setShown({ title: "Invite link", link });
+      await reload();
+    });
+
+  if (data.state === "loading") return <LoadingList />;
+  if (data.state === "failed") {
+    return (
+      <div className="flex flex-col items-start gap-3">
+        <Alert variant="destructive">The Users could not be loaded. {data.message}</Alert>
+        <Button variant="secondary" onClick={load}>
+          <RotateCw aria-hidden="true" />
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
+  const pending = data.deletions.filter((d) => d.canUndo);
+  const past = data.deletions.filter((d) => !d.canUndo);
+
+  return (
+    <div className="flex flex-col gap-8">
+      <div>
+        <PageHeading title="Users" lede="Everyone who can sign in to this Hub. Admins also manage the Hub.">
+          <Button onClick={() => void invite()} disabled={action.pending}>
+            <UserPlus aria-hidden="true" />
+            Invite someone
+          </Button>
+        </PageHeading>
+        <div className="flex flex-col gap-3" aria-live="polite">
+          {action.error && <Alert variant="destructive">{action.error}</Alert>}
+          {notice && <Alert>{notice}</Alert>}
+          {shown && <OneTimeLink title={shown.title} link={shown.link} onDismiss={() => setShown(null)} />}
+        </div>
+      </div>
+
+      {pending.length > 0 && (
+        <section aria-labelledby="pending-deletions">
+          <SectionHeading
+            id="pending-deletions"
+            title="Being deleted"
+            lede="They are signed out everywhere. Until the time runs out you can undo it and nothing is lost."
+          />
+          <ul className="flex flex-col gap-3">
+            {pending.map((d) => (
+              <PendingDeletion
+                key={d.id}
+                deletion={d}
+                busy={action.pending}
+                onUndo={() =>
+                  action.run(async () => {
+                    const u = await api.undoUserDeletion(d.id);
+                    await reload();
+                    return `${u.username} is back, as they were.`;
+                  })
+                }
+              />
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section aria-labelledby="people">
+        <h2 id="people" className="sr-only">
+          People
+        </h2>
+        <Card className="overflow-hidden">
+          <ul className="divide-y-2 divide-border">
+            {data.users.map((u) => (
+              <UserRow
+                key={u.username}
+                user={u}
+                me={u.username === me.username}
+                busy={action.pending}
+                run={action.run}
+                reload={reload}
+                onLink={setShown}
+                onDelete={() => setDeleting(u)}
+              />
+            ))}
+          </ul>
+        </Card>
+      </section>
+
+      <section aria-labelledby="invites">
+        <SectionHeading
+          id="invites"
+          title="Open invites"
+          lede="Each invite link works once. Revoke one you no longer want used."
+        />
+        {data.invites.length === 0 ? (
+          <p className="text-muted-foreground">No open invites.</p>
+        ) : (
+          <Card className="overflow-hidden">
+            <ul className="divide-y-2 divide-border">
+              {data.invites.map((i) => (
+                <li key={i.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold">
+                      Invite by {i.createdBy || "a former Admin"}
+                    </span>
+                    <span className="block text-sm text-muted-foreground">
+                      Made {new Date(i.createdAt).toLocaleString()} · works until{" "}
+                      {new Date(i.expiresAt).toLocaleString()}
+                    </span>
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={action.pending}
+                    onClick={() =>
+                      void action.run(async () => {
+                        await api.revokeInvite(i.id);
+                        await reload();
+                        return "The invite was revoked: its link no longer works.";
+                      })
+                    }
+                  >
+                    Revoke
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+      </section>
+
+      {past.length > 0 && (
+        <section aria-labelledby="erased">
+          <SectionHeading
+            id="erased"
+            title="Deleted Users"
+            lede="Every App erases everything of theirs, except what they shared with others, which stays credited to “deleted user”."
+          />
+          <ul className="flex flex-col gap-3">
+            {past.map((d) => (
+              <ErasedUser key={d.id} deletion={d} />
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        title={`Delete ${deleting?.username ?? ""}?`}
+        confirmLabel="Delete"
+        pendingLabel="Deleting…"
+        destructive
+        confirm={async () => {
+          if (!deleting) return;
+          const name = deleting.username;
+          await api.deleteUser(name);
+          setNotice(`${name} is deleted. You can undo it for 24 hours.`);
+          await reload();
+        }}
+      >
+        <p>They are signed out everywhere right away, phones included.</p>
+        <p>
+          <strong className="text-foreground">You can undo this for 24 hours.</strong> After that every App erases
+          everything of theirs, keeping only what they shared with others, credited to “deleted user”. A restored
+          backup never brings them back.
+        </p>
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+function PendingDeletion({ deletion: d, busy, onUndo }: { deletion: UserDeletion; busy: boolean; onUndo: () => void }) {
+  const now = useNow(60_000);
+  const who = d.username ?? "A deleted User";
+  return (
+    <li>
+      <Card className="flex flex-wrap items-center gap-3 border-primary/40 p-4">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-secondary">
+          <Clock className="size-5 text-primary" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-bold break-words">{who}</span>
+          <span className="block text-sm text-muted-foreground">
+            Deleted by {d.deletedBy || "a former Admin"}. Erased in{" "}
+            <strong className="text-foreground">{timeLeft(d.eraseAt, now)}</strong>, at{" "}
+            {new Date(d.eraseAt).toLocaleString()}, unless you undo it.
+          </span>
+        </span>
+        <Button variant="secondary" disabled={busy} onClick={onUndo} aria-label={`Undo deleting ${who}`}>
+          <Undo2 aria-hidden="true" />
+          Undo
+        </Button>
+      </Card>
+    </li>
+  );
+}
+
+function ErasedUser({ deletion: d }: { deletion: UserDeletion }) {
+  const who = d.username ?? "A deleted User";
+  return (
+    <li>
+      <Card className="p-4">
+        <details className="group">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-xl outline-none focus-visible:ring-4 focus-visible:ring-ring/40 [&::-webkit-details-marker]:hidden">
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold">{who}</span>
+              <span className="block text-sm text-muted-foreground">
+                {d.erasedAt ? `Erased ${new Date(d.erasedAt).toLocaleString()}. ` : ""}
+                {erasureProgress(d)}.
+              </span>
+            </span>
+            <span className="text-sm font-semibold text-link group-open:hidden">Show Apps</span>
+            <span className="hidden text-sm font-semibold text-link group-open:inline">Hide Apps</span>
+          </summary>
+          {d.apps.length === 0 ? (
+            <p className="mt-3 text-sm text-muted-foreground">No App held anything of theirs.</p>
+          ) : (
+            <ul className="mt-3 flex flex-col gap-1.5 text-sm">
+              {d.apps.map((a) => (
+                <li key={a.id} className="flex flex-wrap gap-x-2">
+                  <span className="font-semibold">{a.name}</span>
+                  <span className="text-muted-foreground">
+                    {a.confirmedAt
+                      ? `confirmed ${new Date(a.confirmedAt).toLocaleString()}`
+                      : !a.installed
+                        ? "waiting until it is installed again"
+                        : "not yet confirmed" +
+                          (a.attempts
+                            ? `, ${a.attempts} tries (${a.lastError ?? "no answer"}); trying again ${
+                                a.nextAttemptAt ? new Date(a.nextAttemptAt).toLocaleString() : "soon"
+                              }`
+                            : "")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </details>
+      </Card>
+    </li>
+  );
+}
+
+function UserRow({
+  user: u,
+  me,
+  busy,
+  run,
+  reload,
+  onLink,
+  onDelete,
+}: {
+  user: UserInfo;
+  me: boolean;
+  busy: boolean;
+  run: (fn: () => Promise<string | void>) => Promise<void>;
+  reload: () => Promise<void>;
+  onLink: (s: Shown) => void;
+  onDelete: () => void;
+}) {
+  const [phones, setPhones] = React.useState<Device[] | null>(null);
+  const [disconnecting, setDisconnecting] = React.useState<number | null>(null);
+  const admin = u.role === "admin";
+  const showPhones = () =>
+    run(async () => {
+      setPhones((await api.userDevices(u.username)).devices);
+    });
+
+  return (
+    <li className="px-4 py-3">
+      <div className="flex items-center gap-3">
+        <span
+          className="flex size-11 shrink-0 items-center justify-center rounded-full bg-shape-b font-display text-lg font-black uppercase"
+          aria-hidden="true"
+        >
+          {u.username.slice(0, 1)}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-bold break-all">{u.username}</span>
+            {me && <span className="text-sm text-muted-foreground">(you)</span>}
+            {admin && <Badge>Admin</Badge>}
+            {u.secondFactor ? (
+              <Badge>
+                <ShieldCheck className="size-3.5 text-primary" aria-hidden="true" />
+                Two-factor on
+              </Badge>
+            ) : (
+              <Badge muted>Two-factor off</Badge>
+            )}
+          </span>
+          <span className="block text-sm text-muted-foreground">
+            {u.lastSignInAt ? `Last signed in ${new Date(u.lastSignInAt).toLocaleString()}` : "Never signed in"}
+          </span>
+        </span>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label={`Actions for ${u.username}`} disabled={busy}>
+              <MoreHorizontal aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              onSelect={() =>
+                void run(async () => {
+                  await api.setRole(u.username, admin ? "user" : "admin");
+                  await reload();
+                  return admin ? `${u.username} is no longer an Admin.` : `${u.username} is now an Admin.`;
+                })
+              }
+            >
+              {admin ? <UserRound aria-hidden="true" /> : <UserCog aria-hidden="true" />}
+              {admin ? "Make a User, not an Admin" : "Make Admin"}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void showPhones()}>
+              <Smartphone aria-hidden="true" />
+              Connected phones
+            </DropdownMenuItem>
+            {!me && (
+              <DropdownMenuItem
+                onSelect={() =>
+                  void run(async () => {
+                    onLink({ title: `Password reset link for ${u.username}`, link: await api.createPasswordReset(u.username) });
+                  })
+                }
+              >
+                <KeyRound aria-hidden="true" />
+                Reset password
+              </DropdownMenuItem>
+            )}
+            {!me && u.secondFactor && !admin && (
+              <DropdownMenuItem
+                onSelect={() =>
+                  void run(async () => {
+                    await api.resetSecondFactor(u.username);
+                    await reload();
+                    return `Two-factor sign-in is off for ${u.username}. They can turn it on again.`;
+                  })
+                }
+              >
+                <ShieldOff aria-hidden="true" />
+                Clear two-factor sign-in
+              </DropdownMenuItem>
+            )}
+            {!me && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={onDelete} className="text-destructive [&_svg]:text-destructive">
+                  <Trash2 aria-hidden="true" />
+                  Delete…
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {phones && (
+        <div className="mt-3 flex flex-col gap-2 rounded-2xl bg-secondary/60 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-semibold">Phones {u.username} has connected</p>
+            <Button variant="ghost" size="sm" onClick={() => setPhones(null)}>
+              Hide
+            </Button>
+          </div>
+          <DeviceList
+            devices={phones}
+            busy={disconnecting}
+            empty={`${u.username} has no phones connected.`}
+            onDisconnect={(d) => {
+              setDisconnecting(d.id);
+              void run(async () => {
+                await api.disconnectUserDevice(u.username, d.id);
+                setPhones((await api.userDevices(u.username)).devices);
+                return `${d.name} is disconnected and signed out.`;
+              }).finally(() => setDisconnecting(null));
+            }}
+          />
+        </div>
+      )}
+    </li>
+  );
+}
+
+function Badge({ children, muted = false }: { children: React.ReactNode; muted?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold",
+        muted ? "bg-muted text-muted-foreground" : "bg-secondary text-secondary-foreground",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+function LoadingList() {
+  return (
+    <div className="flex flex-col gap-3" role="status" aria-label="Loading the Users">
+      {Array.from({ length: 4 }, (_, i) => (
+        <div key={i} className="h-16 animate-pulse rounded-2xl bg-muted" />
+      ))}
+    </div>
+  );
+}

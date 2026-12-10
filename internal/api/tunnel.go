@@ -107,6 +107,9 @@ func (s *server) coreDoor(next http.Handler) http.Handler {
 				writeError(w, http.StatusNotFound, "not_found", "the Hub is not served at this address")
 				return
 			}
+			// Never from a browser's cache: it would hide Tunnel Repair
+			// from an Admin who opened this address before.
+			w.Header().Set("Cache-Control", "no-store")
 			http.Redirect(w, r, tunnel.HubURL(st.Domain)+r.URL.RequestURI(), http.StatusPermanentRedirect)
 			return
 		}
@@ -284,9 +287,7 @@ func (s *server) tunnelError(w http.ResponseWriter, r *http.Request, err error) 
 		writeError(w, http.StatusBadRequest, "bad_token", err.Error())
 	case errors.Is(err, tunnel.ErrBadDomain):
 		writeError(w, http.StatusBadRequest, "bad_domain", err.Error())
-	case errors.Is(err, tunnel.ErrNoToken), errors.Is(err, tunnel.ErrNoDomain), errors.Is(err, tunnel.ErrVerified):
-		writeError(w, http.StatusConflict, "wrong_step", err.Error())
-	case errors.Is(err, tunnel.ErrNotSetUp):
+	case errors.Is(err, tunnel.ErrNoToken), errors.Is(err, tunnel.ErrNoDomain), errors.Is(err, tunnel.ErrVerified), errors.Is(err, tunnel.ErrNotSetUp):
 		writeError(w, http.StatusConflict, "wrong_step", err.Error())
 	case errors.Is(err, tunnel.ErrBadChangeLink):
 		writeError(w, http.StatusGone, "link_invalid", err.Error())

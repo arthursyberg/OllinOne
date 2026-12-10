@@ -84,6 +84,7 @@ What the harness gives you (`test/integration/harness`):
   error instead of failing the test.
 - `hub.Restart(t, services...)`
   restarts services (all by default) and waits for the Hub again, and
+  `hub.SetEnv(t, key, value)` recreates the Hub with a changed setting, and
   `hub.Compose(t, args...)` runs any `docker compose` command on the stack.
 
 Rules, because several runs share one Docker host:

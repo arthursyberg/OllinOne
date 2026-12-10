@@ -41,9 +41,9 @@ type Connector interface {
 	// Start runs cloudflared with token, replacing any cloudflared the
 	// Hub ran before. It does not wait for the tunnel to connect.
 	Start(ctx context.Context, token string) error
-	// Running reports whether cloudflared is running, as the Hub would
-	// start it now.
-	Running(ctx context.Context) (bool, error)
+	// Running reports whether cloudflared is running with token, as the
+	// Hub would start it now.
+	Running(ctx context.Context, token string) (bool, error)
 	// Ready reports whether cloudflared has a connection to Cloudflare.
 	Ready(ctx context.Context) bool
 	// Logs returns the last lines cloudflared wrote.
@@ -207,14 +207,13 @@ func (s *Service) Resume(ctx context.Context) error {
 		return s.cfg.Connector.Stop(ctx)
 	}
 	if v.changing {
-		// A Change waited for its link when the Hub stopped, with its
-		// new token running: give it up and run the saved token again.
+		// A Change waited for its link when the Hub stopped: give it up.
+		// Its new token may still run, and is replaced below.
 		if err := s.dropChange(ctx); err != nil {
 			return err
 		}
-		return s.cfg.Connector.Start(ctx, v.token)
 	}
-	running, err := s.cfg.Connector.Running(ctx)
+	running, err := s.cfg.Connector.Running(ctx, v.token)
 	if err != nil || running {
 		return err
 	}

@@ -436,8 +436,7 @@ export const api = {
   tunnelRepair: () => call<TunnelRepairStatus>("GET", "/tunnel-repair"),
   repairTunnel: (recoveryCode: string, token: string, domain: string) =>
     call<{ change: TunnelChange }>("POST", "/tunnel-repair", { recoveryCode, token, domain }),
-  tunnelRepairLink: () => call<{ change: TunnelChange }>("POST", "/tunnel-repair/link"),
-  verifyTunnelRepair: (token: string) => call<Tunnel>("POST", "/tunnel-repair/verify", { token }),
+  verifyTunnelRepair: (token: string) => call<Tunnel & { warning?: string }>("POST", "/tunnel-repair/verify", { token }),
 
   shop: (query: ShopQuery = {}) => {
     const params = new URLSearchParams();

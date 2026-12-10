@@ -72,20 +72,33 @@ var (
 	// ErrBadChangeLink means a Change's link is unknown, used, expired,
 	// or followed at another address than the Change's.
 	ErrBadChangeLink = errors.New("this link was already used, is too old, or is not for this address: start again at the Core's own address")
+	// ErrNotAllMoved means a Change to a new domain is saved and the Hub is
+	// there, but some Apps are not at their new addresses yet.
+	ErrNotAllMoved = errors.New("the new domain is saved, but not every App could be moved to it: the Hub tries again when it restarts")
 )
 
 // RepairOpen reports whether Tunnel Repair is offered: the Tunnel is set
 // up and has been down for Config.RepairAfter. It asks cloudflared, so
-// Tunnel Repair closes the moment the Tunnel is back. While a Change waits
-// for its link its new tunnel is the one connected, which says nothing of
-// the saved one: the outage goes on until the Change is finished.
+// Tunnel Repair closes the moment the Tunnel is back. While a Change is
+// checked or waits for its link, its new tunnel is the one connected, which
+// says nothing of the saved one: the outage goes on until the Change is
+// finished.
 func (s *Service) RepairOpen(ctx context.Context) (bool, error) {
 	v, ok, err := s.load(ctx)
 	if err != nil || !ok || !v.verified {
 		return false, err
 	}
-	if !v.changing {
-		s.observe(s.cfg.Connector.Ready(ctx))
+	// Look only while nobody changes the Tunnel: holding mu, a token being
+	// checked is never mistaken for the saved one.
+	if s.mu.TryLock() {
+		v, _, err = s.load(ctx)
+		if err == nil && !v.changing {
+			s.observe(s.cfg.Connector.Ready(ctx))
+		}
+		s.mu.Unlock()
+		if err != nil {
+			return false, err
+		}
 	}
 	s.outageMu.Lock()
 	defer s.outageMu.Unlock()
@@ -157,18 +170,25 @@ func (s *Service) BeginChange(ctx context.Context, pastedToken, typedDomain stri
 			return Change{}, err
 		}
 	}
+	c, err := s.tryChange(ctx, tok, domain, v.domain)
+	if err != nil {
+		if rerr := s.revert(ctx, v.token); rerr != nil {
+			s.cfg.Log.Error("going back to the saved tunnel", "err", rerr)
+		}
+		return Change{}, err
+	}
+	return c, nil
+}
+
+// tryChange runs cloudflared with tok until it connects, then leaves the
+// Change waiting for its link. On an error the caller reverts. s.mu is held.
+func (s *Service) tryChange(ctx context.Context, tok Token, domain, savedDomain string) (Change, error) {
 	if err := s.check(ctx, tok.Value); err != nil {
-		if derr := s.dropChange(ctx); derr != nil {
-			s.cfg.Log.Error("giving up the earlier change of the Tunnel", "err", derr)
-		}
-		if rerr := s.cfg.Connector.Start(ctx, v.token); rerr != nil {
-			s.cfg.Log.Error("restarting the saved tunnel", "err", rerr)
-		}
 		return Change{}, err
 	}
 	link := newSecret()
 	var expires time.Time
-	err = s.cfg.DB.QueryRow(ctx, `UPDATE tunnel SET change_token_sealed = $1, change_tunnel_id = $2,
+	err := s.cfg.DB.QueryRow(ctx, `UPDATE tunnel SET change_token_sealed = $1, change_tunnel_id = $2,
 			change_domain = $3, change_link_hash = $4,
 			change_expires_at = now() + make_interval(secs => $5)
 		RETURNING change_expires_at`,
@@ -177,41 +197,32 @@ func (s *Service) BeginChange(ctx context.Context, pastedToken, typedDomain stri
 	if err != nil {
 		return Change{}, fmt.Errorf("tunnel: %w", err)
 	}
-	if err := s.trial(ctx, domain, v.domain); err != nil {
+	if err := s.trial(ctx, domain, savedDomain); err != nil {
 		return Change{}, err
 	}
 	return Change{Domain: domain, Link: link, Expires: expires}, nil
 }
 
-// trial serves hub.<domain> through the Tunnel for a Change, unless the
-// Hub is served there already.
+// trial serves hub.<domain> through the Tunnel for a Change, in place of
+// an earlier Change's domain. The saved domain is served already.
 func (s *Service) trial(ctx context.Context, domain, savedDomain string) error {
-	if s.cfg.Trial == nil || domain == savedDomain {
+	if s.cfg.Trial == nil {
 		return nil
+	}
+	if domain == savedDomain {
+		domain = ""
 	}
 	return s.cfg.Trial(ctx, domain)
 }
 
-// RenewChangeLink returns a new link for the Change that waits, replacing
-// its earlier link and giving it the full lifetime again: for an Admin who
-// needed longer to add the routes. Without a Change it is ErrBadChangeLink.
-func (s *Service) RenewChangeLink(ctx context.Context) (Change, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	link := newSecret()
-	c := Change{Link: link}
-	err := s.cfg.DB.QueryRow(ctx, `UPDATE tunnel SET change_link_hash = $1,
-			change_expires_at = now() + make_interval(secs => $2)
-		WHERE change_link_hash IS NOT NULL
-		RETURNING change_domain, change_expires_at`, hash(link), s.cfg.SetupTokenLifetime.Seconds()).
-		Scan(&c.Domain, &c.Expires)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Change{}, ErrBadChangeLink
+// revert runs the saved token again and then forgets the Change, in that
+// order, so a Change whose tunnel still runs is never forgotten. s.mu is
+// held.
+func (s *Service) revert(ctx context.Context, savedToken string) error {
+	if err := s.cfg.Connector.Start(ctx, savedToken); err != nil {
+		return err
 	}
-	if err != nil {
-		return Change{}, fmt.Errorf("tunnel: %w", err)
-	}
-	return c, nil
+	return s.dropChange(ctx)
 }
 
 // PendingChange returns the Change that waits for its link, without its
@@ -232,7 +243,8 @@ func (s *Service) PendingChange(ctx context.Context) (Change, bool, error) {
 // FinishChange takes a Change's link that came in through the Tunnel (the
 // caller checks it did) at host: when host is hub.<the Change's domain>,
 // the new tunnel's routes work, so the Change is saved, and the rest of
-// the Hub is told a new domain. Anything else is ErrBadChangeLink.
+// the Hub is told a new domain. Anything else is ErrBadChangeLink. With
+// ErrNotAllMoved the Change is saved all the same, and Status holds.
 func (s *Service) FinishChange(ctx context.Context, link, host string) (Status, error) {
 	ctx = context.WithoutCancel(ctx)
 	s.mu.Lock()
@@ -266,13 +278,14 @@ func (s *Service) FinishChange(ctx context.Context, link, host string) (Status, 
 	}
 	s.observe(true)
 	if next.domain != v.domain {
-		if s.cfg.Trial != nil {
-			if err := s.cfg.Trial(ctx, ""); err != nil {
-				s.cfg.Log.Error("ending the trial of the new domain", "err", err)
-			}
+		applyErr := s.cfg.Apply(ctx, next.domain)
+		// Only now: until then the trial is what serves the new address.
+		if err := s.trial(ctx, next.domain, next.domain); err != nil {
+			s.cfg.Log.Error("ending the trial of the new domain", "err", err)
 		}
-		if err := s.cfg.Apply(ctx, next.domain); err != nil {
-			return Status{}, fmt.Errorf("tunnel: the new domain is saved, but not every address could be changed (the Hub tries again when it restarts): %w", err)
+		if applyErr != nil {
+			s.cfg.Log.Error("moving the Hub to its new domain", "err", applyErr)
+			return next.status(s.cfg.Connector.Ready(ctx)), ErrNotAllMoved
 		}
 	}
 	return next.status(s.cfg.Connector.Ready(ctx)), nil
@@ -297,10 +310,7 @@ func (s *Service) giveUpStaleChange(ctx context.Context) error {
 		return err
 	}
 	s.cfg.Log.Info("giving up a change of the Tunnel whose link was not followed in time")
-	if err := s.dropChange(ctx); err != nil {
-		return err
-	}
-	return s.cfg.Connector.Start(ctx, v.token)
+	return s.revert(ctx, v.token)
 }
 
 // dropChange forgets the Change that waits, if any, and stops serving the

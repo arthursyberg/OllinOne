@@ -113,8 +113,9 @@ func TestTunnelRepairGivesADownHubANewTunnel(t *testing.T) {
 	if st := repairStatus(t, home); st.Open {
 		t.Fatalf("Tunnel Repair open with the Tunnel healthy: %+v", st)
 	}
-	if r := home.Get("/tunnel-repair"); r.StatusCode != http.StatusPermanentRedirect {
-		t.Fatalf("the repair page with the Tunnel healthy: %s", r.Status)
+	// Nor may a browser remember being sent away.
+	if r := home.Get("/tunnel-repair"); r.StatusCode != http.StatusPermanentRedirect || r.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("the repair page with the Tunnel healthy: %s, Cache-Control %q", r.Status, r.Header.Get("Cache-Control"))
 	}
 	wantError(t, "repairing a healthy Tunnel", repair(home, admin.recoveryCode, token, ""), http.StatusConflict, "tunnel_repair_closed")
 	if hasAlert(t, admin.client, hub.URL, "tunnel_down") {
@@ -163,7 +164,20 @@ func TestTunnelRepairGivesADownHubANewTunnel(t *testing.T) {
 	// The right code and a working token, with a new domain: the new
 	// tunnel connects, and the routes to add and the link come back.
 	const newDomain = "moved.example.org"
-	r = repair(home, " "+strings.ToLower(admin.recoveryCode)+" ", token, "https://Moved.example.org/")
+	// The page keeps asking meanwhile, and stays open throughout.
+	repaired := make(chan *harness.Response, 1)
+	go func() {
+		repaired <- repair(home, " "+strings.ToLower(admin.recoveryCode)+" ", token, "https://Moved.example.org/")
+	}()
+	for r = nil; r == nil; {
+		select {
+		case r = <-repaired:
+		case <-time.After(50 * time.Millisecond):
+			if st := repairStatus(t, home); !st.Open {
+				t.Fatal("Tunnel Repair closed while the new token was being checked")
+			}
+		}
+	}
 	wantStatus(t, "repairing", r, http.StatusOK)
 	var began struct{ Change tunnelChange }
 	r.JSON(t, &began)
@@ -234,6 +248,18 @@ func TestTunnelRepairIsOnlyForTheHomeNetwork(t *testing.T) {
 	t.Parallel()
 	hub := startForRepair(t)
 	admin := setUpAdminWithSecondFactor(t, hub, "ana")
+	takeTunnelDown(t, hub)
+	waitRepairOpen(t, hub.Home(t))
+	waitAlert(t, admin.client, hub.URL, true)
+
+	// The Tunnel comes back by itself: the page and the Alert go.
+	if out, err := exec.Command("docker", "unpause", hub.Project()+"-cloudflared").CombinedOutput(); err != nil {
+		t.Fatalf("bringing the Tunnel back: %v\n%s", err, out)
+	}
+	if st := repairStatus(t, hub.Home(t)); st.Open {
+		t.Fatalf("Tunnel Repair open once the Tunnel is back: %+v", st)
+	}
+	waitAlert(t, admin.client, hub.URL, false)
 	takeTunnelDown(t, hub)
 	waitRepairOpen(t, hub.Home(t))
 

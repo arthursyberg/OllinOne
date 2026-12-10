@@ -25,22 +25,17 @@ import (
 //	POST /tunnel-repair         (Core's address, home, open) {"recoveryCode", "token", "domain"?}:
 //	                            checks the code, then the token as setup does; answers
 //	                            the routes to add and the link that proves them
-//	POST /tunnel-repair/link    (Core's address, home, open) a new link for the waiting Change
 //	POST /tunnel-repair/verify  (through the Tunnel) {"token": "..."}: the link arrived, so
 //	                            the Change is saved
 func (s *server) routesTunnelRepair(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+Prefix+"/tunnel-repair", s.atCoreFromHomeOnly(s.getTunnelRepair))
 	mux.HandleFunc("POST "+Prefix+"/tunnel-repair", s.atCoreFromHomeOnly(s.repairOpenOnly(s.repairTunnel)))
-	mux.HandleFunc("POST "+Prefix+"/tunnel-repair/link", s.atCoreFromHomeOnly(s.repairOpenOnly(s.repairLink)))
 	mux.HandleFunc("POST "+Prefix+"/tunnel-repair/verify", s.verifyTunnelRepair)
 }
 
-// repairPage is the front end's Tunnel Repair page, and repairLinkPath
-// where a Change's link sends the browser, through the Tunnel.
-const (
-	repairPage     = "/tunnel-repair"
-	repairLinkPath = "/tunnel-repair"
-)
+// repairPage is the front end's Tunnel Repair page, at the Core's own
+// address, and where a Change's link sends the browser through the Tunnel.
+const repairPage = "/tunnel-repair"
 
 // atCoreFromHomeOnly refuses requests that do not come to the Core's own
 // address from the home network.
@@ -101,7 +96,6 @@ func (s *server) serveTunnelRepair(next http.Handler, w http.ResponseWriter, r *
 		http.Redirect(w, r, repairPage, http.StatusFound)
 		return true
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	next.ServeHTTP(w, r)
 	return true
 }
@@ -127,7 +121,7 @@ type changeJSON struct {
 func toChangeJSON(c tunnel.Change) *changeJSON {
 	out := &changeJSON{Domain: c.Domain, HubURL: tunnel.HubURL(c.Domain), Routes: tunnelRoutes(c.Domain), Expires: c.Expires}
 	if c.Link != "" {
-		out.URL = tunnel.HubURL(c.Domain) + repairLinkPath + "?token=" + c.Link
+		out.URL = tunnel.HubURL(c.Domain) + repairPage + "?token=" + c.Link
 	}
 	return out
 }
@@ -186,15 +180,6 @@ func (s *server) repairTunnel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"change": toChangeJSON(c)})
 }
 
-func (s *server) repairLink(w http.ResponseWriter, r *http.Request) {
-	c, err := s.Tunnel.RenewChangeLink(r.Context())
-	if err != nil {
-		s.tunnelError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"change": toChangeJSON(c)})
-}
-
 func (s *server) verifyTunnelRepair(w http.ResponseWriter, r *http.Request) {
 	if s.door(r) != router.DoorTunnel {
 		writeError(w, http.StatusForbidden, "not_through_tunnel", "this link only works at the Hub's address, through the Tunnel")
@@ -207,9 +192,16 @@ func (s *server) verifyTunnelRepair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, err := s.Tunnel.FinishChange(r.Context(), in.Token, r.Host)
-	if err != nil {
+	out := struct {
+		tunnelJSON
+		// Warning says what is left undone of a Change that is saved.
+		Warning string `json:"warning,omitempty"`
+	}{tunnelJSON: toTunnelJSON(st)}
+	if errors.Is(err, tunnel.ErrNotAllMoved) {
+		out.Warning = err.Error()
+	} else if err != nil {
 		s.tunnelError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toTunnelJSON(st))
+	writeJSON(w, http.StatusOK, out)
 }

@@ -22,7 +22,7 @@ export function settingValues(settings: AppSetting[], draft: SettingDraft): Sett
   for (const s of settings) {
     const v = draft[s.key];
     if (s.type === "boolean") out[s.key] = v === true;
-    else if (typeof v === "string" && v.trim() !== "") out[s.key] = s.type === "number" ? Number(v) : v;
+    else if (typeof v === "string" && v !== "") out[s.key] = s.type === "number" ? Number(v) : v;
   }
   return out;
 }

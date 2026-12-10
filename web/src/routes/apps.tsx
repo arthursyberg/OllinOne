@@ -3,27 +3,28 @@ import * as React from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
 import { api, ApiError, type AppRestriction, type AppStatus, type KeptData, type LogLine } from "@/api";
-import { StateBadge, Tag } from "@/components/app-badges";
+import { SourceBadge, StateBadge, stateText, Tag } from "@/components/app-badges";
 import { AppIcon } from "@/components/app-icon";
 import { Dialog } from "@/components/dialog";
-import { BackLink, PageHeader, Working } from "@/components/page-header";
+import { BackLink, PageHeader } from "@/components/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Working } from "@/components/working";
 import { byteSize, dateTime } from "@/lib/app-format";
 import { useAction } from "@/lib/use-action";
 import { cn } from "@/lib/utils";
 import { errorText } from "@/session";
 
-/** Notice is what the Apps screen says on arrival, such as how an Uninstall went. */
-interface Notice {
+/** Outcome is what the Apps screen says on arrival, such as how an Uninstall went. */
+interface Outcome {
   text: string;
   error?: boolean;
 }
 
-type Row = { app: AppStatus } | { id: string; name: string; icon: string; failed: string };
+type Row = { app: AppStatus; restriction: AppRestriction } | { id: string; name: string; icon: string; failed: string };
 
 /**
  * AppsPage is the running Apps: each installed App's state and health,
@@ -32,13 +33,13 @@ type Row = { app: AppStatus } | { id: string; name: string; icon: string; failed
 export function AppsPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  // A notice (after an Uninstall) shows once: reloading the page drops it.
-  const [notice] = React.useState(() => (location.state as { notice?: Notice } | null)?.notice);
+  // An outcome (after an Uninstall) shows once: reloading the page drops it.
+  const [outcome] = React.useState(() => (location.state as { outcome?: Outcome } | null)?.outcome);
   React.useEffect(() => {
-    if (!notice) return;
+    if (!outcome) return;
     window.scrollTo(0, 0);
     navigate(".", { replace: true, state: null });
-  }, [notice, navigate]);
+  }, [outcome, navigate]);
   const [rows, setRows] = React.useState<Row[] | null>(null);
   const [error, setError] = React.useState("");
   const [reload, setReload] = React.useState(0);
@@ -51,9 +52,8 @@ export function AppsPage() {
       .then(({ apps }) =>
         Promise.all(
           apps.map((a) =>
-            api
-              .appStatus(a.id)
-              .then(({ app }): Row => ({ app }))
+            Promise.all([api.appStatus(a.id), api.appRestriction(a.id)])
+              .then(([{ app }, restriction]): Row => ({ app, restriction }))
               .catch((err): Row => ({ id: a.id, name: a.name, icon: a.icon, failed: errorText(err) })),
           ),
         ),
@@ -80,9 +80,9 @@ export function AppsPage() {
             </Button>
           }
         />
-        {notice && (
-          <Alert variant={notice.error ? "destructive" : "default"} className="mb-4">
-            {notice.text}
+        {outcome && (
+          <Alert variant={outcome.error ? "destructive" : "default"} className="mb-4">
+            {outcome.text}
           </Alert>
         )}
         {error && (
@@ -125,6 +125,12 @@ export function AppsPage() {
   );
 }
 
+/** whoCanOpen says who an App's Restriction lets open it. */
+function whoCanOpen(r: AppRestriction): string {
+  if (!r.restricted) return "Every User can open it";
+  return r.users.length === 0 ? "Nobody can open it" : `Only ${r.users.join(", ")} can open it`;
+}
+
 function AppRow({ row }: { row: Row }) {
   const id = "app" in row ? row.app.id : row.id;
   const name = "app" in row ? row.app.name : row.name;
@@ -150,6 +156,9 @@ function AppRow({ row }: { row: Row }) {
             <span className="text-sm text-destructive">{row.failed}</span>
           )}
         </span>
+        {"app" in row && (
+          <span className="mt-1 block truncate text-sm text-muted-foreground">{whoCanOpen(row.restriction)}</span>
+        )}
       </span>
       <ChevronRight className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
     </Link>
@@ -165,7 +174,10 @@ function KeptDataSection() {
   const load = React.useCallback(() => {
     api
       .keptData()
-      .then(({ keptData }) => setKept(keptData))
+      .then(({ keptData }) => {
+        setKept(keptData);
+        setError("");
+      })
       .catch((err) => setError(errorText(err)));
   }, []);
   React.useEffect(load, [load]);
@@ -355,9 +367,12 @@ export function AppPage() {
           <div className="min-w-0 flex-1">
             <h2 className="font-display text-[26px] leading-8 font-black tracking-tight break-words">{st.name}</h2>
             <p className="text-muted-foreground">
-              Version {st.version} · {st.source === "community" ? "Community Source" : "Official Source"}
+              Version {st.version}
             </p>
-            <StateBadge status={st} className="mt-1.5" />
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <StateBadge status={st} />
+              <SourceBadge unreviewed={st.source === "community"} />
+            </div>
           </div>
           <Button asChild variant="secondary" className="w-full sm:w-auto">
             <a href={st.url}>
@@ -367,8 +382,9 @@ export function AppPage() {
           </Button>
         </div>
       </div>
+      {error && <Alert variant="destructive">The state shown may be out of date. {error.text}</Alert>}
       <RunningCard st={st} onChange={setSt} />
-      {(st.update || st.rollback) && <VersionCard st={st} onChange={() => void load()} />}
+      <VersionCard st={st} onChange={load} />
       <RestrictionCard appId={st.id} />
       <LogsCard appId={st.id} onLoaded={() => void load()} />
       <UninstallCard st={st} />
@@ -400,7 +416,7 @@ function RunningCard({ st, onChange }: { st: AppStatus; onChange: (st: AppStatus
     }
   });
   const facts: [string, string][] = [
-    ["State", st.state === "running" ? "Running" : st.state === "stopped" ? "Stopped" : st.state === "restarting" ? "Crashing and restarting" : "Not running"],
+    ["State", stateText({ state: st.state, health: "unknown" })],
     ["Health", st.health === "healthy" ? "Healthy" : st.health === "unhealthy" ? "Unhealthy" : "No health check"],
     ["Crashes since it started", String(st.restarts)],
     ["App Data", byteSize(st.dataBytes)],
@@ -449,24 +465,37 @@ function RunningCard({ st, onChange }: { st: AppStatus; onChange: (st: AppStatus
  * with what changed, and rolling back its last update. Nothing updates
  * without the Admin pressing the button.
  */
-function VersionCard({ st, onChange }: { st: AppStatus; onChange: () => void }) {
+function VersionCard({ st, onChange }: { st: AppStatus; onChange: () => Promise<void> }) {
   const [confirmRollback, setConfirmRollback] = React.useState(false);
   const [done, setDone] = React.useState("");
+  // Whether a step worked or failed, what is on offer may have changed.
   const update = useAction(async (version: string) => {
-    await api.updateApp(st.id, version);
-    setDone(`${st.name} was updated to ${version}.`);
-    onChange();
+    setDone("");
+    rollback.setError("");
+    try {
+      await api.updateApp(st.id, version);
+      setDone(`${st.name} was updated to ${version}.`);
+    } finally {
+      await onChange();
+    }
   });
-  const rollback = useAction(async () => {
-    const rb = st.rollback!;
-    await api.rollBackApp(st.id);
-    setConfirmRollback(false);
-    setDone(`${st.name} was rolled back to ${rb.version}.`);
-    onChange();
+  const rollback = useAction(async (version: string) => {
+    setDone("");
+    update.setError("");
+    try {
+      await api.rollBackApp(st.id);
+      setDone(`${st.name} was rolled back to ${version}.`);
+    } finally {
+      setConfirmRollback(false);
+      await onChange();
+    }
   });
+  const error = update.error || rollback.error;
+  if (!st.update && !st.rollback && !done && !error) return null;
   return (
     <CardSection title="Version">
       {done && <Alert>{done}</Alert>}
+      {error && <Alert variant="destructive">{error}</Alert>}
       {st.update && (
         <div className="flex flex-col gap-3">
           <p>
@@ -485,7 +514,6 @@ function VersionCard({ st, onChange }: { st: AppStatus; onChange: () => void }) 
               Backing {st.name} up, then updating it to {st.update.version}. This can take a few minutes.
             </Working>
           )}
-          {update.error && <Alert variant="destructive">{update.error}</Alert>}
           <Button className="self-start" onClick={() => void update.run(st.update!.version)} disabled={update.pending || rollback.pending}>
             {update.pending ? "Updating…" : `Update to ${st.update.version}`}
           </Button>
@@ -520,12 +548,11 @@ function VersionCard({ st, onChange }: { st: AppStatus; onChange: () => void }) 
           >
             <div className="flex flex-col gap-4">
               {rollback.pending && <Working>Restoring the backup and rolling {st.name} back…</Working>}
-              {rollback.error && <Alert variant="destructive">{rollback.error}</Alert>}
               <DialogActions>
                 <Button variant="secondary" onClick={() => setConfirmRollback(false)} disabled={rollback.pending}>
                   Cancel
                 </Button>
-                <Button variant="destructive" onClick={() => void rollback.run()} disabled={rollback.pending}>
+                <Button variant="destructive" onClick={() => void rollback.run(st.rollback!.version)} disabled={rollback.pending}>
                   Roll back
                 </Button>
               </DialogActions>
@@ -581,18 +608,13 @@ function RestrictionCard({ appId }: { appId: string }) {
     );
   }
   const changed = draft.restricted !== saved.restricted || [...draft.users].sort().join() !== [...saved.users].sort().join();
-  const summary = saved.restricted
-    ? saved.users.length === 0
-      ? "Nobody can open it now."
-      : `Only ${saved.users.join(", ")} can open it now.`
-    : "Every User can open it now.";
   const edit = (r: AppRestriction) => {
     setDraft(r);
     setJustSaved(false);
   };
   return (
     <CardSection title="Who can open it">
-      <p className="text-muted-foreground">{summary} Users who can't open it don't see it on their home screen.</p>
+      <p className="text-muted-foreground">{whoCanOpen(saved)}. Users who can't open it don't see it on their home screen.</p>
       <fieldset className="flex flex-col gap-1" disabled={save.pending}>
         <legend className="sr-only">Who can open it</legend>
         <label className="flex min-h-11 cursor-pointer items-center gap-3 font-semibold">
@@ -669,17 +691,17 @@ function LogsCard({ appId, onLoaded }: { appId: string; onLoaded: () => void }) 
           tabIndex={0}
           role="log"
           aria-label="Logs"
-          className="max-h-96 overflow-auto rounded-xl bg-foreground/95 p-3 font-mono text-xs leading-relaxed text-background outline-none focus-visible:ring-4 focus-visible:ring-ring/40"
+          className="max-h-96 overflow-auto rounded-xl bg-[#1d1512] p-3 font-mono text-xs leading-relaxed text-[#fbeee4] outline-none focus-visible:ring-4 focus-visible:ring-ring/40"
         >
           {lines.length === 0 ? (
             <p>No logs yet.</p>
           ) : (
             lines.map((l, i) => (
-              <p key={i} className="break-all whitespace-pre-wrap">
-                <span className="opacity-60">
-                  {new Date(l.time).toLocaleTimeString()} {l.container}{" "}
+              <p key={i} className="wrap-anywhere whitespace-pre-wrap">
+                <span className="opacity-70">
+                  {new Date(l.time).toLocaleString()} {l.container}{" "}
                 </span>
-                <span className={cn(l.stream === "stderr" && "text-shape-a")}>{l.text}</span>
+                <span className={cn(l.stream === "stderr" && "text-[#ff9e84]")}>{l.text}</span>
               </p>
             ))
           )}
@@ -702,7 +724,7 @@ function UninstallCard({ st }: { st: AppStatus }) {
   const [open, setOpen] = React.useState(false);
   const [purge, setPurge] = React.useState(false);
   const [typed, setTyped] = React.useState("");
-  const leave = (notice: Notice) => navigate("/settings/apps", { state: { notice } });
+  const leave = (outcome: Outcome) => navigate("/settings/apps", { state: { outcome } });
   const uninstall = useAction(async () => {
     try {
       await api.uninstall(st.id, purge, purge ? typed : "");

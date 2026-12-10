@@ -2,15 +2,16 @@ import { CheckCircle2, ExternalLink, PackageOpen, RotateCw, Search, Smartphone }
 import * as React from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 
-import { api, type InstalledApp, type ShopApp } from "@/api";
+import { api, type InstalledApp, type ShopApp, type ShopQuery } from "@/api";
 import { SourceBadge, Tag } from "@/components/app-badges";
 import { AppIcon } from "@/components/app-icon";
-import { BackLink, PageHeader, Working } from "@/components/page-header";
+import { BackLink, PageHeader } from "@/components/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Working } from "@/components/working";
 import { needsList } from "@/lib/app-format";
 import { type SettingDraft, settingDraft, settingValues } from "@/lib/app-settings";
 import { shopQuery, shopSearch } from "@/lib/shop-query";
@@ -52,6 +53,9 @@ export function ShopPage() {
     (change: Partial<typeof query>) => setParams(shopSearch({ ...shopQuery(params), ...change }), { replace: true }),
     [params, setParams],
   );
+
+  // Back and Forward can change the search under the field.
+  React.useEffect(() => setTyped((t) => (t.trim() === query.q ? t : query.q)), [query.q]);
 
   // Searching waits for a pause in typing.
   React.useEffect(() => {
@@ -167,14 +171,16 @@ export function ShopPage() {
   );
 }
 
+type SourceChoice = NonNullable<ShopQuery["source"]>;
+
 const sources = [
   { value: "", label: "All" },
   { value: "official", label: "Official" },
-  { value: "community", label: "Community" },
+  { value: "community", label: "Community (unreviewed)" },
 ] as const;
 
 /** SourceFilter picks which Source the Shop shows: both, or one. */
-function SourceFilter({ value, onChange }: { value: "" | "official" | "community"; onChange: (v: "" | "official" | "community") => void }) {
+function SourceFilter({ value, onChange }: { value: SourceChoice; onChange: (v: SourceChoice) => void }) {
   return (
     <div role="radiogroup" aria-label="Source" className="flex h-11 w-full rounded-full border-2 border-input bg-card p-0.5 sm:w-auto">
       {sources.map((s) => (
@@ -185,7 +191,7 @@ function SourceFilter({ value, onChange }: { value: "" | "official" | "community
           aria-checked={value === s.value}
           onClick={() => onChange(s.value)}
           className={cn(
-            "flex-1 cursor-pointer rounded-full px-3.5 text-[15px] font-semibold outline-none focus-visible:ring-4 focus-visible:ring-ring/40",
+            "flex-1 cursor-pointer rounded-full px-3 text-sm whitespace-nowrap font-semibold outline-none focus-visible:ring-4 focus-visible:ring-ring/40",
             value === s.value ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-secondary",
           )}
         >
@@ -302,7 +308,7 @@ export function ShopAppPage() {
         </div>
       )}
 
-      <InstallCard app={app} onInstalled={load} />
+      <InstallCard key={app.id} app={app} onInstalled={load} />
 
       <p className="max-w-prose text-[17px] leading-relaxed whitespace-pre-line">{app.description}</p>
 
@@ -335,7 +341,7 @@ export function ShopAppPage() {
           <Detail label="License">{app.license}</Detail>
           <Detail label="Category">{app.category || "None"}</Detail>
           <Detail label="Source">{app.unreviewed ? "Community Source (unreviewed)" : "Official Source (reviewed by OllinOne)"}</Detail>
-          <Detail label="Needs from the Hub">
+          <Detail label="Needs from the Core">
             {needs.length === 0 ? (
               "Nothing"
             ) : (
@@ -346,12 +352,12 @@ export function ShopAppPage() {
               </ul>
             )}
           </Detail>
-          <Detail label="Phone app">
+          <Detail label="Sister App">
             {app.sisterApp ? (
               <span className="flex flex-col gap-1">
                 <span className="flex items-center gap-1.5">
                   <Smartphone className="size-4 text-primary" aria-hidden="true" />
-                  Has a Sister App: connect a phone to it once {app.name} is installed.
+                  Yes: pair a phone with it once {app.name} is installed.
                 </span>
                 <span className="flex flex-wrap gap-3">
                   {app.sisterApp.appStore && <StoreLink href={app.sisterApp.appStore}>App Store</StoreLink>}

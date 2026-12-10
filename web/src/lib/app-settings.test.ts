@@ -30,3 +30,7 @@ test("text and secrets are sent as typed", () => {
     token: "s3cret",
   });
 });
+
+test("text of only spaces is sent as typed, such as a separator", () => {
+  assert.deepEqual(settingValues([settings[0]], { title: " " }), { title: " " });
+});

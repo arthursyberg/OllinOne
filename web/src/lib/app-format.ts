@@ -16,7 +16,7 @@ export function dateTime(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-/** needsList is the App Data an App asks the Hub for, one line each. */
+/** needsList is what an App Package declares the App needs from the Core, one line each. */
 export function needsList(n: AppNeeds): string[] {
   return [
     ...n.databases.map((d) => `${d.engine === "redis" ? "Redis" : "PostgreSQL"} database “${d.name}”`),

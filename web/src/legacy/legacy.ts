@@ -246,7 +246,7 @@ function restoreSection(filesystems: string[]): HTMLElement {
     h(
       "p",
       {},
-      "Bring back a Hub whose machine died: its Users, settings, Apps and their data. It keeps the tunnel and domain you just set up, even if the backup had others, and every App moves to this domain. You need the backup encryption key from your Recovery Kit and the drive, share or bucket the Hub backed up to.",
+      "Bring back a Hub whose machine died: its Users, settings, Apps and their data. It keeps the Tunnel and domain you just set up, even if the backup had others, and every App moves to this domain. You need the backup encryption key from your Recovery Kit and the drive, share or bucket the Hub backed up to.",
     ),
     form(
       [

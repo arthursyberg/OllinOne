@@ -91,6 +91,9 @@ var (
 	ErrNoToken = errors.New("paste a tunnel token first")
 	// ErrNoDomain means a setup link was asked for before the domain.
 	ErrNoDomain = errors.New("type your domain first")
+	// ErrNotVerified means the Tunnel is not set up yet, so it has no
+	// Settings to carry over to a Hub Restore.
+	ErrNotVerified = errors.New("set up the Tunnel first")
 	// ErrBadSetupToken means a setup token is unknown, used or expired.
 	ErrBadSetupToken = errors.New("this setup link was already used or is too old: open setup at the Core's own address and try again")
 )
@@ -276,10 +279,6 @@ type Settings struct {
 	Token  string `json:"token"`
 	Domain string `json:"domain"`
 }
-
-// ErrNotVerified means the Tunnel is not set up yet, so it has no
-// Settings to carry over.
-var ErrNotVerified = errors.New("the Tunnel is not set up yet")
 
 // Settings returns the token and domain of a verified Tunnel, or
 // ErrNotVerified before setup verified it.

@@ -45,7 +45,7 @@ func (s *server) restoreHub(w http.ResponseWriter, r *http.Request) {
 	}
 	keep, err := s.Tunnel.Settings(r.Context())
 	if err != nil {
-		s.internalError(w, r, err)
+		s.tunnelError(w, r, err)
 		return
 	}
 	secret := in.Password

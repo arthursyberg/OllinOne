@@ -181,6 +181,22 @@ const (
 	newTunnelID = "0b9d3c2e-1f4a-4e8b-9c7d-5a6b7c8d9e0f"
 )
 
+// restoreOntoNewDomain starts a fresh Hub with opts, set up on newDomain
+// and the tunnel newTunnelID, restores the backup in the folder drive onto
+// it with backupKey and waits until the restore ended well.
+func restoreOntoNewDomain(t *testing.T, opts []harness.Option, backupKey, drive string) *harness.Hub {
+	t.Helper()
+	fresh := harness.Start(t, append(opts, harness.WithDomain(newDomain),
+		harness.WithTunnelToken(harness.TunnelTokenFor(newTunnelID, "n3w")))...)
+	r := fresh.SetupClient(t).WithTimeout(3*time.Minute).Post("/api/v1/setup/restore",
+		map[string]string{"backupKey": backupKey, "kind": "folder", "path": drive})
+	wantStatus(t, "restoring the Hub", r, http.StatusAccepted)
+	if st := waitRestored(t, fresh); st.Open || st.Restore.State != "restored" || len(st.Restore.Problems) != 0 {
+		t.Fatalf("after the restore, setup = %+v %+v", st, st.Restore)
+	}
+	return fresh
+}
+
 func TestAHubRestoreKeepsTheTunnelPastedDuringSetup(t *testing.T) {
 	t.Parallel()
 	folders := t.TempDir()
@@ -188,28 +204,21 @@ func TestAHubRestoreKeepsTheTunnelPastedDuringSetup(t *testing.T) {
 	if err := os.Mkdir(drive, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	opt := harness.WithEnv("OLLINONE_BACKUP_HOST_FOLDERS", folders)
+	opts := []harness.Option{harness.WithEnv("OLLINONE_BACKUP_HOST_FOLDERS", folders)}
 
-	old := harness.Start(t, opt)
+	old := harness.Start(t, opts...)
 	t.Cleanup(func() { onHost(t, old.Project(), folders, "rm -rf /dest/*") })
 	ana := setUpAdminWithSecondFactor(t, old, "ana")
 	wantStatus(t, "adding the drive", setDestination(ana.client, "external", map[string]string{"kind": "folder", "path": drive}), http.StatusNoContent)
 	takeBackup(t, ana.client)
 
 	// The fresh Core is set up on another tunnel and domain first.
-	fresh := harness.Start(t, opt, harness.WithDomain(newDomain),
-		harness.WithTunnelToken(harness.TunnelTokenFor(newTunnelID, "n3w")))
-	r := fresh.SetupClient(t).WithTimeout(3*time.Minute).Post("/api/v1/setup/restore",
-		map[string]string{"backupKey": ana.backupKey, "kind": "folder", "path": drive})
-	wantStatus(t, "restoring the Hub", r, http.StatusAccepted)
-	if st := waitRestored(t, fresh); st.Open || st.Restore.State != "restored" || len(st.Restore.Problems) != 0 {
-		t.Fatalf("after the restore, setup = %+v %+v", st, st.Restore)
-	}
+	fresh := restoreOntoNewDomain(t, opts, ana.backupKey, drive)
 
 	// ana signs in at the new domain, where the Hub runs on the tunnel
 	// pasted during setup, not the backup's.
 	admin := fresh.Client(t)
-	r = signIn(admin, map[string]string{"username": "ana", "password": ana.password, "code": ana.auth.code()})
+	r := signIn(admin, map[string]string{"username": "ana", "password": ana.password, "code": ana.auth.code()})
 	wantStatus(t, "signing in at the new domain", r, http.StatusOK)
 	want := tunnelStatus{Domain: newDomain, TunnelID: newTunnelID, Connected: true, HubURL: "https://hub." + newDomain, Origin: "http://caddy:8081"}
 	if got := getTunnel(t, admin); got != want {
@@ -250,14 +259,7 @@ func TestAHubRestoredOntoANewDomainBringsItsAppsBackThere(t *testing.T) {
 	wantStatus(t, "adding the drive", setDestination(ana.client, "external", map[string]string{"kind": "folder", "path": drive}), http.StatusNoContent)
 	takeBackup(t, ana.client)
 
-	fresh := harness.Start(t, append(opts, harness.WithDomain(newDomain),
-		harness.WithTunnelToken(harness.TunnelTokenFor(newTunnelID, "n3w")))...)
-	r := fresh.SetupClient(t).WithTimeout(3*time.Minute).Post("/api/v1/setup/restore",
-		map[string]string{"backupKey": ana.backupKey, "kind": "folder", "path": drive})
-	wantStatus(t, "restoring the Hub", r, http.StatusAccepted)
-	if st := waitRestored(t, fresh); st.Open || st.Restore.State != "restored" || len(st.Restore.Problems) != 0 {
-		t.Fatalf("after the restore, setup = %+v %+v", st, st.Restore)
-	}
+	fresh := restoreOntoNewDomain(t, opts, ana.backupKey, drive)
 
 	// The App answers at the new domain, with its data, and signs Users in
 	// there as the same people.

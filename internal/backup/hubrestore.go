@@ -153,9 +153,9 @@ func destinationName(kind string) string {
 // (with its password or secret key), opened with the backup key typed from
 // the Recovery Kit: the backup with id backupID, or the latest when it is
 // empty. keep is the fresh Hub's Tunnel, which the restored Hub keeps in
-// place of the backup's. Nothing changes yet: the Hub must restart, and the restore runs as
-// it starts again (ResumeHubRestore). It is for a fresh Hub only, which the
-// caller checks.
+// place of the backup's. Nothing changes yet: the Hub must restart, and
+// the restore runs as it starts again (ResumeHubRestore). It is for a
+// fresh Hub only, which the caller checks.
 func (b *Backup) StartHubRestore(ctx context.Context, s DestinationSettings, secret, key, backupID string, keep tunnel.Settings) (Snapshot, error) {
 	ctx = context.WithoutCancel(ctx)
 	key, err := canonicalKey(key)

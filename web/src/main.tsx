@@ -8,13 +8,18 @@ import { AppShell } from "@/components/app-shell";
 import { AlertsPage } from "@/routes/alerts-page";
 import { BackupsPage } from "@/routes/backups-page";
 import { AppPage, AppsPage } from "@/routes/apps";
-import { FlowLegacy, LegacyRoute, NotFound, SignedIn } from "@/routes/gates";
+import { FlowLegacy, NotFound, SignedIn } from "@/routes/gates";
+import { JoinPage, ResetPasswordPage } from "@/routes/join";
 import { Launcher } from "@/routes/launcher";
 import { RecoveryKitPage } from "@/routes/recovery-kit";
+import { PairingPage } from "@/routes/pairing";
+import { RestrictionsPage } from "@/routes/restrictions";
+import { SecurityPage } from "@/routes/security";
 import { SettingsLayout, SettingsOverview, SettingsSection } from "@/routes/settings";
 import { ShopAppPage, ShopPage } from "@/routes/shop";
 import { AppSignInPage, SignInPage } from "@/routes/sign-in";
 import { UpdatesPage } from "@/routes/updates-page";
+import { UsersPage } from "@/routes/users";
 import { SessionProvider } from "@/session";
 
 function App() {
@@ -24,13 +29,21 @@ function App() {
       <Route path="/sign-in" element={<SignInPage />} />
       <Route path="/app-sign-in" element={<AppSignInPage />} />
       <Route path="/setup" element={<FlowLegacy screen="setup" />} />
-      <Route path="/join" element={<FlowLegacy screen="join" />} />
-      <Route path="/reset-password" element={<FlowLegacy screen="reset-password" />} />
       <Route
         path="/recovery-kit"
         element={
           <SignedIn>
             <RecoveryKitPage />
+          </SignedIn>
+        }
+      />
+      <Route path="/join" element={<JoinPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route
+        path="/pairing/:app"
+        element={
+          <SignedIn>
+            <PairingPage />
           </SignedIn>
         }
       />
@@ -53,9 +66,11 @@ function App() {
           <Route path="apps/:id" element={<AppPage />} />
           <Route path="shop" element={<ShopPage />} />
           <Route path="shop/:id" element={<ShopAppPage />} />
+          <Route path="users" element={<UsersPage />} />
+          <Route path="restrictions" element={<RestrictionsPage />} />
           <Route path=":section" element={<SettingsSection />} />
         </Route>
-        <Route path="legacy/:screen" element={<LegacyRoute />} />
+        <Route path="security" element={<SecurityPage />} />
       </Route>
 
       <Route path="*" element={<NotFound />} />

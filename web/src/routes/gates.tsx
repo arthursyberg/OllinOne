@@ -1,6 +1,6 @@
 import { CloudOff, Compass } from "lucide-react";
 import * as React from "react";
-import { Navigate, useLocation, useParams } from "react-router";
+import { Navigate, useLocation } from "react-router";
 
 import { api } from "@/api";
 import { FlowScreen, Loading } from "@/components/flow-screen";
@@ -55,24 +55,6 @@ export function FlowLegacy({ screen }: { screen: LegacyScreenName }) {
       <main className="flex-1 px-5 pt-2 pb-10">
         <LegacyScreen screen={screen} />
       </main>
-    </div>
-  );
-}
-
-// The old screens a signed-in User reaches outside the settings area.
-const userScreens: Record<string, LegacyScreenName> = {
-  security: "security",
-  pairing: "pairing",
-};
-
-/** LegacyRoute is /legacy/:screen, for screens of the old renderer not yet ported. */
-export function LegacyRoute() {
-  const { screen } = useParams();
-  const name = screen ? userScreens[screen] : undefined;
-  if (!name) return <Navigate to="/" replace />;
-  return (
-    <div className="px-5 pt-6 pb-10">
-      <LegacyScreen key={name} screen={name} />
     </div>
   );
 }

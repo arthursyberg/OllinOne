@@ -311,6 +311,19 @@ func (h *Hub) Restart(t testing.TB, services ...string) {
 	h.waitReady(t)
 }
 
+// SetEnv changes a Hub setting (as WithEnv does at Start) and recreates
+// the Hub container with it, waiting until it answers again. It sets up a
+// condition, such as a home network the test's own address is not on.
+func (h *Hub) SetEnv(t testing.TB, key, value string) {
+	t.Helper()
+	// The last value of a key wins in a command's environment.
+	h.env = append(h.env, key+"="+value)
+	if out, err := h.compose("up", "--detach", "--no-deps", "--no-build", "hub"); err != nil {
+		t.Fatalf("recreating the Hub with %s: %v\n%s", key, err, out)
+	}
+	h.waitReady(t)
+}
+
 // WaitReady waits until the Hub answers again, for example after the Core
 // swapped its containers.
 func (h *Hub) WaitReady(t testing.TB) {

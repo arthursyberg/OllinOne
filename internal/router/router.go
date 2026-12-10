@@ -84,6 +84,14 @@ type Router struct {
 	cfg    Config
 	client *http.Client
 	mu     sync.Mutex
+	// What the last Sync loaded, which SetTrialHub loads again with its
+	// trial host; synced says a Sync has loaded it.
+	synced    bool
+	tunnelHub string
+	apps      []AppRoute
+	// trialHub is another address the Hub is served at through the
+	// Tunnel, while a change of the Tunnel's domain is being proven.
+	trialHub string
 }
 
 // New returns a Router for cfg.
@@ -117,7 +125,28 @@ func AdminListen(socketPath string) string {
 func (r *Router) Sync(ctx context.Context, tunnelHub string, apps []AppRoute) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	body, err := json.Marshal(r.caddyConfig(tunnelHub, apps))
+	r.synced, r.tunnelHub, r.apps = true, tunnelHub, apps
+	return r.loadRetrying(ctx)
+}
+
+// SetTrialHub serves the Hub at host through the Tunnel as well, and ""
+// stops: while a change of the Tunnel's domain waits for a browser to
+// reach the Hub at its new address. It keeps every other route of the
+// last Sync; before any Sync it only takes effect with the first.
+func (r *Router) SetTrialHub(ctx context.Context, host string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.trialHub = host
+	if !r.synced {
+		return nil
+	}
+	return r.loadRetrying(ctx)
+}
+
+// loadRetrying loads the config of the last Sync, retrying until Caddy's
+// admin API accepts it or ctx ends. r.mu is held.
+func (r *Router) loadRetrying(ctx context.Context) error {
+	body, err := json.Marshal(r.caddyConfig(r.tunnelHub, r.apps))
 	if err != nil {
 		return err
 	}
@@ -160,6 +189,9 @@ func (r *Router) caddyConfig(tunnelHub string, apps []AppRoute) obj {
 	tunnelRoutes := []obj{markTunnel()}
 	if tunnelHub != "" {
 		tunnelRoutes = append(tunnelRoutes, hubRoute("tunnel-hub", obj{"host": []string{tunnelHub}}, r.cfg.HubUpstream, DoorTunnel))
+	}
+	if r.trialHub != "" && r.trialHub != tunnelHub {
+		tunnelRoutes = append(tunnelRoutes, hubRoute("tunnel-trial-hub", obj{"host": []string{r.trialHub}}, r.cfg.HubUpstream, DoorTunnel))
 	}
 	for _, a := range apps {
 		id := "app-" + strings.ReplaceAll(a.AppID, ".", "-")

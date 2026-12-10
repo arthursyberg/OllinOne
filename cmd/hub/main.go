@@ -141,7 +141,13 @@ func run(log *slog.Logger) error {
 	defer connector.Close()
 	tun := tunnel.New(tunnel.Config{
 		DB: db, Box: box, Connector: connector, CheckTimeout: cfg.TunnelCheckTimeout,
-		SetupTokenLifetime: cfg.SetupTokenLifetime, Log: log,
+		SetupTokenLifetime: cfg.SetupTokenLifetime, RepairAfter: cfg.TunnelRepairAfter, Log: log,
+		Trial: func(ctx context.Context, domain string) error {
+			if domain == "" {
+				return rt.SetTrialHub(ctx, "")
+			}
+			return rt.SetTrialHub(ctx, tunnel.HubHost(domain))
+		},
 		Apply: func(ctx context.Context, domain string) error {
 			if err := oidc.SetHubURL(hubURL(cfg.HubName, domain)); err != nil {
 				return err
@@ -253,6 +259,8 @@ func run(log *slog.Logger) error {
 	}
 	// Watch Apps' health and the data disk's free space, raising Alerts.
 	go apps.Watch(ctx, cfg.CheckInterval, problems)
+	// Watch the Tunnel: an Alert, and Tunnel Repair, once it stays down.
+	go tun.Watch(ctx, cfg.CheckInterval, problems)
 	dataDisk := &alerts.DiskWatcher{Path: cfg.DataDiskPath, AlertPercent: cfg.DiskAlertPercent, Alerts: problems, Log: log}
 	go dataDisk.Run(ctx, cfg.CheckInterval)
 	coreUpdates := &updates.Watcher{Status: updateStatus, Alerts: problems, Log: log}

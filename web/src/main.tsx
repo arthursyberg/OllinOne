@@ -9,6 +9,7 @@ import { FlowLegacy, LegacyRoute, NotFound, SignedIn } from "@/routes/gates";
 import { Launcher } from "@/routes/launcher";
 import { SettingsLayout, SettingsOverview, SettingsSection } from "@/routes/settings";
 import { AppSignInPage, SignInPage } from "@/routes/sign-in";
+import { TunnelRepairPage } from "@/routes/tunnel-repair";
 import { SessionProvider } from "@/session";
 
 function App() {
@@ -20,6 +21,7 @@ function App() {
       <Route path="/setup" element={<FlowLegacy screen="setup" />} />
       <Route path="/join" element={<FlowLegacy screen="join" />} />
       <Route path="/reset-password" element={<FlowLegacy screen="reset-password" />} />
+      <Route path="/tunnel-repair" element={<TunnelRepairPage />} />
 
       {/* Everything a signed-in User sees, in the shell. */}
       <Route

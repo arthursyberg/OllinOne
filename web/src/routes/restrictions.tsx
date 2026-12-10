@@ -1,9 +1,10 @@
-import { Check, LockKeyhole, RotateCw, Users } from "lucide-react";
+import { Check, LockKeyhole, Users } from "lucide-react";
 import * as React from "react";
 import { Link } from "react-router";
 
 import { api, type AppRestriction, type InstalledApp } from "@/api";
 import { AppIcon } from "@/components/app-icon";
+import { LoadFailed } from "@/components/load-failed";
 import { PageHeading } from "@/components/page-heading";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -47,13 +48,7 @@ export function RestrictionsPage() {
         </div>
       )}
       {data.state === "failed" && (
-        <div className="flex flex-col items-start gap-3">
-          <Alert variant="destructive">The Apps could not be loaded. {data.message}</Alert>
-          <Button variant="secondary" onClick={load}>
-            <RotateCw aria-hidden="true" />
-            Try again
-          </Button>
-        </div>
+        <LoadFailed message={`The Apps could not be loaded. ${data.message}`} retry={load} />
       )}
       {data.state === "loaded" && data.apps.length === 0 && (
         <Card className="flex flex-col items-start gap-3 p-6">
@@ -81,7 +76,13 @@ function RestrictionCard({ app, usernames }: { app: InstalledApp; usernames: str
   const [current, setCurrent] = React.useState<Current>({ state: "loading" });
   const [editing, setEditing] = React.useState(false);
   const [saved, setSaved] = React.useState(false);
-  const formId = React.useId();
+  // Focus goes back to Change once the form closes.
+  const change = React.useRef<HTMLButtonElement>(null);
+  const opened = React.useRef(false);
+  React.useEffect(() => {
+    if (editing) opened.current = true;
+    else if (opened.current) change.current?.focus();
+  }, [editing]);
 
   React.useEffect(() => {
     api
@@ -106,12 +107,14 @@ function RestrictionCard({ app, usernames }: { app: InstalledApp; usernames: str
                     <Users className="size-4 shrink-0" aria-hidden="true" />
                   )}
                   <span>{restrictionSummary(current.r)} can open it</span>
-                  {saved && (
-                    <span className="inline-flex items-center gap-1 font-semibold text-foreground" role="status">
-                      <Check className="size-4 text-primary" aria-hidden="true" />
-                      Saved
-                    </span>
-                  )}
+                  <span role="status">
+                    {saved && (
+                      <span className="inline-flex items-center gap-1 font-semibold text-foreground">
+                        <Check className="size-4 text-primary" aria-hidden="true" />
+                        Saved
+                      </span>
+                    )}
+                  </span>
                 </>
               ) : current.state === "loading" ? (
                 "Checking…"
@@ -122,6 +125,7 @@ function RestrictionCard({ app, usernames }: { app: InstalledApp; usernames: str
           </span>
           {current.state === "loaded" && !editing && (
             <Button
+              ref={change}
               variant="outline"
               size="sm"
               aria-label={`Change who can open ${app.name}`}
@@ -136,7 +140,6 @@ function RestrictionCard({ app, usernames }: { app: InstalledApp; usernames: str
         </div>
         {current.state === "loaded" && editing && (
           <RestrictionForm
-            id={formId}
             appName={app.name}
             initial={current.r}
             usernames={usernames}
@@ -155,14 +158,12 @@ function RestrictionCard({ app, usernames }: { app: InstalledApp; usernames: str
 }
 
 function RestrictionForm({
-  id,
   appName,
   initial,
   usernames,
   onCancel,
   onSave,
 }: {
-  id: string;
   appName: string;
   initial: AppRestriction;
   usernames: string[];
@@ -172,7 +173,7 @@ function RestrictionForm({
   const [restricted, setRestricted] = React.useState(initial.restricted);
   const [chosen, setChosen] = React.useState(() => new Set(initial.users));
   const save = useAction(() => onSave({ restricted, users: restricted ? usernames.filter((u) => chosen.has(u)) : [] }));
-  const name = `${id}-who`;
+  const name = React.useId();
   const toggle = (u: string) =>
     setChosen((s) => {
       const next = new Set(s);
@@ -183,7 +184,6 @@ function RestrictionForm({
 
   return (
     <form
-      id={id}
       className="mt-4 flex flex-col gap-3 border-t-2 border-border pt-4"
       onSubmit={(e) => {
         e.preventDefault();

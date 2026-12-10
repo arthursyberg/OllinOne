@@ -1,9 +1,11 @@
-import { KeyRound, Laptop, RotateCw, ShieldCheck, ShieldOff } from "lucide-react";
+import { KeyRound, Laptop, ShieldCheck, ShieldOff } from "lucide-react";
 import * as React from "react";
 import { Link } from "react-router";
 
 import { api, type Device, type SessionInfo } from "@/api";
 import { DeviceList } from "@/components/device-list";
+import { LoadFailed } from "@/components/load-failed";
+import { NewPasswordFields, newPassword } from "@/components/new-password";
 import { PageHeading, SectionHeading } from "@/components/page-heading";
 import { QrCode } from "@/components/qr-code";
 import { Alert } from "@/components/ui/alert";
@@ -22,14 +24,11 @@ import { errorText, useSession, useUser } from "@/session";
 export function SecurityPage() {
   const { userChanged } = useSession();
   // The Hub may know better than this page (a second factor cleared by an
-  // Admin), so ask once on opening. userChanged changes with the session,
-  // so the effect reads it through a ref rather than depending on it.
-  const changed = React.useRef(userChanged);
-  changed.current = userChanged;
+  // Admin), so ask once on opening. Failing that, what the page knows stands.
   React.useEffect(() => {
     api
       .session()
-      .then(({ user }) => changed.current(user))
+      .then(({ user }) => userChanged(user))
       .catch(() => {});
   }, []);
   return (
@@ -223,21 +222,21 @@ function Sessions() {
                     <Laptop className="size-5 text-primary" aria-hidden="true" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block font-semibold break-words">{s.device || "Unknown device"}</span>
+                    <span className="block font-semibold break-words">{s.device || "Unknown browser"}</span>
                     <span className="block text-sm text-muted-foreground">
                       Signed in {new Date(s.createdAt).toLocaleDateString()} · last seen{" "}
                       {new Date(s.lastSeenAt).toLocaleString()}
                     </span>
                   </span>
                   {s.current ? (
-                    <span className="rounded-full bg-secondary px-3 py-1 text-sm font-bold">This device</span>
+                    <span className="rounded-full bg-secondary px-3 py-1 text-sm font-bold">This browser</span>
                   ) : (
                     <Button
                       variant="outline"
                       size="sm"
                       disabled={revoke.pending}
                       onClick={() => void revoke.run(s.id)}
-                      aria-label={`Sign out ${s.device || "the unknown device"}`}
+                      aria-label={`Sign out ${s.device || "the unknown browser"}`}
                     >
                       Sign out
                     </Button>
@@ -254,7 +253,6 @@ function Sessions() {
 
 function Phones() {
   const [devices, setDevices] = React.useState<Loaded<Device>>({ state: "loading" });
-  const [busy, setBusy] = React.useState<number | null>(null);
   const load = React.useCallback(() => {
     api
       .devices()
@@ -262,14 +260,9 @@ function Phones() {
       .catch((err) => setDevices({ state: "failed", message: errorText(err) }));
   }, []);
   React.useEffect(load, [load]);
-  const disconnect = useAction(async (id: number) => {
-    setBusy(id);
-    try {
-      await api.disconnectDevice(id);
-      load();
-    } finally {
-      setBusy(null);
-    }
+  const disconnect = useAction(async (d: Device) => {
+    await api.disconnectDevice(d.id);
+    load();
   });
 
   return (
@@ -290,7 +283,7 @@ function Phones() {
       {disconnect.error && <Alert variant="destructive" className="mb-3">{disconnect.error}</Alert>}
       <LoadedList list={devices} retry={load}>
         {(items: Device[]) => (
-          <DeviceList devices={items} busy={busy} onDisconnect={(d) => void disconnect.run(d.id)} />
+          <DeviceList devices={items} onDisconnect={disconnect.run} />
         )}
       </LoadedList>
     </section>
@@ -307,17 +300,7 @@ function LoadedList<T>({
   children: (items: T[]) => React.ReactNode;
 }) {
   if (list.state === "loading") return <div className="h-16 animate-pulse rounded-2xl bg-muted" role="status" aria-label="Loading" />;
-  if (list.state === "failed") {
-    return (
-      <div className="flex flex-col items-start gap-3">
-        <Alert variant="destructive">{list.message}</Alert>
-        <Button variant="secondary" onClick={retry}>
-          <RotateCw aria-hidden="true" />
-          Try again
-        </Button>
-      </div>
-    );
-  }
+  if (list.state === "failed") return <LoadFailed message={list.message} retry={retry} />;
   return children(list.items);
 }
 
@@ -326,9 +309,7 @@ function ChangePassword() {
   const change = useAction(async (form: HTMLFormElement) => {
     setDone(false);
     const d = new FormData(form);
-    const next = String(d.get("next"));
-    if (next !== String(d.get("again"))) throw new Error("The two new passwords are not the same.");
-    await api.changePassword(String(d.get("current")), next);
+    await api.changePassword(String(d.get("current")), newPassword(d));
     form.reset();
     setDone(true);
   });
@@ -337,7 +318,7 @@ function ChangePassword() {
       <SectionHeading
         id="password"
         title="Change your password"
-        lede="This signs you out everywhere else, phones included."
+        lede="This signs you out of every other browser. Connected phones stay connected: disconnect any you no longer trust above."
       />
       <Card className="p-5">
         <form
@@ -349,25 +330,9 @@ function ChangePassword() {
         >
           <Label htmlFor="current-password">Current password</Label>
           <Input id="current-password" name="current" type="password" autoComplete="current-password" required />
-          <Label htmlFor="new-password" className="mt-2">
-            New password
-          </Label>
-          <Input
-            id="new-password"
-            name="next"
-            type="password"
-            autoComplete="new-password"
-            minLength={12}
-            required
-            aria-describedby="new-password-hint"
-          />
-          <p id="new-password-hint" className="text-sm text-muted-foreground">
-            At least 12 characters.
-          </p>
-          <Label htmlFor="new-password-again">New password again</Label>
-          <Input id="new-password-again" name="again" type="password" autoComplete="new-password" minLength={12} required />
+          <NewPasswordFields label="New password" />
           {change.error && <Alert variant="destructive">{change.error}</Alert>}
-          {done && <Alert>Your password is changed. Everywhere else is signed out.</Alert>}
+          {done && <Alert>Your password is changed, and every other browser is signed out.</Alert>}
           <Button type="submit" className="mt-2 self-end" disabled={change.pending}>
             <KeyRound aria-hidden="true" />
             {change.pending ? "Changing…" : "Change password"}

@@ -1,4 +1,5 @@
 import { Smartphone } from "lucide-react";
+import * as React from "react";
 
 import type { Device } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -9,14 +10,12 @@ export function DeviceList({
   devices,
   onDisconnect,
   empty = "No phones connected.",
-  busy,
 }: {
   devices: Device[];
-  onDisconnect: (d: Device) => void;
+  onDisconnect: (d: Device) => Promise<void>;
   empty?: string;
-  /** The device being disconnected now, if any. */
-  busy?: number | null;
 }) {
+  const [busy, setBusy] = React.useState<number | null>(null);
   if (devices.length === 0) return <p className="text-muted-foreground">{empty}</p>;
   return (
     <Card className="overflow-hidden">
@@ -39,8 +38,11 @@ export function DeviceList({
               type="button"
               variant="outline"
               size="sm"
-              disabled={busy === d.id}
-              onClick={() => onDisconnect(d)}
+              disabled={busy !== null}
+              onClick={() => {
+                setBusy(d.id);
+                void onDisconnect(d).finally(() => setBusy(null));
+              }}
               aria-label={`Disconnect ${d.name} from ${d.appName}`}
             >
               {busy === d.id ? "Disconnecting…" : "Disconnect"}

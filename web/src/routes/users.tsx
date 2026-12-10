@@ -2,7 +2,6 @@ import {
   Clock,
   KeyRound,
   MoreHorizontal,
-  RotateCw,
   ShieldCheck,
   ShieldOff,
   Smartphone,
@@ -17,6 +16,7 @@ import * as React from "react";
 import { api, type Device, type Invite, type Link, type UserDeletion, type UserInfo } from "@/api";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DeviceList } from "@/components/device-list";
+import { LoadFailed } from "@/components/load-failed";
 import { OneTimeLink } from "@/components/one-time-link";
 import { PageHeading, SectionHeading } from "@/components/page-heading";
 import { Alert } from "@/components/ui/alert";
@@ -33,7 +33,7 @@ import { erasureProgress, timeLeft } from "@/lib/people";
 import { useAction } from "@/lib/use-action";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
-import { errorText, useUser } from "@/session";
+import { errorText, useSession, useUser } from "@/session";
 
 type Data =
   | { state: "loading" }
@@ -55,17 +55,23 @@ export function UsersPage() {
   const [notice, setNotice] = React.useState("");
   const [deleting, setDeleting] = React.useState<UserInfo | null>(null);
 
+  // reload never fails: an action that worked must not look failed because
+  // the list could not be read again afterwards.
   const reload = React.useCallback(async () => {
-    const [{ users }, { invites }, { deletions }] = await Promise.all([
-      api.users(),
-      api.invites(),
-      api.userDeletions(),
-    ]);
-    setData({ state: "loaded", users, invites, deletions });
+    try {
+      const [{ users }, { invites }, { deletions }] = await Promise.all([
+        api.users(),
+        api.invites(),
+        api.userDeletions(),
+      ]);
+      setData({ state: "loaded", users, invites, deletions });
+    } catch (err) {
+      setData({ state: "failed", message: errorText(err) });
+    }
   }, []);
   const load = React.useCallback(() => {
     setData({ state: "loading" });
-    reload().catch((err) => setData({ state: "failed", message: errorText(err) }));
+    void reload();
   }, [reload]);
   React.useEffect(load, [load]);
 
@@ -85,15 +91,7 @@ export function UsersPage() {
 
   if (data.state === "loading") return <LoadingList />;
   if (data.state === "failed") {
-    return (
-      <div className="flex flex-col items-start gap-3">
-        <Alert variant="destructive">The Users could not be loaded. {data.message}</Alert>
-        <Button variant="secondary" onClick={load}>
-          <RotateCw aria-hidden="true" />
-          Try again
-        </Button>
-      </div>
-    );
+    return <LoadFailed message={`The Users could not be loaded. ${data.message}`} retry={load} />;
   }
 
   const pending = data.deletions.filter((d) => d.canUndo);
@@ -111,7 +109,7 @@ export function UsersPage() {
         <div className="flex flex-col gap-3" aria-live="polite">
           {action.error && <Alert variant="destructive">{action.error}</Alert>}
           {notice && <Alert>{notice}</Alert>}
-          {shown && <OneTimeLink title={shown.title} link={shown.link} onDismiss={() => setShown(null)} />}
+          {shown && <OneTimeLink key={shown.link.url} title={shown.title} link={shown.link} onDismiss={() => setShown(null)} />}
         </div>
       </div>
 
@@ -120,7 +118,7 @@ export function UsersPage() {
           <SectionHeading
             id="pending-deletions"
             title="Being deleted"
-            lede="They are signed out everywhere. Until the time runs out you can undo it and nothing is lost."
+            lede="They are signed out everywhere. Until the time runs out you can undo it, and no App erases anything."
           />
           <ul className="flex flex-col gap-3">
             {pending.map((d) => (
@@ -132,7 +130,7 @@ export function UsersPage() {
                   action.run(async () => {
                     const u = await api.undoUserDeletion(d.id);
                     await reload();
-                    return `${u.username} is back, as they were.`;
+                    return `${u.username} can sign in again. They connect their phones again by Pairing.`;
                   })
                 }
               />
@@ -232,6 +230,7 @@ export function UsersPage() {
           if (!deleting) return;
           const name = deleting.username;
           await api.deleteUser(name);
+          action.setError("");
           setNotice(`${name} is deleted. You can undo it for 24 hours.`);
           await reload();
         }}
@@ -247,9 +246,14 @@ export function UsersPage() {
   );
 }
 
+/** deletedName is who a User Deletion is of; the Hub forgets the username once they are erased. */
+function deletedName(d: UserDeletion): string {
+  return d.username ?? `A deleted User (#${d.id})`;
+}
+
 function PendingDeletion({ deletion: d, busy, onUndo }: { deletion: UserDeletion; busy: boolean; onUndo: () => void }) {
   const now = useNow(60_000);
-  const who = d.username ?? "A deleted User";
+  const who = deletedName(d);
   return (
     <li>
       <Card className="flex flex-wrap items-center gap-3 border-primary/40 p-4">
@@ -274,7 +278,7 @@ function PendingDeletion({ deletion: d, busy, onUndo }: { deletion: UserDeletion
 }
 
 function ErasedUser({ deletion: d }: { deletion: UserDeletion }) {
-  const who = d.username ?? "A deleted User";
+  const who = deletedName(d);
   return (
     <li>
       <Card className="p-4">
@@ -291,7 +295,7 @@ function ErasedUser({ deletion: d }: { deletion: UserDeletion }) {
             <span className="hidden text-sm font-semibold text-link group-open:inline">Hide Apps</span>
           </summary>
           {d.apps.length === 0 ? (
-            <p className="mt-3 text-sm text-muted-foreground">No App held anything of theirs.</p>
+            <p className="mt-3 text-sm text-muted-foreground">There were no Apps to tell.</p>
           ) : (
             <ul className="mt-3 flex flex-col gap-1.5 text-sm">
               {d.apps.map((a) => (
@@ -337,7 +341,7 @@ function UserRow({
   onDelete: () => void;
 }) {
   const [phones, setPhones] = React.useState<Device[] | null>(null);
-  const [disconnecting, setDisconnecting] = React.useState<number | null>(null);
+  const { userChanged } = useSession();
   const admin = u.role === "admin";
   const showPhones = () =>
     run(async () => {
@@ -381,7 +385,9 @@ function UserRow({
             <DropdownMenuItem
               onSelect={() =>
                 void run(async () => {
-                  await api.setRole(u.username, admin ? "user" : "admin");
+                  const { role } = await api.setRole(u.username, admin ? "user" : "admin");
+                  // No longer an Admin: the shell leaves the settings area.
+                  if (me) return userChanged({ username: u.username, role, secondFactor: u.secondFactor });
                   await reload();
                   return admin ? `${u.username} is no longer an Admin.` : `${u.username} is now an Admin.`;
                 })
@@ -442,16 +448,14 @@ function UserRow({
           </div>
           <DeviceList
             devices={phones}
-            busy={disconnecting}
             empty={`${u.username} has no phones connected.`}
-            onDisconnect={(d) => {
-              setDisconnecting(d.id);
-              void run(async () => {
+            onDisconnect={(d) =>
+              run(async () => {
                 await api.disconnectUserDevice(u.username, d.id);
                 setPhones((await api.userDevices(u.username)).devices);
                 return `${d.name} is disconnected and signed out.`;
-              }).finally(() => setDisconnecting(null));
-            }}
+              })
+            }
           />
         </div>
       )}

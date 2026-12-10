@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router";
 
 import { api } from "@/api";
 import { FlowScreen } from "@/components/flow-screen";
+import { NewPasswordFields, newPassword } from "@/components/new-password";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,9 +27,7 @@ export function JoinPage() {
   const navigate = useNavigate();
   const join = useAction(async (form: HTMLFormElement) => {
     const d = new FormData(form);
-    const password = String(d.get("password"));
-    if (password !== String(d.get("again"))) throw new Error("The two passwords are not the same.");
-    const { user } = await api.join(token, String(d.get("username")).trim(), password);
+    const { user } = await api.join(token, String(d.get("username")).trim(), newPassword(d));
     signedIn(user);
     navigate("/", { replace: true });
   });
@@ -50,7 +49,7 @@ export function JoinPage() {
         <div className="flex flex-col gap-3">
           <Label htmlFor="username">Username</Label>
           <Input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus />
-          <PasswordFields />
+          <NewPasswordFields />
         </div>
         <Footer error={join.error} pending={join.pending} label="Join" pendingLabel="Joining…" />
       </form>
@@ -63,10 +62,7 @@ export function ResetPasswordPage() {
   const token = React.useMemo(linkToken, []);
   const [done, setDone] = React.useState(false);
   const reset = useAction(async (form: HTMLFormElement) => {
-    const d = new FormData(form);
-    const password = String(d.get("password"));
-    if (password !== String(d.get("again"))) throw new Error("The two passwords are not the same.");
-    await api.completePasswordReset(token, password);
+    await api.completePasswordReset(token, newPassword(new FormData(form)));
     setDone(true);
   });
   if (!token) return <IncompleteLink />;
@@ -96,36 +92,11 @@ export function ResetPasswordPage() {
         }}
       >
         <div className="flex flex-col gap-3">
-          <PasswordFields autoFocus />
+          <NewPasswordFields label="New password" autoFocus />
         </div>
         <Footer error={reset.error} pending={reset.pending} label="Set password" pendingLabel="Saving…" />
       </form>
     </FlowScreen>
-  );
-}
-
-function PasswordFields({ autoFocus = false }: { autoFocus?: boolean }) {
-  return (
-    <>
-      <Label htmlFor="password" className="mt-2">
-        Password
-      </Label>
-      <Input
-        id="password"
-        name="password"
-        type="password"
-        autoComplete="new-password"
-        minLength={12}
-        required
-        autoFocus={autoFocus}
-        aria-describedby="password-hint"
-      />
-      <p id="password-hint" className="text-sm text-muted-foreground">
-        At least 12 characters.
-      </p>
-      <Label htmlFor="again">Password again</Label>
-      <Input id="again" name="again" type="password" autoComplete="new-password" minLength={12} required />
-    </>
   );
 }
 

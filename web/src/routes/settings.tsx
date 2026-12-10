@@ -31,9 +31,9 @@ interface Section {
 
 // The settings area's sections, in sidebar order.
 const sections: Section[] = [
-  { path: "apps", label: "Apps", detail: "Running Apps, Restrictions, updates and logs", icon: LayoutGrid, legacy: "apps" },
+  { path: "apps", label: "Apps", detail: "Running Apps, updates and logs", icon: LayoutGrid, legacy: "apps" },
   { path: "shop", label: "Shop", detail: "Find and install Apps", icon: Store, legacy: "shop" },
-  { path: "users", label: "Users", detail: "Invite, promote and remove Users", icon: Users },
+  { path: "users", label: "Users", detail: "Invite, promote and delete Users", icon: Users },
   { path: "restrictions", label: "Restrictions", detail: "Who may open each App", icon: LockKeyhole },
   { path: "backups", label: "Backups", detail: "Where backups go, and test restores", icon: Archive, legacy: "backups" },
   { path: "updates", label: "Updates", detail: "The Release this Hub runs", icon: RefreshCw, legacy: "updates" },

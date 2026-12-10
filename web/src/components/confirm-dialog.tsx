@@ -51,6 +51,7 @@ export function ConfirmDialog({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
+      onCancel={(e) => action.pending && e.preventDefault()}
       onClose={() => onOpenChange(false)}
       onClick={(e) => e.target === e.currentTarget && !action.pending && onOpenChange(false)}
       className="m-auto w-[calc(100%-2rem)] max-w-md rounded-3xl border-2 border-border bg-card p-0 text-card-foreground shadow-soft backdrop:bg-black/50"

@@ -37,6 +37,7 @@ export function PairingPage() {
     state: "loading",
   });
   React.useEffect(() => {
+    setApp({ state: "loading" });
     api
       .apps()
       .then(({ apps }) => {
@@ -57,7 +58,7 @@ export function PairingPage() {
       </FlowScreen>
     );
   }
-  return <Pairing app={app.app} />;
+  return <Pairing key={app.app.id} app={app.app} />;
 }
 
 function Pairing({ app }: { app: InstalledApp }) {
@@ -120,15 +121,9 @@ function Pairing({ app }: { app: InstalledApp }) {
     };
   }, [live, loadDevices]);
 
-  const [busy, setBusy] = React.useState<number | null>(null);
   const disconnect = useAction(async (d: Device) => {
-    setBusy(d.id);
-    try {
-      await api.disconnectDevice(d.id);
-      await loadDevices();
-    } finally {
-      setBusy(null);
-    }
+    await api.disconnectDevice(d.id);
+    await loadDevices();
   });
 
   const stores = app.sisterApp?.stores ?? {};
@@ -172,9 +167,8 @@ function Pairing({ app }: { app: InstalledApp }) {
           ) : (
             <DeviceList
               devices={devices}
-              busy={busy}
               empty="None yet."
-              onDisconnect={(d) => void disconnect.run(d)}
+              onDisconnect={disconnect.run}
             />
           )}
         </section>

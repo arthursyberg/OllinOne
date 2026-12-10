@@ -12,6 +12,7 @@ import { Card } from "@/components/ui/card";
 export function OneTimeLink({ title, link, onDismiss }: { title: string; link: Link; onDismiss: () => void }) {
   const [copied, setCopied] = React.useState(false);
   const inputId = React.useId();
+  const input = React.useRef<HTMLInputElement>(null);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(link.url);
@@ -19,12 +20,11 @@ export function OneTimeLink({ title, link, onDismiss }: { title: string; link: L
     } catch {
       // Clipboard refused (an older browser or an insecure page): select the
       // link so it can be copied by hand.
-      const input = document.getElementById(inputId) as HTMLInputElement | null;
-      input?.select();
+      input.current?.select();
     }
   };
   return (
-    <Card className="flex flex-col gap-3 border-primary/40 p-4" role="status">
+    <Card className="flex flex-col gap-3 border-primary/40 p-4">
       <div className="flex items-start gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-secondary">
           <LinkIcon className="size-5 text-primary" aria-hidden="true" />
@@ -44,6 +44,7 @@ export function OneTimeLink({ title, link, onDismiss }: { title: string; link: L
           {title}
         </label>
         <input
+          ref={input}
           id={inputId}
           readOnly
           value={link.url}

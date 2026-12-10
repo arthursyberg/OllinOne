@@ -254,7 +254,7 @@ export interface Tunnel {
 
 /** A change of the Tunnel's token or domain; see internal/api/tunnel_change.go. */
 export interface TunnelChange {
-  state: "connecting" | "verifying" | "done" | "failed" | "expired" | "cancelled";
+  state: "connecting" | "verifying" | "moving" | "undoing" | "done" | "failed" | "expired" | "cancelled";
   domain: string;
   tunnelId: string;
   hubUrl: string;

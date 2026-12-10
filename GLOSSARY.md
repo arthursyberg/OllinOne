@@ -29,7 +29,7 @@ The one SSH key that may log in to a **Core** as its superuser, from the **Home 
 _Avoid_: SSH key, authorized key, root key, admin key
 
 **Tunnel**:
-How every device reaches a **Hub** and every **App**, at home and away alike: at the **Admin**'s own domain, through a Cloudflare Tunnel in the **Admin**'s own Cloudflare account. Set up as the first step of first-run setup and never turned off; without the internet the **Hub** cannot be reached. Cloudflare can see the traffic that passes through it.
+How every device reaches a **Hub** and every **App**, at home and away alike: at the **Admin**'s own domain, through a Cloudflare Tunnel in the **Admin**'s own Cloudflare account. Set up as the first step of first-run setup and never turned off; an **Admin** can later change its token or move the **Hub** to another domain. Without the internet the **Hub** cannot be reached. Cloudflare can see the traffic that passes through it.
 _Avoid_: Remote access, port forwarding, external access, cloud access
 
 **Tunnel Repair**:

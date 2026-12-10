@@ -111,7 +111,7 @@ func (s *server) tunnelChangeError(w http.ResponseWriter, r *http.Request, err e
 		writeError(w, http.StatusBadRequest, "no_change", err.Error())
 	case errors.Is(err, tunnel.ErrNotSetUp), errors.Is(err, tunnel.ErrChangeUnderWay):
 		writeError(w, http.StatusConflict, "change_not_possible", err.Error())
-	case errors.Is(err, tunnel.ErrNoChangeYet):
+	case errors.Is(err, tunnel.ErrNoChangeYet), errors.Is(err, tunnel.ErrNotUnderWay):
 		writeError(w, http.StatusNotFound, "no_tunnel_change", err.Error())
 	case errors.Is(err, tunnel.ErrBadChangeToken):
 		writeError(w, http.StatusGone, "change_token_invalid", err.Error())

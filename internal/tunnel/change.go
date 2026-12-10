@@ -5,8 +5,11 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // A change replaces the Tunnel's token, moves the Hub to another domain,
@@ -18,10 +21,11 @@ import (
 //  2. verify: a browser must reach the Hub at https://hub.<domain> of the
 //     changed Tunnel, through the Tunnel, with the change's one-time link
 //     (as setup's last step). Under a new domain the Hub is served there
-//     too (see Config.Verify) until the change ends.
+//     too (see Config.AlsoServe) until the change ends.
 //
-// Only then is the change saved and, for a new domain, the rest of the
-// Hub told (Config.Apply). A change whose token does not connect, whose
+// Only then is the change saved and, for a new domain, every session and
+// token ended with it (Config.EndSessions) and the rest of the Hub told
+// (Config.Apply). A change whose token does not connect, whose
 // link is not followed before it runs out, or that is called off, puts
 // the Hub back exactly as it was: the old cloudflared, and nothing served
 // at the new domain. A change lives in memory only: a Hub restarted while
@@ -41,15 +45,20 @@ const (
 	// ChangeVerifying: the Tunnel is connected as changed, and waits for
 	// a browser to follow the link.
 	ChangeVerifying ChangeState = "verifying"
-	// ChangeDone: verified and saved.
+	// ChangeMoving: verified and saved; the Apps are getting their
+	// addresses under the new domain.
+	ChangeMoving ChangeState = "moving"
+	// ChangeUndoing: over without being saved; the Hub is being put back
+	// as it was.
+	ChangeUndoing ChangeState = "undoing"
+	// ChangeDone: verified and saved, and the Apps have moved.
 	ChangeDone ChangeState = "done"
 	// ChangeFailed: the new token did not connect, or the change could not
-	// be prepared; the Hub is as it was.
+	// be prepared or saved.
 	ChangeFailed ChangeState = "failed"
-	// ChangeExpired: no browser followed the link in time; the Hub is as
-	// it was.
+	// ChangeExpired: no browser followed the link in time.
 	ChangeExpired ChangeState = "expired"
-	// ChangeCancelled: called off; the Hub is as it was.
+	// ChangeCancelled: called off.
 	ChangeCancelled ChangeState = "cancelled"
 )
 
@@ -60,9 +69,15 @@ type Change struct {
 	Domain   string
 	TunnelID string
 	// Logs are cloudflared's last lines when the new token did not
-	// connect; Error says why a change failed otherwise.
+	// connect. Error says why a change failed, and what could not be put
+	// back or, once it is saved, moved.
 	Logs  []string
 	Error string
+}
+
+// underWay says whether the change has not ended yet.
+func (c Change) underWay() bool {
+	return slices.Contains([]ChangeState{ChangeConnecting, ChangeVerifying, ChangeMoving, ChangeUndoing}, c.State)
 }
 
 // Errors of changes.
@@ -77,6 +92,8 @@ var (
 	ErrChangeUnderWay = errors.New("another change of the Tunnel is under way: finish it or call it off first")
 	// ErrNoChangeYet means no change was asked for since the Hub started.
 	ErrNoChangeYet = errors.New("the Tunnel has not been changed since the Hub started")
+	// ErrNotUnderWay means there is no change to call off.
+	ErrNotUnderWay = errors.New("no change of the Tunnel can be called off now")
 	// ErrBadChangeToken means a change's link is unknown, used, or no
 	// longer under way.
 	ErrBadChangeToken = errors.New("this link is not for a change under way: it was used, ran out, or the change was called off")
@@ -88,30 +105,58 @@ var (
 	ErrWrongAddress = errors.New("this link only works at the Hub's address under the changed Tunnel")
 )
 
-// answerGrace is how long a change waits before it replaces cloudflared,
-// so the answer to the Admin leaves through the tunnel it came in by.
-const answerGrace = 2 * time.Second
+const (
+	// answerGrace is how long a change waits before it replaces
+	// cloudflared, so the answer to the Admin leaves through the tunnel
+	// it came in by.
+	answerGrace = 2 * time.Second
+	// moveWait is how long the browser that verified a new domain waits
+	// for every App to move before it is told the change is saved anyway:
+	// Cloudflare gives up on an answer after 100 seconds.
+	moveWait = time.Minute
+)
 
 // change is the change under way, or the last one.
 type change struct {
+	// Change is read and written under Service.cmu.
 	Change
 	next, prev saved
 	linkHash   []byte
-	expiry     *time.Timer
+	// ctx ends when the change does, so a check stops when it is called
+	// off.
+	ctx  context.Context
+	stop context.CancelFunc
+	// touched says connecting began, so there is something to undo. Read
+	// and written under Service.mu.
+	touched bool
 }
 
 func (c *change) newToken() bool  { return c.next.token != c.prev.token }
 func (c *change) newDomain() bool { return c.next.domain != c.prev.domain }
-func (c *change) underWay() bool {
-	return c.State == ChangeConnecting || c.State == ChangeVerifying
+
+// advance moves change c from one of the states from to state to, and
+// reports whether it was in one. Whoever moves a change on owns what
+// comes next, so a change never ends twice.
+func (s *Service) advance(c *change, to ChangeState, from ...ChangeState) bool {
+	s.cmu.Lock()
+	defer s.cmu.Unlock()
+	if !slices.Contains(from, c.State) {
+		return false
+	}
+	c.State = to
+	return true
 }
 
 // StartChange begins a change to the token the Admin pasted and the domain
 // they typed; an empty one keeps the Tunnel's. It checks both at once,
 // and returns the change with the one-time token of its link, which leads
 // to https://<HubHost(change.Domain)>. The rest runs in the background:
-// see Change and FinishChange.
+// see CurrentChange and FinishChange.
 func (s *Service) StartChange(ctx context.Context, pastedToken, typedDomain string) (Change, string, error) {
+	// Before waiting for mu, which a change holds while it connects.
+	if c, err := s.CurrentChange(); err == nil && c.underWay() {
+		return Change{}, "", ErrChangeUnderWay
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur, ok, err := s.load(ctx)
@@ -120,9 +165,6 @@ func (s *Service) StartChange(ctx context.Context, pastedToken, typedDomain stri
 	}
 	if !ok || !cur.verified || cur.domain == "" {
 		return Change{}, "", ErrNotSetUp
-	}
-	if s.change != nil && s.change.underWay() {
-		return Change{}, "", ErrChangeUnderWay
 	}
 	next := cur
 	if strings.TrimSpace(pastedToken) != "" {
@@ -145,98 +187,108 @@ func (s *Service) StartChange(ctx context.Context, pastedToken, typedDomain stri
 		Change: Change{State: ChangeConnecting, Domain: next.domain, TunnelID: next.tunnelID},
 		next:   next, prev: cur, linkHash: hash(link),
 	}
+	c.ctx, c.stop = context.WithCancel(context.Background())
+	started := c.Change
 	s.cmu.Lock()
+	defer s.cmu.Unlock()
+	if s.change != nil && s.change.underWay() {
+		c.stop()
+		return Change{}, "", ErrChangeUnderWay
+	}
 	s.change = c
-	s.cmu.Unlock()
 	go s.connectChange(c)
-	return c.Change, link, nil
+	return started, link, nil
 }
 
-// connectChange takes change c from connecting to verifying, or puts the
-// Hub back as it was.
+// connectChange takes change c from connecting to verifying, or ends it.
 func (s *Service) connectChange(c *change) {
-	ctx := context.Background()
 	if c.newToken() {
 		time.Sleep(answerGrace)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.change != c || c.State != ChangeConnecting {
+	if c.ctx.Err() != nil {
 		return // called off meanwhile
 	}
+	c.touched = true
 	if c.newToken() {
-		if err := s.check(ctx, c.next.token); err != nil {
-			s.undo(ctx, c)
+		if err := s.check(c.ctx, c.next.token); err != nil {
 			var check *CheckError
-			if !errors.As(err, &check) {
-				s.cfg.Log.Error("connecting a changed Tunnel", "err", err)
-				s.setState(c, ChangeFailed, func() { c.Error = "the new tunnel could not be started; try again" })
+			if errors.As(err, &check) {
+				s.endChange(c, ChangeFailed, check.Error(), check.Logs, 0)
 				return
 			}
-			s.setState(c, ChangeFailed, func() { c.Logs, c.Error = check.Logs, check.Error() })
+			if c.ctx.Err() == nil {
+				s.cfg.Log.Error("connecting a changed Tunnel", "err", err)
+			}
+			s.endChange(c, ChangeFailed, "the new tunnel could not be started; try again", nil, 0)
 			return
 		}
 	}
 	if c.newDomain() {
-		if err := s.cfg.Verify(ctx, c.next.domain); err != nil {
+		if err := s.cfg.AlsoServe(c.ctx, c.next.domain); err != nil {
 			s.cfg.Log.Error("serving the Hub at a changed Tunnel's domain", "err", err)
-			s.undo(ctx, c)
-			s.setState(c, ChangeFailed, func() { c.Error = "the Hub could not be served at the new domain; try again" })
+			s.endChange(c, ChangeFailed, "the Hub could not be served at the new domain; try again", nil, 0)
 			return
 		}
 	}
-	c.expiry = time.AfterFunc(s.cfg.SetupTokenLifetime, func() { s.endChange(c, ChangeExpired) })
-	s.setState(c, ChangeVerifying, nil)
+	if s.advance(c, ChangeVerifying, ChangeConnecting) {
+		time.AfterFunc(s.cfg.SetupTokenLifetime, func() {
+			s.endChange(c, ChangeExpired, "no browser reached the Hub through the changed Tunnel in time; check its routes in the Cloudflare dashboard", nil, 0)
+		})
+	}
+}
+
+// endChange ends change c without saving it, unless it is past that, and
+// reports whether it did. In the background, after grace, it puts the Hub
+// back as it was; only then is the change's state outcome.
+func (s *Service) endChange(c *change, outcome ChangeState, reason string, logs []string, grace time.Duration) bool {
+	if !s.advance(c, ChangeUndoing, ChangeConnecting, ChangeVerifying) {
+		return false
+	}
+	c.stop()
+	go func() {
+		time.Sleep(grace)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := s.undo(context.Background(), c); err != nil {
+			s.cfg.Log.Error("putting the Tunnel back as it was", "err", err)
+			reason = strings.TrimPrefix(reason+". The Tunnel could not be put back as it was; restarting the Core tries again", ". ")
+		}
+		s.cmu.Lock()
+		defer s.cmu.Unlock()
+		c.State, c.Error, c.Logs = outcome, reason, logs
+	}()
+	return true
 }
 
 // undo puts the Hub back as it was before change c: the old cloudflared,
 // and nothing served at the new domain. The caller holds s.mu.
-func (s *Service) undo(ctx context.Context, c *change) {
+func (s *Service) undo(ctx context.Context, c *change) error {
+	if !c.touched {
+		return nil
+	}
+	var errs []error
 	if c.newToken() {
+		// Without a cloudflared nobody reaches the Hub, so a passing
+		// Docker failure must not decide it.
 		err := s.cfg.Connector.Start(ctx, c.prev.token)
+		for range 4 {
+			if err == nil {
+				break
+			}
+			time.Sleep(5 * time.Second)
+			err = s.cfg.Connector.Start(ctx, c.prev.token)
+		}
 		if err == nil {
 			err = s.waitReady(ctx)
 		}
-		if err != nil {
-			s.cfg.Log.Error("restarting the Tunnel as it was", "err", err)
-		}
+		errs = append(errs, err)
 	}
 	if c.newDomain() {
-		if err := s.cfg.Verify(ctx, ""); err != nil {
-			s.cfg.Log.Error("no longer serving the Hub at a changed Tunnel's domain", "err", err)
-		}
+		errs = append(errs, s.cfg.AlsoServe(ctx, ""))
 	}
-}
-
-// endChange ends change c as state, if it is still under way, and puts
-// the Hub back as it was.
-func (s *Service) endChange(c *change, state ChangeState) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.change != c || !c.underWay() {
-		return false
-	}
-	if c.expiry != nil {
-		c.expiry.Stop()
-	}
-	if c.State == ChangeVerifying {
-		// While connecting nothing has been touched yet: connectChange
-		// sees the change is over and leaves it.
-		s.undo(context.Background(), c)
-	}
-	s.setState(c, state, nil)
-	return true
-}
-
-// setState moves change c to state, doing also, if given, under the lock
-// readers of changes take. The caller holds s.mu.
-func (s *Service) setState(c *change, state ChangeState, also func()) {
-	s.cmu.Lock()
-	defer s.cmu.Unlock()
-	c.State = state
-	if also != nil {
-		also()
-	}
+	return errors.Join(errs...)
 }
 
 // CurrentChange returns the change under way, or the last one since the
@@ -250,14 +302,16 @@ func (s *Service) CurrentChange() (Change, error) {
 	return s.change.Change, nil
 }
 
-// CancelChange calls off the change under way, putting the Hub back as it
-// was. ErrNoChangeYet if none is under way.
+// CancelChange calls off the change under way. The Hub is put back as it
+// was in the background, once the answer to the Admin has left through the
+// tunnel it came in by. ErrNotUnderWay if there is none, or it is saved
+// already.
 func (s *Service) CancelChange() (Change, error) {
-	s.mu.Lock()
+	s.cmu.Lock()
 	c := s.change
-	s.mu.Unlock()
-	if c == nil || !s.endChange(c, ChangeCancelled) {
-		return Change{}, ErrNoChangeYet
+	s.cmu.Unlock()
+	if c == nil || !s.endChange(c, ChangeCancelled, "", nil, answerGrace) {
+		return Change{}, ErrNotUnderWay
 	}
 	return s.CurrentChange()
 }
@@ -265,32 +319,83 @@ func (s *Service) CancelChange() (Change, error) {
 // FinishChange takes the one-time token of a change's link, which a
 // browser brought to host through the Tunnel (the caller checks it came
 // through the Tunnel). host must be the Hub's address under the changed
-// Tunnel, which proves its routes work: the change is then saved and, for
-// a new domain, the rest of the Hub told (Config.Apply), and the link is
-// used up.
+// Tunnel, which proves its routes work: the change is then saved and the
+// link used up. For a new domain every session and token ends with the
+// save, and the rest of the Hub is told (Config.Apply); Apps that take
+// long to move go on doing so after the answer.
 func (s *Service) FinishChange(ctx context.Context, link, host string) (Status, error) {
 	ctx = context.WithoutCancel(ctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c := s.change
-	if c == nil || !c.underWay() || subtle.ConstantTimeCompare(c.linkHash, hash(link)) != 1 {
-		return Status{}, ErrBadChangeToken
-	}
-	if c.State == ChangeConnecting {
-		return Status{}, ErrChangeConnecting
-	}
-	if !strings.EqualFold(host, HubHost(c.next.domain)) {
-		return Status{}, ErrWrongAddress
-	}
-	if err := s.save(ctx, c.next); err != nil {
+	c, err := s.arriveForChange(link, host)
+	if err != nil {
 		return Status{}, err
 	}
-	c.expiry.Stop()
-	s.setState(c, ChangeDone, nil)
-	if c.newDomain() {
-		if err := s.cfg.Apply(ctx, c.next.domain); err != nil {
-			return Status{}, fmt.Errorf("tunnel: the change is saved, but not every address could be changed (the Hub tries again when it restarts): %w", err)
+	if err := s.saveChange(ctx, c); err != nil {
+		// Nothing was saved: end the change as any other that failed.
+		s.advance(c, ChangeVerifying, ChangeMoving)
+		s.endChange(c, ChangeFailed, "the change could not be saved; try again", nil, answerGrace)
+		return Status{}, err
+	}
+	c.stop()
+	if !c.newDomain() {
+		s.advance(c, ChangeDone, ChangeMoving)
+		return c.next.status(s.cfg.Connector.Ready(ctx)), nil
+	}
+	moved := make(chan struct{})
+	go func() {
+		defer close(moved)
+		err := s.cfg.Apply(ctx, c.next.domain)
+		s.cmu.Lock()
+		defer s.cmu.Unlock()
+		c.State = ChangeDone
+		if err != nil {
+			s.cfg.Log.Error("moving the Hub to a new domain", "err", err)
+			c.Error = "the change is saved, but not every App could be moved; the Hub tries again when it restarts"
 		}
+	}()
+	select {
+	case <-moved:
+	case <-time.After(moveWait):
 	}
 	return c.next.status(s.cfg.Connector.Ready(ctx)), nil
+}
+
+// arriveForChange uses up the change's link: it takes the change from
+// verifying to moving if link and host are right.
+func (s *Service) arriveForChange(link, host string) (*change, error) {
+	s.cmu.Lock()
+	defer s.cmu.Unlock()
+	c := s.change
+	if c == nil || subtle.ConstantTimeCompare(c.linkHash, hash(link)) != 1 {
+		return nil, ErrBadChangeToken
+	}
+	switch {
+	case c.State == ChangeConnecting:
+		return nil, ErrChangeConnecting
+	case c.State != ChangeVerifying:
+		return nil, ErrBadChangeToken
+	case !strings.EqualFold(host, HubHost(c.next.domain)):
+		return nil, ErrWrongAddress
+	}
+	c.State = ChangeMoving
+	return c, nil
+}
+
+// saveChange saves change c and, with it or not at all, ends every session
+// and token if the domain is new: a Hub stopped right after has them
+// ended too.
+func (s *Service) saveChange(ctx context.Context, c *change) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return pgx.BeginFunc(ctx, s.cfg.DB, func(tx pgx.Tx) error {
+		if err := s.saveIn(ctx, tx, c.next); err != nil {
+			return err
+		}
+		if !c.newDomain() {
+			return nil
+		}
+		if err := s.cfg.EndSessions(ctx, tx); err != nil {
+			return fmt.Errorf("tunnel: ending the old domain's sessions: %w", err)
+		}
+		return nil
+	})
 }

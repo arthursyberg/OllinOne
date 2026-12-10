@@ -48,8 +48,8 @@ func startChange(t *testing.T, admin *harness.Client, token, domain string) tunn
 	return c
 }
 
-// changeSettles waits until the change is no longer connecting the new
-// tunnel, and returns it.
+// changeSettles waits until the change waits for a browser or has ended,
+// and returns it.
 func changeSettles(t *testing.T, admin *harness.Client) tunnelChange {
 	t.Helper()
 	deadline := time.Now().Add(time.Minute)
@@ -58,7 +58,7 @@ func changeSettles(t *testing.T, admin *harness.Client) tunnelChange {
 		wantStatus(t, "the Tunnel's change", r, http.StatusOK)
 		var c tunnelChange
 		r.JSON(t, &c)
-		if c.State != "connecting" || time.Now().After(deadline) {
+		if (c.State != "connecting" && c.State != "undoing" && c.State != "moving") || time.Now().After(deadline) {
 			return c
 		}
 		time.Sleep(500 * time.Millisecond)
@@ -153,6 +153,20 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 		t.Fatalf("the Hub still answers at the new domain after the change was called off: %s", r.Status)
 	}
 
+	// Also while its token is still being checked.
+	startChange(t, admin, harness.TunnelTokenOf(otherTunnelID, "refused"), movedDomain)
+	wantError(t, "a second change", admin.Post("/api/v1/tunnel/change", map[string]string{"domain": movedDomain}),
+		http.StatusConflict, "change_not_possible")
+	time.Sleep(3 * time.Second)
+	wantStatus(t, "calling the check off", admin.Do(http.MethodDelete, "/api/v1/tunnel/change", nil), http.StatusOK)
+	if c = changeSettles(t, admin); c.State != "cancelled" {
+		t.Fatalf("a check called off = %+v", c)
+	}
+	if st := getTunnel(t, admin); st != before {
+		t.Fatalf("the Tunnel after a check was called off = %+v, want %+v", st, before)
+	}
+	wantError(t, "calling off nothing", admin.Do(http.MethodDelete, "/api/v1/tunnel/change", nil), http.StatusNotFound, "no_tunnel_change")
+
 	// A Hub restarted during a change is back as it was, without it.
 	c = startChange(t, admin, harness.TunnelTokenOf(otherTunnelID, "n3w"), "")
 	_, token = changeLink(t, c)
@@ -181,9 +195,9 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 	}
 	wantStatus(t, "bo still signed in after a new token", bo.Get("/api/v1/session"), http.StatusOK)
 
-	// A new domain: the Hub answers there, its issuer moves, and every
+	// A new domain, with a new token too: the Hub answers there, its issuer moves, and every
 	// earlier session stops working.
-	c = startChange(t, admin, "", " https://"+strings.ToUpper(movedDomain)+"/ ")
+	c = startChange(t, admin, harness.TunnelToken("s3cret"), " https://"+strings.ToUpper(movedDomain)+"/ ")
 	at, token = changeLink(t, c)
 	if at != movedHubURL || c.Domain != movedDomain || c.HubURL != movedHubURL {
 		t.Fatalf("a change of domain = %+v, verified at %s", c, at)
@@ -210,7 +224,7 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 	moved := hub.ClientAt(t, movedHubURL)
 	wantStatus(t, "signing in at the new domain",
 		signIn(moved, map[string]string{"username": "ana", "password": ana.password, "code": ana.auth.code()}), http.StatusOK)
-	if st := getTunnel(t, moved); st.Domain != movedDomain || st.HubURL != movedHubURL || st.TunnelID != otherTunnelID || !st.Connected {
+	if st := getTunnel(t, moved); st.Domain != movedDomain || st.HubURL != movedHubURL || st.TunnelID != harness.TunnelID || !st.Connected {
 		t.Fatalf("the Tunnel after the move = %+v", st)
 	}
 	// The Core's own address now sends browsers to the new domain.
@@ -227,7 +241,7 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 
 func TestMovingTheHubMovesEveryApp(t *testing.T) {
 	t.Parallel()
-	source := harness.FixtureSource(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK})
+	source := harness.FixtureSource(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: withSisterApp})
 	hub := harness.Start(t, harness.WithOfficialSource(source))
 	admin := signedInAdmin(t, hub)
 	installNotes(t, admin, notesID)
@@ -237,6 +251,7 @@ func TestMovingTheHubMovesEveryApp(t *testing.T) {
 	}
 	invite(t, hub, admin, "bo", "correct horse battery")
 
+	phone := pair(t, hub, admin, notesID, "Ana's phone")
 	c := startChange(t, admin, "", movedDomain)
 	at, token := changeLink(t, c)
 	if c = changeSettles(t, admin); c.State != "verifying" {
@@ -266,6 +281,11 @@ func TestMovingTheHubMovesEveryApp(t *testing.T) {
 	}
 	if r := app.DoURL(http.MethodGet, notesURL+"/healthz", nil); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("the App still answers at the old domain: %s", r.Status)
+	}
+	// Tokens from before the move are refused at the new issuer.
+	phone.issuer = movedHubURL + "/oidc"
+	if r := phone.refresh(); r.StatusCode != http.StatusBadRequest || !strings.Contains(string(r.Body), "invalid_grant") {
+		t.Fatalf("a refresh token from before the move: %s %s", r.Status, r.Body)
 	}
 	bo := hub.ClientAt(t, movedHubURL)
 	wantStatus(t, "bo signs in at the new domain", signIn(bo, map[string]string{"username": "bo", "password": "correct horse battery"}), http.StatusOK)

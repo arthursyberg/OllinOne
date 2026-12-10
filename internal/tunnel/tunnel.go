@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/arthursyberg/OllinOne/internal/secrets"
@@ -54,13 +55,8 @@ type Connector interface {
 
 // Applier tells the rest of the Hub the Tunnel's domain once it is set or
 // changed: the Hub's address and issuer, Caddy's routes, and every App's
-// addresses. When the domain moves, every session and token issued at the
-// old one ends too.
+// addresses.
 type Applier func(ctx context.Context, domain string) error
-
-// Verifier serves the Hub at its address under domain through the Tunnel
-// as well, while a change to domain is verified, and stops with "".
-type Verifier func(ctx context.Context, domain string) error
 
 // Status is the Tunnel as setup and the Admin see it.
 type Status struct {
@@ -107,7 +103,12 @@ type Config struct {
 	Box       *secrets.Box
 	Connector Connector
 	Apply     Applier
-	Verify    Verifier
+	// AlsoServe serves the Hub at its address under domain through the
+	// Tunnel as well, while a change to domain is verified; "" stops.
+	AlsoServe func(ctx context.Context, domain string) error
+	// EndSessions signs every User out of the Hub and every App, in the
+	// transaction that saves a change to another domain.
+	EndSessions func(ctx context.Context, tx pgx.Tx) error
 	// CheckTimeout bounds how long a new tunnel may take to connect.
 	CheckTimeout time.Duration
 	// SetupTokenLifetime is how long a setup link works, and the link
@@ -122,8 +123,8 @@ type Service struct {
 	// mu serialises changes to the Tunnel.
 	mu sync.Mutex
 	// change is the change under way, or the last one since the Hub
-	// started. Setting it, and its state, takes both mu and cmu; reading
-	// takes either, so the Admin can watch a change while it connects.
+	// started; cmu guards it and its state, apart from mu so the Admin can
+	// watch a change, and call it off, while it connects.
 	change *change
 	cmu    sync.Mutex
 }
@@ -170,8 +171,13 @@ func (s *Service) load(ctx context.Context) (saved, bool, error) {
 	return v, true, nil
 }
 
-func (s *Service) save(ctx context.Context, v saved) error {
-	_, err := s.cfg.DB.Exec(ctx, `INSERT INTO tunnel (domain, tunnel_id, token_sealed, verified)
+func (s *Service) save(ctx context.Context, v saved) error { return s.saveIn(ctx, s.cfg.DB, v) }
+
+// saveIn saves v through db: the pool or a transaction.
+func (s *Service) saveIn(ctx context.Context, db interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}, v saved) error {
+	_, err := db.Exec(ctx, `INSERT INTO tunnel (domain, tunnel_id, token_sealed, verified)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (singleton) DO UPDATE SET domain = EXCLUDED.domain, tunnel_id = EXCLUDED.tunnel_id,
 			token_sealed = EXCLUDED.token_sealed, verified = EXCLUDED.verified, updated_at = now()`,

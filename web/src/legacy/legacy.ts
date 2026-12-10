@@ -1056,37 +1056,63 @@ async function showTunnel(_user: User) {
 }
 
 // tunnelChangeSection replaces the tunnel's token or moves the Hub to a
-// new domain. The Hub checks the new tunnel connects, then this browser
-// follows a link to the Hub's address under the changed Tunnel; nothing
-// is saved until it gets there.
+// new domain. The Hub checks the new tunnel connects, then a browser
+// follows a link to the Hub's address under the changed Tunnel; nothing is
+// saved until it gets there. It also shows a change already under way.
 function tunnelChangeSection(): HTMLElement {
-  const status = h("div", {});
+  const progress = h("div", {});
   const error = h("p", { class: "error", role: "alert" });
   const logs = h("pre", { class: "logs", hidden: "" });
-  const watch = (link: string) => {
-    let tries = 0;
-    const tick = async () => {
-      let c: TunnelChange;
-      try {
-        c = await api.tunnelChange();
-      } catch {
-        // While cloudflared is replaced, the Hub is out of reach for a moment.
-        // If it stays so, the new tunnel may serve only the new address.
-        if (++tries < 60) setTimeout(() => void tick(), 1000);
-        else location.assign(link);
-        return;
-      }
-      if (c.state === "connecting") return void setTimeout(() => void tick(), 1000);
-      if (c.state === "verifying") return location.assign(link);
-      status.textContent = "";
-      error.textContent = c.error ?? `The change ended: ${c.state}.`;
-      if (c.logs?.length) {
-        logs.textContent = "What the tunnel said:\n" + c.logs.join("\n");
-        logs.hidden = false;
-      }
-    };
-    void tick();
+  const says: Record<TunnelChange["state"], string> = {
+    connecting: "Connecting the new tunnel to Cloudflare.",
+    verifying: "Connected. Once the routes are in place, continue at the Hub's address below.",
+    moving: "Saved. Apps are moving to the new domain.",
+    undoing: "Putting everything back as it was.",
+    done: "The change is saved.",
+    failed: "The change failed, and was not saved.",
+    expired: "The change ran out of time, and was not saved.",
+    cancelled: "The change was called off.",
   };
+  const draw = (c: TunnelChange, link?: string) => {
+    const open = c.state === "connecting" || c.state === "verifying";
+    // Opened in a tab of its own, so this page stays if the routes are not there yet.
+    const go = h("a", { href: link ?? "#", target: "_blank", rel: "noopener" }, `Continue at ${c.hubUrl}`);
+    progress.replaceChildren(
+      h("p", { role: "status" }, says[c.state]),
+      ...(open
+        ? [
+            h("p", {}, "In the Cloudflare dashboard, the tunnel needs these routes:"),
+            h("ul", {}, ...c.routes.map((r) => h("li", {}, h("code", {}, r.hostname), " to ", h("code", {}, r.service)))),
+            link
+              ? h("p", {}, go, ". If it does not open, the routes are missing or still on their way: try again in a moment.")
+              : h("p", {}, "The link that finishes this change was on the page that started it. Without it, call the change off and start again."),
+            button("Call the change off", async () => draw(await api.cancelTunnelChange(), link), error),
+          ]
+        : []),
+    );
+    error.textContent = c.error ?? "";
+    logs.hidden = !c.logs?.length;
+    logs.textContent = "What the tunnel said:\n" + (c.logs ?? []).join("\n");
+  };
+  let watching = 0;
+  // watch redraws the change until it ends. While cloudflared is replaced
+  // the Hub is out of reach, so a failed request only means trying again.
+  const watch = (c: TunnelChange, link?: string) => {
+    const me = ++watching;
+    let shown = c.state;
+    draw(c, link);
+    const tick = async () => {
+      if (me !== watching || !progress.isConnected) return;
+      const now = await api.tunnelChange().catch(() => null);
+      if (now && now.state !== shown) {
+        shown = now.state;
+        draw(now, link);
+      }
+      if (["connecting", "verifying", "moving", "undoing"].includes(shown)) setTimeout(() => void tick(), 2000);
+    };
+    setTimeout(() => void tick(), 1000);
+  };
+  api.tunnelChange().then((c) => watch(c), () => undefined);
   return h(
     "section",
     {},
@@ -1094,8 +1120,9 @@ function tunnelChangeSection(): HTMLElement {
     h(
       "p",
       { class: "notice" },
-      h("strong", {}, "Every App restarts and every User signs in again "),
-      "when the Hub moves to a new domain, so pick a quiet moment. The Hub checks the new tunnel connects and that your browser reaches it at the new address before it saves anything; if either fails, nothing changes.",
+      h("strong", {}, "Moving to a new domain restarts every App and signs every User out. "),
+      "With a new tunnel, nobody can reach the Hub while it is checked, for up to 10 minutes if its routes are missing: add them in the Cloudflare dashboard first. " +
+        "The Hub saves nothing until the new tunnel connects and your browser reaches it there; otherwise it puts everything back as it was.",
     ),
     form(
       [
@@ -1104,47 +1131,40 @@ function tunnelChangeSection(): HTMLElement {
       ],
       "Change",
       async (d) => {
-        error.textContent = "";
-        logs.hidden = true;
-        const c = await api.startTunnelChange(String(d.get("token") ?? ""), String(d.get("domain") ?? ""));
-        status.replaceChildren(
-          h("p", {}, `Connecting. Make sure your tunnel has these routes; this page then continues at ${c.hubUrl}.`),
-          h("ul", {}, ...c.routes.map((r) => h("li", {}, h("code", {}, r.hostname), " to ", h("code", {}, r.service)))),
-          h("p", {}, "If it does not open, the routes are missing or still on their way: the Hub puts everything back as it was after a few minutes."),
-          h("p", {}, h("a", { href: c.url ?? "#" }, `Continue at ${c.hubUrl}`)),
-          button("Call the change off", async () => void (await api.cancelTunnelChange()), error),
-        );
-        watch(c.url ?? "");
+        const token = String(d.get("token") ?? "");
+        const domain = String(d.get("domain") ?? "");
+        if (!confirm("Every App may restart and every User may have to sign in again. Change the Tunnel now?")) return;
+        const c = await api.startTunnelChange(token, domain);
+        watch(c, c.url);
       },
     ),
-    status,
+    progress,
     error,
     logs,
   );
 }
 
 // showTunnelChangeArrival is the page a change's link opens at the Hub's
-// address under the changed Tunnel: arriving here verifies the change.
+// address under the changed Tunnel: arriving here verifies the change. The
+// link stays in the address until it worked, so reloading tries again.
 async function showTunnelChangeArrival() {
   const token = new URLSearchParams(location.search).get("token") ?? "";
-  history.replaceState(null, "", "/tunnel-change");
-  for (let i = 0; i < 60; i++) {
+  show(h("p", { role: "status" }, "Changing the Tunnel. After a new domain every App moves too, which can take a few minutes."));
+  for (;;) {
     try {
       await api.verifyTunnelChange(token);
-      return show(
-        h("h2", {}, "The Tunnel is changed"),
-        h("p", {}, "Everyone signs in again here, and every App is at its address under this domain."),
-        h("p", {}, h("a", { href: "/sign-in" }, "Sign in")),
-      );
+      break;
     } catch (err) {
-      if (err instanceof ApiError && err.code === "change_connecting") {
-        await new Promise((r) => setTimeout(r, 1000));
-        continue;
-      }
-      return show(h("p", { class: "error" }, errorText(err)));
+      if (!(err instanceof ApiError && err.code === "change_connecting")) return show(h("p", { class: "error" }, errorText(err)));
+      await new Promise((r) => setTimeout(r, 1000));
     }
   }
-  show(h("p", { class: "error" }, "The new tunnel did not connect. Go back to the Tunnel settings and try again."));
+  history.replaceState(null, "", "/tunnel-change");
+  show(
+    h("h2", {}, "The Tunnel is changed"),
+    h("p", {}, "If the Hub moved to a new domain, everyone signs in again here, and Apps that are still restarting are back in a few minutes."),
+    h("p", {}, h("a", { href: "/" }, "Open the Hub")),
+  );
 }
 
 // cloudflareNotice says plainly what the Tunnel costs.

@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/arthursyberg/OllinOne/internal/alerts"
@@ -145,20 +146,15 @@ func run(log *slog.Logger) error {
 		DB: db, Box: box, Connector: connector, CheckTimeout: cfg.TunnelCheckTimeout,
 		SetupTokenLifetime: cfg.SetupTokenLifetime, Log: log,
 		Apply: func(ctx context.Context, domain string) error {
-			moved := oidc.HubURL() != hubURL(cfg.HubName, domain)
 			if err := oidc.SetHubURL(hubURL(cfg.HubName, domain)); err != nil {
 				return err
 			}
-			// Sessions and tokens of the old address stop working: every
-			// User signs in again at the new one. The Apps move even if
-			// that fails.
-			var err error
-			if moved {
-				err = errors.Join(users.EndAllSessions(ctx), oidc.RevokeAll(ctx))
-			}
-			return errors.Join(err, apps.SetTunnelDomain(ctx, domain))
+			return apps.SetTunnelDomain(ctx, domain)
 		},
-		Verify: func(ctx context.Context, domain string) error { return apps.VerifyTunnelDomain(ctx, domain) },
+		AlsoServe: func(ctx context.Context, domain string) error { return apps.VerifyTunnelDomain(ctx, domain) },
+		EndSessions: func(ctx context.Context, tx pgx.Tx) error {
+			return errors.Join(users.EndAllSessions(ctx, tx), oidc.RevokeAll(ctx, tx))
+		},
 	})
 	domain, err := tun.Domain(ctx)
 	if err != nil {

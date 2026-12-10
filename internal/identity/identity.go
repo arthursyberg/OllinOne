@@ -292,10 +292,10 @@ func (s *Service) SignOut(ctx context.Context, token string) error {
 	return err
 }
 
-// EndAllSessions signs every User out of the Hub, as when the Hub moves to
-// another domain.
-func (s *Service) EndAllSessions(ctx context.Context) error {
-	_, err := s.db.Exec(ctx, `DELETE FROM sessions`)
+// EndAllSessions signs every User out of the Hub in tx, as when the Hub
+// moves to another domain.
+func (s *Service) EndAllSessions(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `DELETE FROM sessions`)
 	return err
 }
 

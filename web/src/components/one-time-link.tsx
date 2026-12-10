@@ -40,7 +40,7 @@ export function OneTimeLink({ title, link, onDismiss }: { title: string; link: L
           readOnly
           value={link.url}
           onFocus={(e) => e.currentTarget.select()}
-          className="h-11 min-w-0 flex-1 rounded-full border-2 border-input bg-background px-4 font-mono text-sm"
+          className="h-11 min-w-0 shrink-0 sm:flex-1 sm:shrink rounded-full border-2 border-input bg-background px-4 font-mono text-sm"
         />
         <CopyButton text={link.url} label="Copy link" />
       </div>

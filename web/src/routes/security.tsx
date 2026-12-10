@@ -65,6 +65,17 @@ function SecondFactor() {
     userChanged({ ...user, secondFactor: false });
     setNotice("Two-factor sign-in is off.");
   });
+  // What had the keyboard's focus goes away with each step: its place is
+  // the instructions while they show, and else whether it is on.
+  const instructions = React.useRef<HTMLOListElement>(null);
+  const status = React.useRef<HTMLParagraphElement>(null);
+  const step = setup ? "setup" : user.secondFactor ? "on" : "off";
+  const before = React.useRef(step);
+  React.useEffect(() => {
+    if (before.current === step) return;
+    before.current = step;
+    (instructions.current ?? status.current)?.focus();
+  }, [step]);
 
   return (
     <section aria-labelledby="two-factor" className="flex flex-col gap-3">
@@ -82,7 +93,9 @@ function SecondFactor() {
               <ShieldOff className="size-5 text-muted-foreground" aria-hidden="true" />
             )}
           </span>
-          <p className="flex-1 font-bold">{user.secondFactor ? "It is on" : "It is off"}</p>
+          <p ref={status} tabIndex={-1} className="flex-1 font-bold">
+            {user.secondFactor ? "It is on" : "It is off"}
+          </p>
           {!user.secondFactor && !setup && (
             <Button onClick={() => void start.run()} disabled={start.pending}>
               {start.pending ? "Starting…" : "Turn on"}
@@ -94,7 +107,7 @@ function SecondFactor() {
 
         {!user.secondFactor && setup && (
           <div className="flex flex-col gap-4 border-t-2 border-border pt-4">
-            <ol className="flex list-decimal flex-col gap-1 pl-5 leading-relaxed">
+            <ol ref={instructions} tabIndex={-1} className="flex list-decimal flex-col gap-1 pl-5 leading-relaxed">
               <li>Open your authenticator app and add an account.</li>
               <li>Scan this code, or type the key under it by hand.</li>
               <li>Type the six-digit code the app now shows.</li>

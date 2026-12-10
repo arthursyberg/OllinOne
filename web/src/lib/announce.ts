@@ -17,10 +17,16 @@ export function announce(text: string, near: Element | null) {
     region.className = "sr-only";
     host.append(region);
   }
+  // Emptied first, so that the same text twice is said twice; and taken away
+  // once said, so that nobody reading through the page comes across old news.
+  const line = document.createElement("p");
+  region.replaceChildren();
   const said = region;
-  // Emptied first, so that the same text twice is said twice.
-  said.textContent = "";
-  setTimeout(() => (said.textContent = text), 100);
+  setTimeout(() => {
+    line.textContent = text;
+    said.replaceChildren(line);
+  }, 100);
+  setTimeout(() => line.remove(), 10_000);
 }
 
 /** useAnnounced announces the text of the element ref is put on, when it appears and whenever it changes. */

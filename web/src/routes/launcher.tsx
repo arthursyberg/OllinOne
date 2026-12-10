@@ -160,7 +160,7 @@ function PhoneApps({ apps }: { apps: InstalledApp[] }) {
         {apps.map((a) => (
           <Link
             key={a.id}
-            to={`/legacy/pairing?app=${encodeURIComponent(a.id)}`}
+            to={`/pairing/${encodeURIComponent(a.id)}`}
             className="flex min-h-14 items-center gap-3 px-4 py-2 outline-none hover:bg-secondary focus-visible:bg-secondary"
           >
             <Smartphone className="size-5 shrink-0 text-primary" aria-hidden="true" />
@@ -192,7 +192,7 @@ function HubSettingsCard({ user }: { user: User }) {
   let detail = "Apps, Users, backups and more";
   let warn = false;
   if (!user.secondFactor) {
-    to = "/legacy/security";
+    to = "/security";
     detail = "Turn on two-factor sign-in to manage the Hub";
     warn = true;
   } else if (alerts && alerts.length > 0) {
@@ -205,7 +205,7 @@ function HubSettingsCard({ user }: { user: User }) {
       <NoticeCard to={to} icon={warn ? AlertTriangle : Sparkles} title="Hub settings" detail={detail} />
       {kitOutdated && (
         <NoticeCard
-          to="/legacy/recovery-kit"
+          to="/recovery-kit"
           icon={ShieldAlert}
           title="Update your Recovery Kit"
           detail="Add your backup key to it, so your backups can be restored"

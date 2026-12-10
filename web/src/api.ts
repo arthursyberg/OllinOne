@@ -252,19 +252,34 @@ export interface Tunnel {
   origin: string;
 }
 
-/** A change of the Tunnel's token or domain; see internal/api/tunnel_change.go. */
+/**
+ * A change of the Tunnel's token or domain, from settings or Tunnel Repair;
+ * see internal/api/tunnel_change.go. It ends as done, failed, expired or
+ * cancelled, and only done saves it.
+ */
 export interface TunnelChange {
   state: "connecting" | "verifying" | "moving" | "undoing" | "done" | "failed" | "expired" | "cancelled";
   domain: string;
   tunnelId: string;
   hubUrl: string;
-  /** The routes the changed Tunnel needs in the Cloudflare dashboard. */
+  /** The routes to add in the Cloudflare dashboard for the new tunnel. */
   routes: { hostname: string; service: string }[];
-  /** The link a browser must follow to verify the change; only when it starts. */
+  /** When a verifying change is given up. */
+  expiresAt?: string;
+  /** The one-time link that proves the routes work; shown only when made. */
   url?: string;
   /** cloudflared's last lines, when the new token did not connect. */
   logs?: string[];
+  /** Why it failed, or what is left undone. */
   error?: string;
+}
+
+/** Tunnel Repair, at the Core's own address; see internal/api/tunnel_repair.go. */
+export interface TunnelRepairStatus {
+  open: boolean;
+  domain?: string;
+  hubUrl?: string;
+  change?: TunnelChange;
 }
 
 export interface SisterApp {
@@ -432,7 +447,11 @@ export const api = {
   startTunnelChange: (token: string, domain: string) => call<TunnelChange>("POST", "/tunnel/change", { token, domain }),
   tunnelChange: () => call<TunnelChange>("GET", "/tunnel/change"),
   cancelTunnelChange: () => call<TunnelChange>("DELETE", "/tunnel/change"),
-  verifyTunnelChange: (token: string) => call<Tunnel>("POST", "/tunnel/change/verify", { token }),
+  /** Finishes a change, from settings or Tunnel Repair, whose link was followed. */
+  verifyTunnelChange: (token: string) => call<Tunnel & { warning?: string }>("POST", "/tunnel/change/verify", { token }),
+  tunnelRepair: () => call<TunnelRepairStatus>("GET", "/tunnel-repair"),
+  repairTunnel: (recoveryCode: string, token: string, domain: string) =>
+    call<{ change: TunnelChange }>("POST", "/tunnel-repair", { recoveryCode, token, domain }),
 
   shop: (query: ShopQuery = {}) => {
     const params = new URLSearchParams();

@@ -30,6 +30,7 @@ type tunnelChange struct {
 	Domain   string
 	TunnelID string
 	HubURL   string
+	Routes   []struct{ Hostname, Service string }
 	URL      string
 	Logs     []string
 }
@@ -108,12 +109,12 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 
 	// A token that never connects leaves the Hub as it was, and the
 	// Admin sees cloudflared's own words.
-	c := startChange(t, admin, harness.TunnelTokenOf(otherTunnelID, "refused"), movedDomain)
+	c := startChange(t, admin, harness.TunnelTokenFor(otherTunnelID, "refused"), movedDomain)
 	_, token := changeLink(t, c)
 	if c = changeSettles(t, admin); c.State != "failed" || !strings.Contains(strings.Join(c.Logs, "\n"), "Unauthorized") {
 		t.Fatalf("a change to a token Cloudflare refuses = %+v, want failed with cloudflared's reason", c)
 	}
-	wantError(t, "arriving for a failed change", arrive(hub.Client(t), hub.URL, token), http.StatusGone, "change_token_invalid")
+	wantError(t, "arriving for a failed change", arrive(hub.Client(t), hub.URL, token), http.StatusGone, "link_invalid")
 	if st := getTunnel(t, admin); st != before {
 		t.Fatalf("the Tunnel after a token that never connected = %+v, want %+v", st, before)
 	}
@@ -126,12 +127,12 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 		t.Fatalf("a change of domain = %+v, want it verifying", c)
 	}
 	// The link works only at the new address.
-	wantError(t, "arriving at the old address", arrive(hub.Client(t), hub.URL, token), http.StatusForbidden, "wrong_address")
+	wantError(t, "arriving at the old address", arrive(hub.Client(t), hub.URL, token), http.StatusGone, "link_invalid")
 	time.Sleep(7 * time.Second)
 	if c = changeSettles(t, admin); c.State != "expired" {
 		t.Fatalf("a change never verified = %+v, want expired", c)
 	}
-	wantError(t, "arriving after the link ran out", arrive(hub.Client(t), hub.URL, token), http.StatusGone, "change_token_invalid")
+	wantError(t, "arriving after the link ran out", arrive(hub.Client(t), hub.URL, token), http.StatusGone, "link_invalid")
 	if r := arrive(hub.Client(t), movedHubURL, token); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("the Hub still answers at the new domain after the link ran out: %s", r.Status)
 	}
@@ -154,7 +155,7 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 	}
 
 	// Also while its token is still being checked.
-	startChange(t, admin, harness.TunnelTokenOf(otherTunnelID, "refused"), movedDomain)
+	startChange(t, admin, harness.TunnelTokenFor(otherTunnelID, "refused"), movedDomain)
 	wantError(t, "a second change", admin.Post("/api/v1/tunnel/change", map[string]string{"domain": movedDomain}),
 		http.StatusConflict, "change_not_possible")
 	time.Sleep(3 * time.Second)
@@ -168,16 +169,16 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 	wantError(t, "calling off nothing", admin.Do(http.MethodDelete, "/api/v1/tunnel/change", nil), http.StatusNotFound, "no_tunnel_change")
 
 	// A Hub restarted during a change is back as it was, without it.
-	c = startChange(t, admin, harness.TunnelTokenOf(otherTunnelID, "n3w"), "")
+	c = startChange(t, admin, harness.TunnelTokenFor(otherTunnelID, "n3w"), "")
 	_, token = changeLink(t, c)
 	hub.Restart(t, "hub")
 	admin, bo = signedInAgain(t, hub, admin), signedInAgain(t, hub, bo)
 	wantError(t, "a change after a restart", admin.Get("/api/v1/tunnel/change"), http.StatusNotFound, "no_tunnel_change")
-	wantError(t, "arriving after a restart", arrive(hub.Client(t), hub.URL, token), http.StatusGone, "change_token_invalid")
+	wantError(t, "arriving after a restart", arrive(hub.Client(t), hub.URL, token), http.StatusGone, "link_invalid")
 
 	// A new token for the same domain: once a browser reaches the Hub
 	// through the new tunnel, it is saved, and the Hub keeps working.
-	c = startChange(t, admin, "cloudflared service install "+harness.TunnelTokenOf(otherTunnelID, "n3w"), "")
+	c = startChange(t, admin, "cloudflared service install "+harness.TunnelTokenFor(otherTunnelID, "n3w"), "")
 	at, token := changeLink(t, c)
 	if at != hub.URL {
 		t.Fatalf("a change of token is verified at %s, want %s", at, hub.URL)
@@ -189,7 +190,7 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 	if c = changeSettles(t, admin); c.State != "done" {
 		t.Fatalf("a verified change = %+v", c)
 	}
-	wantError(t, "arriving twice", arrive(hub.Client(t), at, token), http.StatusGone, "change_token_invalid")
+	wantError(t, "arriving twice", arrive(hub.Client(t), at, token), http.StatusGone, "link_invalid")
 	if st := getTunnel(t, admin); st.TunnelID != otherTunnelID || st.Domain != harness.Domain || !st.Connected {
 		t.Fatalf("the Tunnel after a new token = %+v", st)
 	}

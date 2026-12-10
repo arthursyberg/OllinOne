@@ -5,10 +5,23 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
 
 import { AppShell } from "@/components/app-shell";
-import { FlowLegacy, LegacyRoute, NotFound, SignedIn } from "@/routes/gates";
+import { AlertsPage } from "@/routes/alerts-page";
+import { BackupsPage } from "@/routes/backups-page";
+import { AppPage, AppsPage } from "@/routes/apps";
+import { FlowLegacy, NotFound, SignedIn } from "@/routes/gates";
+import { JoinPage, ResetPasswordPage } from "@/routes/join";
 import { Launcher } from "@/routes/launcher";
+import { RecoveryKitPage } from "@/routes/recovery-kit";
+import { PairingPage } from "@/routes/pairing";
+import { RestrictionsPage } from "@/routes/restrictions";
+import { SecurityPage } from "@/routes/security";
 import { SettingsLayout, SettingsOverview, SettingsSection } from "@/routes/settings";
+import { ShopAppPage, ShopPage } from "@/routes/shop";
 import { AppSignInPage, SignInPage } from "@/routes/sign-in";
+import { UpdatesPage } from "@/routes/updates-page";
+import { UsersPage } from "@/routes/users";
+import { TunnelChangePage } from "@/routes/tunnel-change";
+import { TunnelRepairPage } from "@/routes/tunnel-repair";
 import { SessionProvider } from "@/session";
 
 function App() {
@@ -18,9 +31,26 @@ function App() {
       <Route path="/sign-in" element={<SignInPage />} />
       <Route path="/app-sign-in" element={<AppSignInPage />} />
       <Route path="/setup" element={<FlowLegacy screen="setup" />} />
-      <Route path="/join" element={<FlowLegacy screen="join" />} />
-      <Route path="/reset-password" element={<FlowLegacy screen="reset-password" />} />
-      <Route path="/tunnel-change" element={<FlowLegacy screen="tunnel-change" />} />
+      <Route
+        path="/recovery-kit"
+        element={
+          <SignedIn>
+            <RecoveryKitPage />
+          </SignedIn>
+        }
+      />
+      <Route path="/join" element={<JoinPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route
+        path="/pairing/:app"
+        element={
+          <SignedIn>
+            <PairingPage />
+          </SignedIn>
+        }
+      />
+      <Route path="/tunnel-repair" element={<TunnelRepairPage />} />
+      <Route path="/tunnel-change" element={<TunnelChangePage />} />
 
       {/* Everything a signed-in User sees, in the shell. */}
       <Route
@@ -33,9 +63,18 @@ function App() {
         <Route index element={<Launcher />} />
         <Route path="settings" element={<SettingsLayout />}>
           <Route index element={<SettingsOverview />} />
+          <Route path="backups" element={<BackupsPage />} />
+          <Route path="updates" element={<UpdatesPage />} />
+          <Route path="alerts" element={<AlertsPage />} />
+          <Route path="apps" element={<AppsPage />} />
+          <Route path="apps/:id" element={<AppPage />} />
+          <Route path="shop" element={<ShopPage />} />
+          <Route path="shop/:id" element={<ShopAppPage />} />
+          <Route path="users" element={<UsersPage />} />
+          <Route path="restrictions" element={<RestrictionsPage />} />
           <Route path=":section" element={<SettingsSection />} />
         </Route>
-        <Route path="legacy/:screen" element={<LegacyRoute />} />
+        <Route path="security" element={<SecurityPage />} />
       </Route>
 
       <Route path="*" element={<NotFound />} />

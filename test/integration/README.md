@@ -57,8 +57,10 @@ What the harness gives you (`test/integration/harness`):
   logs are printed first. Options: `harness.WithEnv("OLLINONE_...", value)`
   sets a Hub setting (any variable `deploy/compose.yaml` passes through),
   `harness.WithHost(name)` changes the Hub's own name on the home network
-  (default `hub.home.arpa`), and `harness.WithoutTunnel()` stops at the
-  first step of setup.
+  (default `hub.home.arpa`), `harness.WithDomain(domain)` and
+  `harness.WithTunnelToken(harness.TunnelTokenFor(id, secret))` change the
+  domain and token those steps type and paste (`hub.Domain` is the domain),
+  and `harness.WithoutTunnel()` stops at the first step of setup.
 - `hub.Client(t)` is an edge client: it plays Cloudflare's edge, sending every
   request (for any name) over plain HTTP to Caddy's Tunnel listener with
   `Cf-Connecting-Ip` set, while keeping `https://` addresses so cookies and
@@ -73,7 +75,6 @@ What the harness gives you (`test/integration/harness`):
   `https://hub.<another domain>` while an Admin moves the Hub there;
   `hub.MovedTo(domain)` records the move once it is verified, so `hub.URL`,
   new edge clients and the wait after a restart follow it.
-  `harness.TunnelTokenOf(id, secret)` is a token for another tunnel.
 - `hub.Home(t)` is a client at the Core's own address over plain HTTP, from
   the home network. The Hub has no certificate authority and nothing in the
   stack speaks HTTPS: Cloudflare's edge, which the edge client plays, ends it.
@@ -89,6 +90,7 @@ What the harness gives you (`test/integration/harness`):
   error instead of failing the test.
 - `hub.Restart(t, services...)`
   restarts services (all by default) and waits for the Hub again, and
+  `hub.SetEnv(t, key, value)` recreates the Hub with a changed setting, and
   `hub.Compose(t, args...)` runs any `docker compose` command on the stack.
 
 Rules, because several runs share one Docker host:

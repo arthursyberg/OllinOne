@@ -38,8 +38,14 @@ func follow(t *testing.T, c *harness.Client, rawURL string) (*harness.Response, 
 // the sign-in request the Hub's sign-in page was opened for.
 func openApp(t *testing.T, c *harness.Client) string {
 	t.Helper()
-	r, at := follow(t, c, notesURL+"/login")
-	if r.StatusCode != http.StatusOK || at.Host != "hub."+harness.Domain || at.Path != "/app-sign-in" {
+	return openAppAt(t, c, harness.Domain)
+}
+
+// openAppAt is openApp for a Hub whose Tunnel is at domain.
+func openAppAt(t *testing.T, c *harness.Client, domain string) string {
+	t.Helper()
+	r, at := follow(t, c, "https://notes."+domain+"/login")
+	if r.StatusCode != http.StatusOK || at.Host != "hub."+domain || at.Path != "/app-sign-in" {
 		t.Fatalf("opening the App's sign-in ended at %s with %s %s, want the Hub's sign-in page", at, r.Status, r.Body)
 	}
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "text/html") {
@@ -53,12 +59,18 @@ func openApp(t *testing.T, c *harness.Client) string {
 // App says is signed in.
 func continueToApp(t *testing.T, c *harness.Client, request string) appUser {
 	t.Helper()
+	return continueToAppAt(t, c, harness.Domain, request)
+}
+
+// continueToAppAt is continueToApp for a Hub whose Tunnel is at domain.
+func continueToAppAt(t *testing.T, c *harness.Client, domain, request string) appUser {
+	t.Helper()
 	r := c.Post("/api/v1/app-sign-in", map[string]string{"request": request})
 	wantStatus(t, "continuing to the App", r, http.StatusOK)
 	var next struct{ Redirect string }
 	r.JSON(t, &next)
 	r, at := follow(t, c, next.Redirect)
-	if r.StatusCode != http.StatusOK || at.Host != "notes."+harness.Domain || at.Path != "/me" {
+	if r.StatusCode != http.StatusOK || at.Host != "notes."+domain || at.Path != "/me" {
 		t.Fatalf("going back to the App ended at %s with %s %s", at, r.Status, r.Body)
 	}
 	var who appUser

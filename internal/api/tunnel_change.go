@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/arthursyberg/OllinOne/internal/router"
 	"github.com/arthursyberg/OllinOne/internal/tunnel"
@@ -20,6 +21,9 @@ import (
 //	DELETE /tunnel/change         (Admin) calls off the change under way
 //	POST   /tunnel/change/verify  (through the Tunnel, at the changed Hub's address)
 //	                              {"token": "..."}: verifies and saves the change
+//
+// Tunnel Repair makes the same kind of change from another door; see
+// tunnel_repair.go. There is only ever one at a time.
 func (s *server) routesTunnelChange(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+Prefix+"/tunnel/change", s.adminOnly(s.startTunnelChange))
 	mux.HandleFunc("GET "+Prefix+"/tunnel/change", s.adminOnly(s.getTunnelChange))
@@ -27,7 +31,8 @@ func (s *server) routesTunnelChange(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+Prefix+"/tunnel/change/verify", s.verifyTunnelChange)
 }
 
-// tunnelChangePath is the front end's page a change's link opens.
+// tunnelChangePath is the front end's page the link of a change made in
+// settings opens.
 const tunnelChangePath = "/tunnel-change"
 
 type tunnelChangeJSON struct {
@@ -38,6 +43,8 @@ type tunnelChangeJSON struct {
 	// Routes are the routes the changed Tunnel needs in the Cloudflare
 	// dashboard.
 	Routes []routeJSON `json:"routes"`
+	// Expires is when a verifying change is given up.
+	Expires *time.Time `json:"expiresAt,omitempty"`
 	// URL is the link a browser must follow; only in the answer that
 	// starts the change.
 	URL   string   `json:"url,omitempty"`
@@ -46,8 +53,19 @@ type tunnelChangeJSON struct {
 }
 
 func toTunnelChangeJSON(c tunnel.Change) tunnelChangeJSON {
-	return tunnelChangeJSON{State: c.State, Domain: c.Domain, TunnelID: c.TunnelID, HubURL: tunnel.HubURL(c.Domain),
+	out := tunnelChangeJSON{State: c.State, Domain: c.Domain, TunnelID: c.TunnelID, HubURL: tunnel.HubURL(c.Domain),
 		Routes: tunnelRoutes(c.Domain), Logs: c.Logs, Error: c.Error}
+	if c.State == tunnel.ChangeVerifying {
+		out.Expires = &c.Expires
+	}
+	return out
+}
+
+// withLink is c with the link that carries its one-time token to the front
+// end's page, at the Hub's address under the changed Tunnel.
+func (c tunnelChangeJSON) withLink(page, token string) tunnelChangeJSON {
+	c.URL = c.HubURL + page + "?token=" + token
+	return c
 }
 
 func (s *server) startTunnelChange(w http.ResponseWriter, r *http.Request) {
@@ -60,18 +78,16 @@ func (s *server) startTunnelChange(w http.ResponseWriter, r *http.Request) {
 	}
 	c, link, err := s.Tunnel.StartChange(r.Context(), in.Token, in.Domain)
 	if err != nil {
-		s.tunnelChangeError(w, r, err)
+		s.tunnelError(w, r, err)
 		return
 	}
-	out := toTunnelChangeJSON(c)
-	out.URL = tunnel.HubURL(c.Domain) + tunnelChangePath + "?token=" + link
-	writeJSON(w, http.StatusAccepted, out)
+	writeJSON(w, http.StatusAccepted, toTunnelChangeJSON(c).withLink(tunnelChangePath, link))
 }
 
 func (s *server) getTunnelChange(w http.ResponseWriter, r *http.Request) {
 	c, err := s.Tunnel.CurrentChange()
 	if err != nil {
-		s.tunnelChangeError(w, r, err)
+		s.tunnelError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toTunnelChangeJSON(c))
@@ -80,15 +96,18 @@ func (s *server) getTunnelChange(w http.ResponseWriter, r *http.Request) {
 func (s *server) cancelTunnelChange(w http.ResponseWriter, r *http.Request) {
 	c, err := s.Tunnel.CancelChange()
 	if err != nil {
-		s.tunnelChangeError(w, r, err)
+		s.tunnelError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toTunnelChangeJSON(c))
 }
 
+// verifyTunnelChange finishes a change, made in settings or in Tunnel
+// Repair, whose link a browser followed. The link's one-time token is what
+// allows it: a browser at a new domain has no session there yet.
 func (s *server) verifyTunnelChange(w http.ResponseWriter, r *http.Request) {
 	if s.door(r) != router.DoorTunnel {
-		writeError(w, http.StatusForbidden, "not_through_tunnel", "a change of the Tunnel is verified only through the Tunnel")
+		writeError(w, http.StatusForbidden, "not_through_tunnel", "this link only works at the Hub's address, through the Tunnel")
 		return
 	}
 	var in struct {
@@ -98,28 +117,16 @@ func (s *server) verifyTunnelChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, err := s.Tunnel.FinishChange(r.Context(), in.Token, r.Host)
-	if err != nil {
-		s.tunnelChangeError(w, r, err)
+	out := struct {
+		tunnelJSON
+		// Warning says what is left undone of a change that is saved.
+		Warning string `json:"warning,omitempty"`
+	}{tunnelJSON: toTunnelJSON(st)}
+	if errors.Is(err, tunnel.ErrNotAllMoved) {
+		out.Warning = err.Error()
+	} else if err != nil {
+		s.tunnelError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toTunnelJSON(st))
-}
-
-func (s *server) tunnelChangeError(w http.ResponseWriter, r *http.Request, err error) {
-	switch {
-	case errors.Is(err, tunnel.ErrNoChange):
-		writeError(w, http.StatusBadRequest, "no_change", err.Error())
-	case errors.Is(err, tunnel.ErrNotSetUp), errors.Is(err, tunnel.ErrChangeUnderWay):
-		writeError(w, http.StatusConflict, "change_not_possible", err.Error())
-	case errors.Is(err, tunnel.ErrNoChangeYet), errors.Is(err, tunnel.ErrNotUnderWay):
-		writeError(w, http.StatusNotFound, "no_tunnel_change", err.Error())
-	case errors.Is(err, tunnel.ErrBadChangeToken):
-		writeError(w, http.StatusGone, "change_token_invalid", err.Error())
-	case errors.Is(err, tunnel.ErrChangeConnecting):
-		writeError(w, http.StatusConflict, "change_connecting", err.Error())
-	case errors.Is(err, tunnel.ErrWrongAddress):
-		writeError(w, http.StatusForbidden, "wrong_address", err.Error())
-	default:
-		s.tunnelError(w, r, err)
-	}
+	writeJSON(w, http.StatusOK, out)
 }

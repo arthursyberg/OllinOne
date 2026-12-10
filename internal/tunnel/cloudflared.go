@@ -3,11 +3,11 @@ package tunnel
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +24,9 @@ const DefaultImage = "cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5
 // metricsPort is where cloudflared serves /ready, which answers 200 once
 // it has a connection to Cloudflare and 503 until then.
 const metricsPort = 2000
+
+// tokenEnv is how cloudflared is handed its token, in its environment.
+const tokenEnv = "TUNNEL_TOKEN="
 
 // DockerConnector runs cloudflared as a container next to the platform's,
 // on the platform's network, where it reaches Caddy and the Hub reaches
@@ -85,11 +88,10 @@ func (d *DockerConnector) Start(ctx context.Context, token string) error {
 			Cmd: []string{"tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:" + strconv.Itoa(metricsPort), "run"},
 			// In the environment rather than the command line, which shows
 			// in process lists. Only root on the Core can inspect it.
-			Env: []string{"TUNNEL_TOKEN=" + token},
+			Env: []string{tokenEnv + token},
 			// The instance label lets the platform's tooling find (and
 			// clean up) it; the Hub's clean-up of App containers leaves alone what has no App label.
-			Labels: map[string]string{"ollinone.instance": d.instance, "ollinone.platform": "cloudflared",
-				tokenLabel: tokenFingerprint(token)},
+			Labels: map[string]string{"ollinone.instance": d.instance, "ollinone.platform": "cloudflared"},
 		},
 		HostConfig: &container.HostConfig{
 			CapDrop:        []string{"ALL"},
@@ -109,20 +111,8 @@ func (d *DockerConnector) Start(ctx context.Context, token string) error {
 	return nil
 }
 
-// tokenLabel labels cloudflared with a fingerprint of its token, so the
-// Hub can tell a cloudflared run with another token (one a change was
-// checking when the Hub stopped) from the saved one's.
-const tokenLabel = "ollinone.tunnel-token"
-
-// tokenFingerprint is a SHA-256 of token: it tells tokens apart without
-// giving one away.
-func tokenFingerprint(token string) string {
-	return hex.EncodeToString(hash(token))
-}
-
 // Running implements Connector. A cloudflared of another image than the
-// Hub's (one a Hub before an update started), or run with another token,
-// does not count.
+// Hub's (one a Hub before an update started) does not count.
 func (d *DockerConnector) Running(ctx context.Context, token string) (bool, error) {
 	res, err := d.cli.ContainerInspect(ctx, d.name(), client.ContainerInspectOptions{})
 	if cerrdefs.IsNotFound(err) {
@@ -132,7 +122,7 @@ func (d *DockerConnector) Running(ctx context.Context, token string) (bool, erro
 		return false, fmt.Errorf("tunnel: docker: %w", err)
 	}
 	c := res.Container
-	if c.Config == nil || c.Config.Image != d.image || c.Config.Labels[tokenLabel] != tokenFingerprint(token) {
+	if c.Config == nil || c.Config.Image != d.image || !slices.Contains(c.Config.Env, tokenEnv+token) {
 		return false, nil
 	}
 	return c.State != nil && (c.State.Running || c.State.Restarting), nil

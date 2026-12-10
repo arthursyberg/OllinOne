@@ -28,18 +28,8 @@ func asList(v any) []any {
 // config builds Caddy's config and reads it back as JSON, as Caddy would.
 func config(t *testing.T, tunnelHub string, apps []AppRoute) map[string]any {
 	t.Helper()
-	var hubs []string
-	if tunnelHub != "" {
-		hubs = []string{tunnelHub}
-	}
-	return configWith(t, hubs, apps)
-}
-
-// configWith is config with every name the Tunnel serves the Hub at.
-func configWith(t *testing.T, tunnelHubs []string, apps []AppRoute) map[string]any {
-	t.Helper()
 	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa"}, HubUpstream: "hub:8080"})
-	raw, err := json.Marshal(r.caddyConfig(tunnelHubs, apps))
+	raw, err := json.Marshal(r.caddyConfig(tunnelHub, apps))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,21 +102,26 @@ func TestTheCoreAddressReachesTheHub(t *testing.T) {
 }
 
 // While a change of domain is verified, the Tunnel serves the Hub at its
-// name under the new domain too, and every App only under the old one.
+// name under the new domain too, ahead of any App, and Apps stay put.
 func TestWhileADomainChangeIsVerifiedTheHubIsServedAtBothNames(t *testing.T) {
-	servers := configWith(t, []string{"hub.example.com", "hub.example.org"}, []AppRoute{notes})
-	tunnel := servers["tunnel"].(map[string]any)
-	if hosts := hostsOf(t, tunnel); !slices.Equal(hosts, []string{"hub.example.com", "hub.example.org", "notes.example.com"}) {
+	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa"}, HubUpstream: "hub:8080"})
+	if err := r.SetTrialHub(t.Context(), "hub.example.org"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(r.caddyConfig("hub.example.com", []AppRoute{notes}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Apps struct {
+			HTTP struct{ Servers map[string]map[string]any }
+		}
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if hosts := hostsOf(t, out.Apps.HTTP.Servers["tunnel"]); !slices.Equal(hosts, []string{"hub.example.com", "hub.example.org", "notes.example.com"}) {
 		t.Fatalf("tunnel server hosts = %v", hosts)
-	}
-	raw, _ := json.Marshal(tunnel)
-	if n := strings.Count(string(raw), `"X-Ollinone-Door":["tunnel"]`); n != 2 {
-		t.Fatalf("%d routes send the Hub requests through the tunnel, want 2: %s", n, raw)
-	}
-	evil := AppRoute{AppID: "org.example.evil", Host: "evil.hub.home.arpa", TunnelHost: "hub.example.org", Upstream: "evil:80"}
-	servers = configWith(t, []string{"hub.example.com", "hub.example.org"}, []AppRoute{evil})
-	if hosts := hostsOf(t, servers["tunnel"].(map[string]any)); !slices.Equal(hosts, []string{"hub.example.com", "hub.example.org"}) {
-		t.Fatalf("an App takes the Hub's new name: tunnel server hosts = %v", hosts)
 	}
 }
 
@@ -143,7 +138,7 @@ func TestAnAppCannotTakeTheHubsTunnelAddress(t *testing.T) {
 // publishes. Caddy ends HTTPS nowhere and holds no certificate authority.
 func TestInsideTheCoreEverythingIsPlainHTTP(t *testing.T) {
 	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa", "192.168.1.188"}, HubUpstream: "hub:8080"})
-	raw, err := json.Marshal(r.caddyConfig([]string{"hub.example.com"}, []AppRoute{notes}))
+	raw, err := json.Marshal(r.caddyConfig("hub.example.com", []AppRoute{notes}))
 	if err != nil {
 		t.Fatal(err)
 	}

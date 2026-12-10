@@ -16,7 +16,9 @@ func (s *server) canRestoreHub() bool { return s.Backup != nil && s.Restart != n
 // and the destination the backups are at, as for setDestination}. Only a
 // fresh Hub, with no Admin yet, takes it. It answers 202 with the backup
 // it restores, then restarts the Hub, which restores it as it starts;
-// GET /setup tells how the restore goes.
+// GET /setup tells how the restore goes. The restored Hub keeps the Tunnel
+// setup just verified, token and domain, in place of the backup's, and
+// every App comes back at that domain's addresses.
 func (s *server) restoreHub(w http.ResponseWriter, r *http.Request) {
 	if !s.canRestoreHub() {
 		writeError(w, http.StatusNotFound, "not_found", "this Hub cannot restore a backup")
@@ -41,11 +43,16 @@ func (s *server) restoreHub(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "setup_completed", "this Hub is already set up; only a fresh Hub can be restored from a backup")
 		return
 	}
+	keep, err := s.Tunnel.Settings(r.Context())
+	if err != nil {
+		s.tunnelError(w, r, err)
+		return
+	}
 	secret := in.Password
 	if in.Kind == backup.KindS3 {
 		secret = in.SecretAccessKey
 	}
-	snap, err := s.Backup.StartHubRestore(r.Context(), in.DestinationSettings, secret, in.BackupKey, in.Backup)
+	snap, err := s.Backup.StartHubRestore(r.Context(), in.DestinationSettings, secret, in.BackupKey, in.Backup, keep)
 	var bad *backup.InvalidDestinationError
 	var unreachable *backup.DestinationTestError
 	switch {

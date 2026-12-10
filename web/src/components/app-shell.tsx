@@ -100,7 +100,7 @@ function UserMenu() {
           {user.role === "admin" && " (Admin)"}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => navigate("/legacy/security")}>
+        <DropdownMenuItem onSelect={() => navigate("/security")}>
           <ShieldCheck aria-hidden="true" />
           Password and sign-in
         </DropdownMenuItem>

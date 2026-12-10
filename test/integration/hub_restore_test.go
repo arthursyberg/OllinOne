@@ -173,3 +173,113 @@ func TestAWholeHubIsRestoredOntoAFreshCore(t *testing.T) {
 		t.Fatalf("restoring a Hub that is set up: %s %s", r.Status, r.Body)
 	}
 }
+
+// The domain and tunnel a Hub Restore lands on, other than those of the
+// Hub that was backed up.
+const (
+	newDomain   = "ollinone-it-new.example.com"
+	newTunnelID = "0b9d3c2e-1f4a-4e8b-9c7d-5a6b7c8d9e0f"
+)
+
+// restoreOntoNewDomain starts a fresh Hub with opts, set up on newDomain
+// and the tunnel newTunnelID, restores the backup in the folder drive onto
+// it with backupKey and waits until the restore ended well.
+func restoreOntoNewDomain(t *testing.T, opts []harness.Option, backupKey, drive string) *harness.Hub {
+	t.Helper()
+	fresh := harness.Start(t, append(opts, harness.WithDomain(newDomain),
+		harness.WithTunnelToken(harness.TunnelTokenFor(newTunnelID, "n3w")))...)
+	r := fresh.SetupClient(t).WithTimeout(3*time.Minute).Post("/api/v1/setup/restore",
+		map[string]string{"backupKey": backupKey, "kind": "folder", "path": drive})
+	wantStatus(t, "restoring the Hub", r, http.StatusAccepted)
+	if st := waitRestored(t, fresh); st.Open || st.Restore.State != "restored" || len(st.Restore.Problems) != 0 {
+		t.Fatalf("after the restore, setup = %+v %+v", st, st.Restore)
+	}
+	return fresh
+}
+
+func TestAHubRestoreKeepsTheTunnelPastedDuringSetup(t *testing.T) {
+	t.Parallel()
+	folders := t.TempDir()
+	drive := filepath.Join(folders, "drive")
+	if err := os.Mkdir(drive, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	opts := []harness.Option{harness.WithEnv("OLLINONE_BACKUP_HOST_FOLDERS", folders)}
+
+	old := harness.Start(t, opts...)
+	t.Cleanup(func() { onHost(t, old.Project(), folders, "rm -rf /dest/*") })
+	ana := setUpAdminWithSecondFactor(t, old, "ana")
+	wantStatus(t, "adding the drive", setDestination(ana.client, "external", map[string]string{"kind": "folder", "path": drive}), http.StatusNoContent)
+	takeBackup(t, ana.client)
+
+	// The fresh Core is set up on another tunnel and domain first.
+	fresh := restoreOntoNewDomain(t, opts, ana.backupKey, drive)
+
+	// ana signs in at the new domain, where the Hub runs on the tunnel
+	// pasted during setup, not the backup's.
+	admin := fresh.Client(t)
+	r := signIn(admin, map[string]string{"username": "ana", "password": ana.password, "code": ana.auth.code()})
+	wantStatus(t, "signing in at the new domain", r, http.StatusOK)
+	want := tunnelStatus{Domain: newDomain, TunnelID: newTunnelID, Connected: true, HubURL: "https://hub." + newDomain, Origin: "http://caddy:8081"}
+	if got := getTunnel(t, admin); got != want {
+		t.Fatalf("after the restore the Tunnel is %+v, want %+v", got, want)
+	}
+	var discovery struct{ Issuer string }
+	r = admin.Get("/oidc/.well-known/openid-configuration")
+	wantStatus(t, "discovery", r, http.StatusOK)
+	r.JSON(t, &discovery)
+	if discovery.Issuer != "https://hub."+newDomain+"/oidc" {
+		t.Fatalf("the issuer after the restore is %q", discovery.Issuer)
+	}
+
+	// The backup's domain leads nowhere on this Hub.
+	if r := admin.DoURL(http.MethodGet, "https://hub."+harness.Domain+"/api/v1/setup", nil); r.StatusCode == http.StatusOK {
+		t.Fatalf("the restored Hub still answers at the backup's domain: %s %s", r.Status, r.Body)
+	}
+}
+
+func TestAHubRestoredOntoANewDomainBringsItsAppsBackThere(t *testing.T) {
+	t.Parallel()
+	folders := t.TempDir()
+	drive := filepath.Join(folders, "drive")
+	if err := os.Mkdir(drive, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	source := harness.FixtureSource(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK})
+	opts := []harness.Option{harness.WithOfficialSource(source), harness.WithEnv("OLLINONE_BACKUP_HOST_FOLDERS", folders)}
+
+	old := harness.Start(t, opts...)
+	t.Cleanup(func() { onHost(t, old.Project(), folders, "rm -rf /dest/*") })
+	ana := setUpAdminWithSecondFactor(t, old, "ana")
+	installNotes(t, ana.client, notesID)
+	writeNotesData(t, ana.client, notesURL)
+	before := readNotesData(t, ana.client, notesURL)
+	anaInApp := continueToApp(t, ana.client, openApp(t, ana.client))
+	invite(t, old, ana.client, "bo", "bo's long password")
+	wantStatus(t, "adding the drive", setDestination(ana.client, "external", map[string]string{"kind": "folder", "path": drive}), http.StatusNoContent)
+	takeBackup(t, ana.client)
+
+	fresh := restoreOntoNewDomain(t, opts, ana.backupKey, drive)
+
+	// The App answers at the new domain, with its data, and signs Users in
+	// there as the same people.
+	admin := fresh.Client(t)
+	wantStatus(t, "ana signing in", signIn(admin, map[string]string{"username": "ana", "password": ana.password, "code": ana.auth.code()}), http.StatusOK)
+	wantAppState(t, admin, notesID, "running", "healthy")
+	appURL := "https://notes." + newDomain
+	if after := readNotesData(t, admin, appURL); !sameData(after, before) {
+		t.Fatalf("at the new domain the App finds %+v, want %+v", after, before)
+	}
+	if got := continueToAppAt(t, admin, newDomain, openAppAt(t, admin, newDomain)); got.Subject != anaInApp.Subject {
+		t.Fatalf("ana arrives at the App as %+v, want %+v", got, anaInApp)
+	}
+	bo := fresh.Client(t)
+	wantStatus(t, "bo signing in", signIn(bo, map[string]string{"username": "bo", "password": "bo's long password"}), http.StatusOK)
+	if got := continueToAppAt(t, bo, newDomain, openAppAt(t, bo, newDomain)); got.Username != "bo" {
+		t.Fatalf("bo arrives at the App as %+v", got)
+	}
+	// Nothing is left at the backup's domain.
+	if r := admin.DoURL(http.MethodGet, notesURL+"/notes", nil); r.StatusCode == http.StatusOK {
+		t.Fatalf("the App still answers at the backup's domain: %s %s", r.Status, r.Body)
+	}
+}

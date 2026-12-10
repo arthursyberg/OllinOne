@@ -105,6 +105,7 @@ func New(d Deps) http.Handler {
 	s.routesUninstall(mux)
 	s.routesTunnel(mux)
 	s.routesTunnelChange(mux)
+	s.routesTunnelRepair(mux)
 	s.routesBackups(mux)
 	s.routesUserDeletion(mux)
 	s.routesSSHKey(mux)

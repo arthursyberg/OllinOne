@@ -104,8 +104,10 @@ func TestFrontEndIsServedByTheHub(t *testing.T) {
 	hub := harness.Start(t)
 	c := hub.Client(t)
 	// Every screen's address opens the front end, which routes on the
-	// client: the launcher, sign-in, the settings area and the legacy route.
-	for _, path := range []string{"/", "/sign-in", "/settings", "/settings/users", "/legacy/security"} {
+	// client: the launcher, sign-in, the settings area, the people screens
+	// and the legacy route.
+	for _, path := range []string{"/", "/sign-in", "/settings", "/settings/users", "/settings/restrictions",
+		"/security", "/pairing/notes", "/join", "/reset-password", "/recovery-kit"} {
 		r := c.Get(path)
 		if r.StatusCode != http.StatusOK || !strings.HasPrefix(r.Header.Get("Content-Type"), "text/html") {
 			t.Fatalf("GET %s: %s %s", path, r.Status, r.Header.Get("Content-Type"))

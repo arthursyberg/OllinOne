@@ -28,6 +28,9 @@ export function TunnelChangePage() {
   );
 }
 
+// How long to keep asking a Hub that does not answer.
+const patience = 60_000;
+
 type Finish =
   | { state: "checking" }
   | { state: "done"; hubUrl: string; warning?: string }
@@ -47,14 +50,17 @@ export function FinishTunnelChange(props: {
   const [finish, setFinish] = React.useState<Finish>({ state: "checking" });
   const run = React.useCallback(async () => {
     setFinish({ state: "checking" });
+    const giveUp = Date.now() + patience;
     for (;;) {
       try {
         const t = await api.verifyTunnelChange(token);
         return setFinish({ state: "done", hubUrl: t.hubUrl ?? "/", warning: t.warning });
       } catch (err) {
-        if (!(err instanceof ApiError)) return setFinish({ state: "unanswered", message: errorText(err) });
-        if (err.code !== "change_connecting") return setFinish({ state: "failed", message: errorText(err) });
-        // The new tunnel is still connecting: ask again in a moment.
+        const answered = err instanceof ApiError && err.fromHub;
+        if (answered && err.code !== "change_connecting") return setFinish({ state: "failed", message: errorText(err) });
+        if (!answered && Date.now() > giveUp) return setFinish({ state: "unanswered", message: errorText(err) });
+        // The new tunnel is still connecting, and cuts the Hub off while it
+        // does: ask again in a moment.
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     }
@@ -70,8 +76,8 @@ export function FinishTunnelChange(props: {
   switch (finish.state) {
     case "checking":
       return (
-        <FlowScreen icon={icon} kicker={kicker} title="You reached your Hub" lede="The routes work. The Hub is saving the change.">
-          <Working>Saving. If the Hub moves to a new domain, this can take a minute: keep this page open.</Working>
+        <FlowScreen icon={icon} kicker={kicker} title="Finishing the change" lede="Your browser reached the Hub, which saves the change once its new tunnel is connected.">
+          <Working>Checking and saving. If the Hub moves to a new domain, this can take a minute: keep this page open.</Working>
         </FlowScreen>
       );
     case "done":
@@ -85,7 +91,8 @@ export function FinishTunnelChange(props: {
       );
     case "unanswered":
       return (
-        <FlowScreen icon={icon} kicker={kicker} title="No answer yet" lede={finish.message}>
+        <FlowScreen icon={icon} kicker={kicker} title="No answer yet" lede="The Hub stopped answering. Wait a moment, then try again.">
+          <Alert variant="destructive">{finish.message}</Alert>
           <Button size="lg" className="mt-auto w-full" onClick={() => void run()}>
             Try again
           </Button>

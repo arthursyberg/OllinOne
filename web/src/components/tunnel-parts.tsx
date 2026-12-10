@@ -5,6 +5,7 @@ import { CopyButton } from "@/components/copy-button";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Working } from "@/components/working";
@@ -37,6 +38,27 @@ export function TunnelTokenField({ label = "Install command or tunnel token", ..
         Do not run the command anywhere: the Hub runs the connector itself. It holds your tunnel's token, so keep it to
         yourself.
       </p>
+    </div>
+  );
+}
+
+/** DomainField takes the domain the Admin added to Cloudflare. */
+export function DomainField({ label, ...props }: { label: string } & React.ComponentProps<"input">) {
+  const id = React.useId();
+  return (
+    <div className="flex flex-col gap-2">
+      <Label htmlFor={id} className="leading-snug">
+        {label}
+      </Label>
+      <Input
+        id={id}
+        name="domain"
+        inputMode="url"
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        {...props}
+      />
     </div>
   );
 }
@@ -77,8 +99,8 @@ function GuideLink({ href, children }: { href: string; children: React.ReactNode
   );
 }
 
-/** CloudflareNotice says plainly what the Tunnel costs. */
-export function CloudflareNotice() {
+/** CloudflareCosts says plainly what the Tunnel costs. */
+export function CloudflareCosts() {
   return (
     <p className="rounded-2xl bg-secondary px-4 py-3 text-[15px] leading-snug">
       <strong>Cloudflare can see your traffic, and the Hub needs the internet.</strong> Every visit to the Hub, at home
@@ -148,6 +170,30 @@ function RoutePart({ name, value }: { name: string; value: string }) {
 const patience = 15_000;
 
 /**
+ * openLink opens the link that link() asks the Hub for in a tab of its own,
+ * or here where the browser allows no new tab; it says which. Call it from
+ * a click.
+ */
+export async function openLink(link: () => Promise<string>): Promise<"tab" | "here"> {
+  // Opened by the click itself, before the link is here: browsers block a
+  // tab opened later.
+  const tab = window.open("", "_blank");
+  try {
+    const url = await link();
+    if (!tab) {
+      location.assign(url);
+      return "here";
+    }
+    tab.location.replace(url);
+    tab.opener = null;
+    return "tab";
+  } catch (err) {
+    tab?.close();
+    throw err;
+  }
+}
+
+/**
  * ContinueAtHub opens the one-time link that proves the routes work, in a
  * tab of its own so this page stays for another try. The page around it
  * watches for the Hub to say a browser arrived, and then replaces it; until
@@ -162,19 +208,7 @@ export function ContinueAtHub({ hubUrl, link }: { hubUrl: string; link: () => Pr
   }, [state]);
 
   const open = useAction(async () => {
-    // Opened by the click itself, before the link is here: browsers block a
-    // tab opened later.
-    const tab = window.open("", "_blank");
-    try {
-      const url = await link();
-      if (!tab) return location.assign(url);
-      tab.location.replace(url);
-      tab.opener = null;
-      setState("waiting");
-    } catch (err) {
-      tab?.close();
-      throw err;
-    }
+    if ((await openLink(link)) === "tab") setState("waiting");
   });
   const host = new URL(hubUrl).host;
 

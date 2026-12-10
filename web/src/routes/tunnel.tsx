@@ -5,15 +5,14 @@ import { api, ApiError, type Tunnel, type TunnelChange } from "@/api";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CopyButton } from "@/components/copy-button";
 import { LoadedView, SectionPage, StatusDot, SubHeading } from "@/components/section-page";
-import { CloudflareNotice, ConnectorLogs, ContinueAtHub, RouteList, TokenGuide, TunnelTokenField } from "@/components/tunnel-parts";
+import { CloudflareCosts, ConnectorLogs, ContinueAtHub, DomainField, RouteList, TokenGuide, TunnelTokenField } from "@/components/tunnel-parts";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Working } from "@/components/working";
 import { countdown } from "@/lib/people";
 import { changeEffects, changeUnderWay, missedAnswer, routesFor, tidyDomain } from "@/lib/tunnel-change";
+import { cn } from "@/lib/utils";
 import { useAction } from "@/lib/use-action";
 import { useLoad } from "@/lib/use-load";
 import { useNow } from "@/lib/use-now";
@@ -51,7 +50,8 @@ function TunnelBody({ tunnel, last, reload }: { tunnel: Tunnel; last: TunnelChan
   // How the last change ended. One made before this page opened is worth
   // telling only if it was not saved, or not wholly.
   const [ended, setEnded] = React.useState<TunnelChange | "dropped" | null>(
-    last && !changeUnderWay(last) && (last.state === "failed" || last.state === "expired" || last.error) ? last : null,
+    last && !changeUnderWay(last) && (last.state === "failed" || last.state === "expired" || (last.state === "done" && last.error))
+      ? last : null,
   );
   // The state of the old tunnel says nothing while a change is checked.
   if (watched)
@@ -113,14 +113,16 @@ function TunnelStatus({ tunnel }: { tunnel: Tunnel }) {
 
 function Fact({ name, value, mono = false, copy = false }: { name: string; value: string; mono?: boolean; copy?: boolean }) {
   return (
-    <div className="flex items-center gap-3">
-      <div className="min-w-0 flex-1">
-        <dt className="text-sm text-muted-foreground">{name}</dt>
-        <dd className={mono ? "font-mono text-sm font-semibold [overflow-wrap:anywhere]" : "font-semibold [overflow-wrap:anywhere]"}>
-          {value || "Unknown"}
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3">
+      <dt className="text-sm text-muted-foreground">{name}</dt>
+      <dd className={cn("col-start-1 font-semibold [overflow-wrap:anywhere]", mono && "font-mono text-sm")}>
+        {value || "Unknown"}
+      </dd>
+      {copy && value && (
+        <dd className="col-start-2 row-span-2 row-start-1">
+          <CopyButton text={value} what={name} variant="secondary" size="sm" />
         </dd>
-      </div>
-      {copy && value && <CopyButton text={value} what={name} variant="secondary" size="sm" />}
+      )}
     </div>
   );
 }
@@ -132,7 +134,7 @@ function ChangeForm({ tunnel, onStarted }: { tunnel: Tunnel; onStarted: (change:
   const [confirming, setConfirming] = React.useState(false);
   const current = tunnel.domain ?? "";
   const effects = changeEffects({ token, domain }, current);
-  const nothing = !effects.unreachable && !effects.movesDomain;
+  const nothing = !effects.newToken && !effects.movesDomain;
   const next = tidyDomain(domain) || current;
   return (
     <section aria-labelledby="change-tunnel" className="flex flex-col gap-4">
@@ -157,24 +159,22 @@ function ChangeForm({ tunnel, onStarted }: { tunnel: Tunnel; onStarted: (change:
           onChange={(e) => setToken(e.target.value)}
         />
         <TokenGuide />
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="domain" className="leading-snug">
-            New domain (leave empty to keep {current})
-          </Label>
-          <Input
-            id="domain"
-            name="domain"
-            inputMode="url"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={domain}
-            onChange={(e) => setDomain(e.target.value)}
-          />
-        </div>
+        <DomainField
+          label={`New domain (leave empty to keep ${current})`}
+          value={domain}
+          onChange={(e) => setDomain(e.target.value)}
+        />
         {!nothing && (
           <div className="flex flex-col gap-3">
-            <p className="text-[15px] font-semibold">Add these routes {effects.unreachable ? "to the new tunnel " : ""}first</p>
+            {effects.movesDomain ? (
+              <p className="text-[15px] font-semibold">Add these routes {effects.newToken ? "to the new tunnel " : ""}first</p>
+            ) : (
+              <p className="text-[15px] leading-relaxed">
+                <strong>The routes the tunnel needs.</strong> A new token for the same tunnel keeps them. For another tunnel,
+                start the change here first, then move them to it: a name leads to one tunnel at a time, so moving them earlier
+                cuts the Hub off.
+              </p>
+            )}
             <RouteList routes={routesFor(next, tunnel.origin)} />
           </div>
         )}
@@ -184,7 +184,7 @@ function ChangeForm({ tunnel, onStarted }: { tunnel: Tunnel; onStarted: (change:
           </Button>
         </div>
       </form>
-      <CloudflareNotice />
+      <CloudflareCosts />
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
@@ -193,10 +193,10 @@ function ChangeForm({ tunnel, onStarted }: { tunnel: Tunnel; onStarted: (change:
         pendingLabel="Starting…"
         confirm={async () => onStarted(await api.startTunnelChange(token, domain))}
       >
-        {effects.unreachable && (
+        {effects.newToken && (
           <p>
-            <strong className="text-foreground">Nobody can reach the Hub while the new tunnel is checked.</strong> With its
-            routes in place that is under a minute. If they are missing it lasts up to about 10 minutes, then the Hub goes back
+            <strong className="text-foreground">Nobody can reach the Hub while the new tunnel is checked.</strong> Once its
+            routes are in place that is about a minute. If they are missing it lasts up to about 10 minutes, then the Hub goes back
             to the old tunnel.
           </p>
         )}
@@ -287,14 +287,26 @@ function ChangeUnderWay({
       <SubHeading id="changing">
         {change.domain === tunnel.domain ? "Changing the tunnel" : `Moving to ${change.domain}`}
       </SubHeading>
-      <Working>
-        {progress[change.state]}
-        {change.state === "verifying" && change.expiresAt && ` ${countdown(change.expiresAt, now)} left.`}
-      </Working>
+      <Working>{progress[change.state]}</Working>
+      {change.state === "verifying" && change.expiresAt && silence === "" && (
+        <p className="text-[15px] text-muted-foreground">
+          {countdown(change.expiresAt, now)} left, then everything goes back as it was.
+        </p>
+      )}
       {silence === "unreachable" && (
         <Alert>
           The Hub does not answer here right now, which is expected while a new tunnel is checked. If nothing reaches it
           through the new tunnel in about 10 minutes, it goes back to the old one by itself.
+          {change.domain !== tunnel.domain && (
+            <>
+              {" "}
+              If the other tab says the Tunnel is changed, go on at{" "}
+              <a href={change.hubUrl} className="font-semibold text-link underline underline-offset-4">
+                {host}
+              </a>
+              : this address no longer works.
+            </>
+          )}
         </Alert>
       )}
       {open && (
@@ -329,7 +341,8 @@ function ChangeEnded({ outcome }: { outcome: TunnelChange | "dropped" }) {
         </Alert>
       );
     case "cancelled":
-      return <Alert>The change was called off. Everything is as it was.</Alert>;
+      // The error says it was called off, and what could not be put back.
+      return <Alert>Nothing was saved: {outcome.error ?? "the change was called off"}.</Alert>;
     default:
       return (
         <div className="flex flex-col gap-3">

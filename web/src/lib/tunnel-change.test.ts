@@ -6,13 +6,13 @@ import { test } from "node:test";
 import { changeEffects, changeUnderWay, missedAnswer, routesFor } from "./tunnel-change.ts";
 
 test("a new token cuts the Hub off while it is checked, and restarts nothing", () => {
-  const { unreachable, movesDomain } = changeEffects({ token: "eyJ", domain: " " }, "example.com");
-  assert.equal(unreachable, true);
+  const { newToken, movesDomain } = changeEffects({ token: "eyJ", domain: " " }, "example.com");
+  assert.equal(newToken, true);
   assert.equal(movesDomain, false);
 });
 
 test("a new domain moves the Hub; the one it has, however it is typed, does not", () => {
-  assert.deepEqual(changeEffects({ token: "", domain: "new.example.org" }, "example.com"), { unreachable: false, movesDomain: true });
+  assert.deepEqual(changeEffects({ token: "", domain: "new.example.org" }, "example.com"), { newToken: false, movesDomain: true });
   for (const typed of ["example.com", " https://Example.com/ ", "http://example.com.", "EXAMPLE.COM"])
     assert.equal(changeEffects({ token: "eyJ", domain: typed }, "example.com").movesDomain, false, typed);
 });

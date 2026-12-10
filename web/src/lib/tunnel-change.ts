@@ -24,7 +24,7 @@ export function changeEffects(asked: { token: string; domain: string }, current:
   const domain = tidyDomain(asked.domain);
   return {
     /** Nobody reaches the Hub while a new token is checked. */
-    unreachable: asked.token.trim() !== "",
+    newToken: asked.token.trim() !== "",
     /** Every App restarts, every User signs in again and phones pair again. */
     movesDomain: domain !== "" && domain !== current,
   };

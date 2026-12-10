@@ -11,10 +11,12 @@ import { RecoveryKitSheet } from "@/components/recovery-kit-sheet";
 import { RepairKeyField } from "@/components/repair-key-field";
 import { Select } from "@/components/section-page";
 import {
-  CloudflareNotice,
+  CloudflareCosts,
   ConnectorLogs,
   connectorLogs,
   ContinueAtHub,
+  DomainField,
+  openLink,
   RouteList,
   TokenGuide,
   TunnelTokenField,
@@ -78,7 +80,7 @@ export function SetupPage() {
       try {
         setAnswer({ state: "loaded", status: await api.claimSetup(token) });
       } catch (err) {
-        if (!(err instanceof ApiError))
+        if (!(err instanceof ApiError && err.fromHub))
           return setAnswer({
             state: "failed",
             title: "Your Hub did not answer",
@@ -133,7 +135,8 @@ export function SetupPage() {
 
   const { status } = answer;
   const next = (status: SetupStatus) => setAnswer({ state: "loaded", status });
-  switch (setupScreen(status, session.state === "signed-in")) {
+  const screen = setupScreen(status, session.state === "signed-in");
+  switch (screen) {
     case "not-home":
       return (
         <FlowScreen
@@ -146,25 +149,9 @@ export function SetupPage() {
     case "token":
     case "domain":
     case "routes":
-      return <TunnelSteps status={status} next={next} />;
+      return <TunnelSteps furthest={screen} status={status} next={next} />;
     case "reachable":
-      return (
-        <FlowScreen
-          icon={CheckCircle2}
-          {...stepOf("Routes")}
-          title="Your Hub is reachable"
-          lede={
-            <>
-              The routes work. Setup goes on at <strong className="text-foreground [overflow-wrap:anywhere]">{status.hubUrl}</strong>,
-              in the tab that opened there. If you closed it, open it again.
-            </>
-          }
-        >
-          <div className="mt-auto">
-            <ContinueAtHub hubUrl={status.hubUrl ?? ""} link={setupLink} />
-          </div>
-        </FlowScreen>
-      );
+      return <ReachableStep status={status} />;
     case "unclaimed":
       return (
         <FlowScreen
@@ -193,20 +180,52 @@ async function setupLink(): Promise<string> {
   return (await api.setupLink()).url;
 }
 
+/** ReachableStep is where setup ends at the Core's own address: the rest is at the Hub's. */
+function ReachableStep({ status }: { status: SetupStatus }) {
+  const open = useAction(async () => void (await openLink(setupLink)));
+  return (
+    <FlowScreen
+      icon={CheckCircle2}
+      {...stepOf("Routes")}
+      title="Your Hub is reachable"
+      lede={
+        <>
+          The routes work. Setup goes on at <strong className="text-foreground [overflow-wrap:anywhere]">{status.hubUrl}</strong>, in
+          the tab that opened there. If you closed it, open it again.
+        </>
+      }
+    >
+      <div className="mt-auto flex flex-col gap-2">
+        {open.error && <Alert variant="destructive">{open.error}</Alert>}
+        <Button variant="secondary" size="lg" className="w-full" disabled={open.pending} onClick={() => void open.run()}>
+          Open it again
+        </Button>
+      </div>
+    </FlowScreen>
+  );
+}
+
 type TunnelStep = "token" | "domain" | "routes";
 
 /** TunnelSteps are the steps at the Core's own address; until the Tunnel is verified, the Admin may go back. */
-function TunnelSteps({ status, next }: { status: SetupStatus; next: (status: SetupStatus) => void }) {
+function TunnelSteps({
+  furthest,
+  status,
+  next,
+}: {
+  furthest: TunnelStep;
+  status: SetupStatus;
+  next: (status: SetupStatus) => void;
+}) {
   // The step gone back to, if any: the Hub knows only the furthest.
   const [back, setBack] = React.useState<TunnelStep | null>(null);
   const saved = (status: SetupStatus) => {
     setBack(null);
     next(status);
   };
-  const at: TunnelStep = back ?? (status.step === "tunnel" ? "token" : status.step === "domain" ? "domain" : "routes");
-  switch (at) {
+  switch (back ?? furthest) {
     case "token":
-      return <TokenStep replacing={status.step !== "tunnel"} onSaved={saved} onKeep={() => setBack(null)} />;
+      return <TokenStep replacing={furthest !== "token"} onSaved={saved} onKeep={() => setBack(null)} />;
     case "domain":
       return <DomainStep status={status} onSaved={saved} onBack={() => setBack("token")} />;
     case "routes":
@@ -250,7 +269,7 @@ function TokenStep({
       >
         <TunnelTokenField required readOnly={connect.pending} />
         <TokenGuide />
-        <CloudflareNotice />
+        <CloudflareCosts />
         {connect.pending && <Working>Starting the Tunnel and waiting for Cloudflare. This can take half a minute.</Working>}
         <ConnectorLogs lines={logs} />
         <FormFooter error={connect.error} pending={connect.pending} label="Connect" pendingLabel="Connecting…">
@@ -282,8 +301,8 @@ function DomainStep({
       icon={Globe}
       {...stepOf("Your domain")}
       title="What is your domain?"
-      lede="Type the domain you added to Cloudflare. Your Hub and every App get a name under it."
-      onBack={onBack}
+      lede={`${status.connected ? "Your Tunnel is connected to Cloudflare. " : ""}Now type the domain you added there: your Hub and every App get a name under it.`}
+      onBack={save.pending ? undefined : onBack}
     >
       <form
         className="flex flex-1 flex-col gap-4"
@@ -292,22 +311,14 @@ function DomainStep({
           void save.run();
         }}
       >
-        <div className="flex flex-col gap-3">
-          <Label htmlFor="domain">Domain</Label>
-          <Input
-            id="domain"
-            name="domain"
-            inputMode="url"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            placeholder="example.com"
-            required
-            autoFocus
-            value={domain}
-            onChange={(e) => setDomain(e.target.value)}
-          />
-        </div>
+        <DomainField
+          label="Domain"
+          placeholder="example.com"
+          required
+          autoFocus
+          value={domain}
+          onChange={(e) => setDomain(e.target.value)}
+        />
         <ul aria-label="Names under your domain" className="flex flex-wrap gap-2">
           {["hub", "notes", "photos"].map((name) => (
             <li key={name} className="max-w-full rounded-full bg-secondary px-3.5 py-2 text-sm [overflow-wrap:anywhere]">
@@ -455,7 +466,7 @@ function RestoreStep({
           so every App moves to {status.domain ?? "this domain"}, even if the backup had another.
         </>
       }
-      onBack={onBack}
+      onBack={restore.pending ? undefined : onBack}
     >
       <RestoreFailed status={status} />
       <form
@@ -572,8 +583,8 @@ function RepairKeyStep({ onDone }: { onDone: () => void }) {
     <FlowScreen
       icon={KeyRound}
       {...stepOf("Repairs")}
-      title="Add a key for repairs?"
-      lede="With an SSH key you can log in to the machine from your home network if something ever breaks. Without one, nobody can. You can add, change or remove it later in settings."
+      title="Add a Repair Key?"
+      lede="The Repair Key lets you log in to the machine over SSH, from your home network, if something ever breaks. Without one, nobody can. You can add, change or remove it later in settings."
     >
       <form
         className="flex flex-1 flex-col"

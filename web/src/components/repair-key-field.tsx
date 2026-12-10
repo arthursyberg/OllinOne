@@ -4,7 +4,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
 /** RepairKeyField takes the SSH public key that becomes the Repair Key. */
-export function RepairKeyField({ label = "SSH public key", autoFocus = false }: { label?: string; autoFocus?: boolean }) {
+export function RepairKeyField({ label = "SSH public key" }: { label?: string }) {
   const id = React.useId();
   return (
     <div className="flex flex-col gap-2">
@@ -14,7 +14,6 @@ export function RepairKeyField({ label = "SSH public key", autoFocus = false }: 
         name="key"
         rows={4}
         required
-        autoFocus={autoFocus}
         autoComplete="off"
         autoCapitalize="none"
         spellCheck={false}

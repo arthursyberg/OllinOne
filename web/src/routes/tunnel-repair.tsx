@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router";
 import { api, ApiError, type TunnelChange, type TunnelRepairStatus } from "@/api";
 import { FlowScreen, Loading } from "@/components/flow-screen";
 import { FormFooter } from "@/components/form-footer";
-import { ConnectorLogs, connectorLogs, ContinueAtHub, RouteList, TokenGuide, TunnelTokenField } from "@/components/tunnel-parts";
+import { ConnectorLogs, connectorLogs, ContinueAtHub, DomainField, RouteList, TokenGuide, TunnelTokenField } from "@/components/tunnel-parts";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -94,8 +94,8 @@ function StartRepair() {
     }
   });
 
-  if (first.state === "loading") return <Loading />;
-  if (first.state === "failed")
+  const status = latest ?? (first.state === "loaded" ? first.data : null);
+  if (!status && first.state === "failed")
     return (
       <FlowScreen icon={Wrench} kicker="Tunnel Repair" title="Not available here">
         <Alert variant="destructive">{first.message}</Alert>
@@ -104,7 +104,8 @@ function StartRepair() {
         </Button>
       </FlowScreen>
     );
-  const { open, domain, hubUrl, change: waiting } = latest ?? first.data;
+  if (!status) return <Loading />;
+  const { open, domain, hubUrl, change: waiting } = status;
 
   if (!open) {
     return (
@@ -193,11 +194,8 @@ function StartRepair() {
         </div>
         <TunnelTokenField label="New install command or tunnel token" required />
         <TokenGuide />
-        <div className="flex flex-col gap-3">
-          <Label htmlFor="domain" className="leading-snug">
-            New domain (leave empty to keep {domain ?? "the current one"})
-          </Label>
-          <Input id="domain" name="domain" inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} />
+        <div className="flex flex-col gap-2">
+          <DomainField label={`New domain (leave empty to keep ${domain ?? "the current one"})`} />
           <p className="text-sm text-muted-foreground">
             On a new domain every App restarts, every User signs in again and phones must be paired again.
           </p>

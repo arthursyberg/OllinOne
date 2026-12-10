@@ -398,6 +398,11 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+
+  /** Whether the Hub itself said so, not Cloudflare or a server in between. */
+  get fromHub(): boolean {
+    return this.code !== "unknown";
+  }
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -411,7 +416,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = data?.error ?? {};
-    throw new ApiError(res.status, err.code ?? "unknown", err.message ?? res.statusText, data);
+    throw new ApiError(res.status, err.code ?? "unknown", err.message || `The Hub did not answer (error ${res.status}).`, data);
   }
   return data as T;
 }

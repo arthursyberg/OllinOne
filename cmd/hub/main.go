@@ -129,11 +129,13 @@ func run(log *slog.Logger) error {
 	}
 
 	// The Tunnel tells the Hub's issuer and every App its domain when
-	// first-run setup sets it; both are made below, with the domain saved.
+	// first-run setup sets it or an Admin changes it; both are made below,
+	// with the domain saved.
 	var (
 		oidc *oidcprovider.Provider
 		apps *lifecycle.Lifecycle
 	)
+	users := identity.New(db)
 	connector, err := tunnel.NewDockerConnector(cfg.Instance, cfg.CloudflaredImage, cfg.PlatformNetwork)
 	if err != nil {
 		return err
@@ -143,18 +145,26 @@ func run(log *slog.Logger) error {
 		DB: db, Box: box, Connector: connector, CheckTimeout: cfg.TunnelCheckTimeout,
 		SetupTokenLifetime: cfg.SetupTokenLifetime, Log: log,
 		Apply: func(ctx context.Context, domain string) error {
+			moved := oidc.HubURL() != hubURL(cfg.HubName, domain)
 			if err := oidc.SetHubURL(hubURL(cfg.HubName, domain)); err != nil {
 				return err
 			}
-			return apps.SetTunnelDomain(ctx, domain)
+			// Sessions and tokens of the old address stop working: every
+			// User signs in again at the new one. The Apps move even if
+			// that fails.
+			var err error
+			if moved {
+				err = errors.Join(users.EndAllSessions(ctx), oidc.RevokeAll(ctx))
+			}
+			return errors.Join(err, apps.SetTunnelDomain(ctx, domain))
 		},
+		Verify: func(ctx context.Context, domain string) error { return apps.VerifyTunnelDomain(ctx, domain) },
 	})
 	domain, err := tun.Domain(ctx)
 	if err != nil {
 		return err
 	}
 
-	users := identity.New(db)
 	restricted := restrictions.New(db)
 	oidc, err = oidcprovider.New(ctx, db, users, restricted, hubURL(cfg.HubName, domain), router.InternalURL(cfg.HubName), log)
 	if err != nil {

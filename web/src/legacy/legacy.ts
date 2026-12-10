@@ -15,6 +15,7 @@ import {
   type KeptData,
   type Link,
   type Tunnel,
+  type TunnelChange,
   type SettingValues,
   type SetupStarted,
   type SetupStatus,
@@ -115,6 +116,7 @@ export type LegacyScreenName =
   | "setup"
   | "join"
   | "reset-password"
+  | "tunnel-change"
   | "security"
   | "pairing"
   | "recovery-kit"
@@ -146,9 +148,10 @@ export function mountLegacy(root: HTMLElement, screen: LegacyScreenName, ctx: Le
   if (screen === "setup") return void showSetupFlow();
   if (screen === "join") return showJoin(token);
   if (screen === "reset-password") return showPasswordReset(token);
+  if (screen === "tunnel-change") return void showTunnelChangeArrival();
   const user = ctx.user;
   if (!user) return leave("/sign-in");
-  const screens: Record<Exclude<LegacyScreenName, "setup" | "join" | "reset-password">, () => unknown> = {
+  const screens: Record<Exclude<LegacyScreenName, "setup" | "join" | "reset-password" | "tunnel-change">, () => unknown> = {
     security: () => showSecurity(user),
     pairing: () => showPairing(user, ctx.params.get("app") ?? ""),
     "recovery-kit": () => showRecoveryKitUpdate(),
@@ -1048,7 +1051,100 @@ async function showTunnel(_user: User) {
     ),
     h("p", {}, `Tunnel id: ${tun.tunnelId ?? "unknown"}. Its routes point at `, h("code", {}, tun.origin), "."),
     cloudflareNotice(),
+    tunnelChangeSection(),
   );
+}
+
+// tunnelChangeSection replaces the tunnel's token or moves the Hub to a
+// new domain. The Hub checks the new tunnel connects, then this browser
+// follows a link to the Hub's address under the changed Tunnel; nothing
+// is saved until it gets there.
+function tunnelChangeSection(): HTMLElement {
+  const status = h("div", {});
+  const error = h("p", { class: "error", role: "alert" });
+  const logs = h("pre", { class: "logs", hidden: "" });
+  const watch = (link: string) => {
+    let tries = 0;
+    const tick = async () => {
+      let c: TunnelChange;
+      try {
+        c = await api.tunnelChange();
+      } catch {
+        // While cloudflared is replaced, the Hub is out of reach for a moment.
+        // If it stays so, the new tunnel may serve only the new address.
+        if (++tries < 60) setTimeout(() => void tick(), 1000);
+        else location.assign(link);
+        return;
+      }
+      if (c.state === "connecting") return void setTimeout(() => void tick(), 1000);
+      if (c.state === "verifying") return location.assign(link);
+      status.textContent = "";
+      error.textContent = c.error ?? `The change ended: ${c.state}.`;
+      if (c.logs?.length) {
+        logs.textContent = "What the tunnel said:\n" + c.logs.join("\n");
+        logs.hidden = false;
+      }
+    };
+    void tick();
+  };
+  return h(
+    "section",
+    {},
+    h("h2", {}, "Change the tunnel or domain"),
+    h(
+      "p",
+      { class: "notice" },
+      h("strong", {}, "Every App restarts and every User signs in again "),
+      "when the Hub moves to a new domain, so pick a quiet moment. The Hub checks the new tunnel connects and that your browser reaches it at the new address before it saves anything; if either fails, nothing changes.",
+    ),
+    form(
+      [
+        h("label", {}, "New install command or tunnel token (leave empty to keep the tunnel)", h("input", { name: "token", type: "password", autocomplete: "off" })),
+        h("label", {}, "New domain (leave empty to keep the domain)", h("input", { name: "domain", type: "text", autocomplete: "off" })),
+      ],
+      "Change",
+      async (d) => {
+        error.textContent = "";
+        logs.hidden = true;
+        const c = await api.startTunnelChange(String(d.get("token") ?? ""), String(d.get("domain") ?? ""));
+        status.replaceChildren(
+          h("p", {}, `Connecting. Make sure your tunnel has these routes; this page then continues at ${c.hubUrl}.`),
+          h("ul", {}, ...c.routes.map((r) => h("li", {}, h("code", {}, r.hostname), " to ", h("code", {}, r.service)))),
+          h("p", {}, "If it does not open, the routes are missing or still on their way: the Hub puts everything back as it was after a few minutes."),
+          h("p", {}, h("a", { href: c.url ?? "#" }, `Continue at ${c.hubUrl}`)),
+          button("Call the change off", async () => void (await api.cancelTunnelChange()), error),
+        );
+        watch(c.url ?? "");
+      },
+    ),
+    status,
+    error,
+    logs,
+  );
+}
+
+// showTunnelChangeArrival is the page a change's link opens at the Hub's
+// address under the changed Tunnel: arriving here verifies the change.
+async function showTunnelChangeArrival() {
+  const token = new URLSearchParams(location.search).get("token") ?? "";
+  history.replaceState(null, "", "/tunnel-change");
+  for (let i = 0; i < 60; i++) {
+    try {
+      await api.verifyTunnelChange(token);
+      return show(
+        h("h2", {}, "The Tunnel is changed"),
+        h("p", {}, "Everyone signs in again here, and every App is at its address under this domain."),
+        h("p", {}, h("a", { href: "/sign-in" }, "Sign in")),
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "change_connecting") {
+        await new Promise((r) => setTimeout(r, 1000));
+        continue;
+      }
+      return show(h("p", { class: "error" }, errorText(err)));
+    }
+  }
+  show(h("p", { class: "error" }, "The new tunnel did not connect. Go back to the Tunnel settings and try again."));
 }
 
 // cloudflareNotice says plainly what the Tunnel costs.

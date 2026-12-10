@@ -252,6 +252,21 @@ export interface Tunnel {
   origin: string;
 }
 
+/** A change of the Tunnel's token or domain; see internal/api/tunnel_change.go. */
+export interface TunnelChange {
+  state: "connecting" | "verifying" | "done" | "failed" | "expired" | "cancelled";
+  domain: string;
+  tunnelId: string;
+  hubUrl: string;
+  /** The routes the changed Tunnel needs in the Cloudflare dashboard. */
+  routes: { hostname: string; service: string }[];
+  /** The link a browser must follow to verify the change; only when it starts. */
+  url?: string;
+  /** cloudflared's last lines, when the new token did not connect. */
+  logs?: string[];
+  error?: string;
+}
+
 export interface SisterApp {
   id: string;
   stores: { appStore?: string; playStore?: string };
@@ -414,6 +429,10 @@ export const api = {
   updates: () => call<Updates>("GET", "/updates"),
   alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
   tunnel: () => call<Tunnel>("GET", "/tunnel"),
+  startTunnelChange: (token: string, domain: string) => call<TunnelChange>("POST", "/tunnel/change", { token, domain }),
+  tunnelChange: () => call<TunnelChange>("GET", "/tunnel/change"),
+  cancelTunnelChange: () => call<TunnelChange>("DELETE", "/tunnel/change"),
+  verifyTunnelChange: (token: string) => call<Tunnel>("POST", "/tunnel/change/verify", { token }),
 
   shop: (query: ShopQuery = {}) => {
     const params = new URLSearchParams();

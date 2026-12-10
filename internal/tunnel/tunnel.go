@@ -41,9 +41,9 @@ type Connector interface {
 	// Start runs cloudflared with token, replacing any cloudflared the
 	// Hub ran before. It does not wait for the tunnel to connect.
 	Start(ctx context.Context, token string) error
-	// Running reports whether cloudflared is running, as the Hub would
-	// start it now.
-	Running(ctx context.Context) (bool, error)
+	// Running reports whether cloudflared is running with token, as the
+	// Hub would start it now.
+	Running(ctx context.Context, token string) (bool, error)
 	// Ready reports whether cloudflared has a connection to Cloudflare.
 	Ready(ctx context.Context) bool
 	// Logs returns the last lines cloudflared wrote.
@@ -52,9 +52,15 @@ type Connector interface {
 	Stop(ctx context.Context) error
 }
 
-// Applier tells the rest of the Hub the Tunnel's domain once it is set:
-// the Hub's address and issuer, Caddy's routes, and every App's addresses.
+// Applier tells the rest of the Hub the Tunnel's domain once it is set or
+// changed: the Hub's address and issuer, Caddy's routes, and every App's
+// addresses. When the domain moves, every session and token issued at the
+// old one ends too.
 type Applier func(ctx context.Context, domain string) error
+
+// Verifier serves the Hub at its address under domain through the Tunnel
+// as well, while a change to domain is verified, and stops with "".
+type Verifier func(ctx context.Context, domain string) error
 
 // Status is the Tunnel as setup and the Admin see it.
 type Status struct {
@@ -101,9 +107,11 @@ type Config struct {
 	Box       *secrets.Box
 	Connector Connector
 	Apply     Applier
+	Verify    Verifier
 	// CheckTimeout bounds how long a new tunnel may take to connect.
 	CheckTimeout time.Duration
-	// SetupTokenLifetime is how long a setup link works.
+	// SetupTokenLifetime is how long a setup link works, and the link
+	// that verifies a change.
 	SetupTokenLifetime time.Duration
 	Log                *slog.Logger
 }
@@ -113,6 +121,11 @@ type Service struct {
 	cfg Config
 	// mu serialises changes to the Tunnel.
 	mu sync.Mutex
+	// change is the change under way, or the last one since the Hub
+	// started. Setting it, and its state, takes both mu and cmu; reading
+	// takes either, so the Admin can watch a change while it connects.
+	change *change
+	cmu    sync.Mutex
 }
 
 // New returns the Tunnel service.
@@ -176,9 +189,10 @@ func (s *Service) Domain(ctx context.Context) (string, error) {
 	return v.domain, err
 }
 
-// Resume makes sure cloudflared runs at Hub start once a token is saved
-// (Docker normally keeps it running across restarts), and that it does
-// not before: a Hub stopped while checking a pasted token saved nothing.
+// Resume makes sure cloudflared runs with the saved token at Hub start
+// once one is saved (Docker normally keeps it running across restarts),
+// and that it does not before: a Hub stopped while checking a pasted
+// token, or during a change, saved nothing.
 func (s *Service) Resume(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -189,7 +203,7 @@ func (s *Service) Resume(ctx context.Context) error {
 	if !ok {
 		return s.cfg.Connector.Stop(ctx)
 	}
-	running, err := s.cfg.Connector.Running(ctx)
+	running, err := s.cfg.Connector.Running(ctx, v.token)
 	if err != nil || running {
 		return err
 	}
@@ -334,10 +348,26 @@ func (s *Service) check(ctx context.Context, token string) error {
 	if err := s.cfg.Connector.Start(ctx, token); err != nil {
 		return err
 	}
+	if err := s.waitReady(ctx); err == nil || ctx.Err() != nil {
+		return err
+	}
+	logs := s.cfg.Connector.Logs(ctx, 20)
+	if err := s.cfg.Connector.Stop(ctx); err != nil {
+		s.cfg.Log.Error("stopping a tunnel that did not connect", "err", err)
+	}
+	return &CheckError{Logs: logs}
+}
+
+// waitReady waits until cloudflared connects to Cloudflare, for up to the
+// check timeout.
+func (s *Service) waitReady(ctx context.Context) error {
 	deadline := time.Now().Add(s.cfg.CheckTimeout)
-	for time.Now().Before(deadline) {
+	for {
 		if s.cfg.Connector.Ready(ctx) {
 			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return errors.New("tunnel: cloudflared did not connect in time")
 		}
 		select {
 		case <-ctx.Done():
@@ -345,11 +375,6 @@ func (s *Service) check(ctx context.Context, token string) error {
 		case <-time.After(time.Second):
 		}
 	}
-	logs := s.cfg.Connector.Logs(ctx, 20)
-	if err := s.cfg.Connector.Stop(ctx); err != nil {
-		s.cfg.Log.Error("stopping a tunnel that did not connect", "err", err)
-	}
-	return &CheckError{Logs: logs}
 }
 
 func newSecret() string {

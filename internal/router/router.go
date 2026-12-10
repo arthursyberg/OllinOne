@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -111,13 +112,15 @@ func AdminListen(socketPath string) string {
 // unchanged config is a no-op in Caddy. Calls are serialised, so the last
 // call wins.
 //
-// tunnelHub is the Hub's address under the Admin's own domain once the
-// Tunnel's domain is set, and empty before. When set, Caddy serves the Hub
-// and every App with a TunnelHost on TunnelPort for cloudflared.
-func (r *Router) Sync(ctx context.Context, tunnelHub string, apps []AppRoute) error {
+// tunnelHubs are the Hub's addresses under the Admin's own domain once the
+// Tunnel's domain is set, and none before: its address, then, while a
+// change of domain is verified, its address under the new domain. When
+// set, Caddy serves the Hub at each and every App with a TunnelHost on
+// TunnelPort for cloudflared.
+func (r *Router) Sync(ctx context.Context, tunnelHubs []string, apps []AppRoute) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	body, err := json.Marshal(r.caddyConfig(tunnelHub, apps))
+	body, err := json.Marshal(r.caddyConfig(tunnelHubs, apps))
 	if err != nil {
 		return err
 	}
@@ -155,15 +158,19 @@ func (r *Router) load(ctx context.Context, body []byte) error {
 
 type obj = map[string]any
 
-func (r *Router) caddyConfig(tunnelHub string, apps []AppRoute) obj {
+func (r *Router) caddyConfig(tunnelHubs []string, apps []AppRoute) obj {
 	routes := []obj{hubRoute("hub", obj{"host": r.cfg.HubHosts}, r.cfg.HubUpstream, DoorInternal)}
 	tunnelRoutes := []obj{markTunnel()}
-	if tunnelHub != "" {
-		tunnelRoutes = append(tunnelRoutes, hubRoute("tunnel-hub", obj{"host": []string{tunnelHub}}, r.cfg.HubUpstream, DoorTunnel))
+	for i, host := range tunnelHubs {
+		id := "tunnel-hub"
+		if i > 0 {
+			id = fmt.Sprintf("tunnel-hub-%d", i)
+		}
+		tunnelRoutes = append(tunnelRoutes, hubRoute(id, obj{"host": []string{host}}, r.cfg.HubUpstream, DoorTunnel))
 	}
 	for _, a := range apps {
 		id := "app-" + strings.ReplaceAll(a.AppID, ".", "-")
-		if tunnelHub != "" && a.TunnelHost != "" && a.TunnelHost != tunnelHub {
+		if len(tunnelHubs) > 0 && a.TunnelHost != "" && !slices.Contains(tunnelHubs, a.TunnelHost) {
 			tunnelRoutes = append(tunnelRoutes, tunnelRoute("tunnel-"+id, a.TunnelHost, a.Upstream))
 		}
 		routes = append(routes, proxyRoute(id, obj{"host": []string{a.Host}}, a.Upstream))

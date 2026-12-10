@@ -45,9 +45,18 @@ const EdgeClientIP = "203.0.113.7"
 // TunnelToken makes a tunnel token of the shape Cloudflare gives out. The
 // cloudflared stand-in never connects with the secret "refused".
 func TunnelToken(secret string) string {
+	return TunnelTokenOf(TunnelID, secret)
+}
+
+// TunnelID is the id of the tunnel whose token Start sets the Hub up with.
+const TunnelID = "6ff42ae2-765d-4adf-8112-31c55c1551ef"
+
+// TunnelTokenOf is TunnelToken for the tunnel with id tunnelID, as for
+// another tunnel in the same Cloudflare account.
+func TunnelTokenOf(tunnelID, secret string) string {
 	s := base64.StdEncoding.EncodeToString([]byte(secret))
 	return base64.StdEncoding.EncodeToString([]byte(
-		`{"a":"0123456789abcdef0123456789abcdef","t":"6ff42ae2-765d-4adf-8112-31c55c1551ef","s":"` + s + `"}`))
+		`{"a":"0123456789abcdef0123456789abcdef","t":"` + tunnelID + `","s":"` + s + `"}`))
 }
 
 // Hub is one running Hub stack.
@@ -309,6 +318,14 @@ func (h *Hub) Restart(t testing.TB, services ...string) {
 		t.Fatalf("restart %v: %v\n%s", services, err, out)
 	}
 	h.waitReady(t)
+}
+
+// MovedTo records that an Admin moved the Hub to domain, so that Host,
+// URL, the edge clients made from now on and the wait for the Hub after a
+// restart are at https://hub.<domain>. It changes nothing the Hub sees.
+func (h *Hub) MovedTo(domain string) {
+	h.Host = "hub." + domain
+	h.URL = "https://" + h.Host
 }
 
 // WaitReady waits until the Hub answers again, for example after the Core

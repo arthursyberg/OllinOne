@@ -20,6 +20,7 @@ function App() {
       <Route path="/setup" element={<FlowLegacy screen="setup" />} />
       <Route path="/join" element={<FlowLegacy screen="join" />} />
       <Route path="/reset-password" element={<FlowLegacy screen="reset-password" />} />
+      <Route path="/tunnel-change" element={<FlowLegacy screen="tunnel-change" />} />
 
       {/* Everything a signed-in User sees, in the shell. */}
       <Route

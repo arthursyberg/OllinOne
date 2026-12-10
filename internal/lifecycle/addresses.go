@@ -32,7 +32,20 @@ func (l *Lifecycle) SetTunnelDomain(ctx context.Context, domain string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.domain.Store(&domain)
+	l.verifying = ""
 	return l.readdress(ctx)
+}
+
+// VerifyTunnelDomain serves the Hub at its address under domain through
+// the Tunnel too, beside its address now, while a change of the Tunnel's
+// domain to domain is verified: a browser must reach the Hub there before
+// anything moves. Apps keep their addresses. "" stops serving it there.
+func (l *Lifecycle) VerifyTunnelDomain(ctx context.Context, domain string) error {
+	ctx = context.WithoutCancel(ctx)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.verifying = domain
+	return l.syncRoutes(ctx, "")
 }
 
 // TunnelDomain is the Tunnel's domain, or "" before setup has it.
@@ -43,12 +56,19 @@ func (l *Lifecycle) TunnelDomain() string {
 	return ""
 }
 
-// tunnelHub is the Hub's address under the Tunnel's domain, or "".
-func (l *Lifecycle) tunnelHub() string {
-	if d := l.TunnelDomain(); d != "" {
-		return tunnel.HubHost(d)
+// tunnelHubs are the Hub's addresses through the Tunnel: under the
+// Tunnel's domain, then under the domain a change is being verified for.
+// None before setup has a domain. The caller holds l.mu.
+func (l *Lifecycle) tunnelHubs() []string {
+	d := l.TunnelDomain()
+	if d == "" {
+		return nil
 	}
-	return ""
+	hubs := []string{tunnel.HubHost(d)}
+	if l.verifying != "" && l.verifying != d {
+		hubs = append(hubs, tunnel.HubHost(l.verifying))
+	}
+	return hubs
 }
 
 // address is an App's web.address, recovered from its home address.

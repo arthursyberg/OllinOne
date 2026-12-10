@@ -69,6 +69,11 @@ What the harness gives you (`test/integration/harness`):
 - `hub.SetupClient(t)` is an edge client holding the setup claim of the
   browser that followed the setup link: only it may create the first Admin
   or start a Hub Restore.
+- `hub.ClientAt(t, base)` is an edge client at another address, such as
+  `https://hub.<another domain>` while an Admin moves the Hub there;
+  `hub.MovedTo(domain)` records the move once it is verified, so `hub.URL`,
+  new edge clients and the wait after a restart follow it.
+  `harness.TunnelTokenOf(id, secret)` is a token for another tunnel.
 - `hub.Home(t)` is a client at the Core's own address over plain HTTP, from
   the home network. The Hub has no certificate authority and nothing in the
   stack speaks HTTPS: Cloudflare's edge, which the edge client plays, ends it.

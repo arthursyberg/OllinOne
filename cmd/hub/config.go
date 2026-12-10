@@ -111,7 +111,8 @@ type config struct {
 	TunnelCheckTimeout time.Duration
 	// OLLINONE_SETUP_TOKEN_LIFETIME: how long the link that carries the
 	// Admin's browser to the Hub through the Tunnel works during first-run
-	// setup (a Go duration; ten minutes unless a test shortens it).
+	// setup, or to verify a change of the Tunnel, works (a Go duration;
+	// ten minutes unless a test shortens it).
 	SetupTokenLifetime time.Duration
 	// OLLINONE_BACKUP_KEY_FILE: the backup encryption key, made on first
 	// start next to the secrets key; it is in the Recovery Kit.

@@ -3,6 +3,7 @@ package tunnel
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -87,7 +88,8 @@ func (d *DockerConnector) Start(ctx context.Context, token string) error {
 			Env: []string{"TUNNEL_TOKEN=" + token},
 			// The instance label lets the platform's tooling find (and
 			// clean up) it; the Hub's clean-up of App containers leaves alone what has no App label.
-			Labels: map[string]string{"ollinone.instance": d.instance, "ollinone.platform": "cloudflared"},
+			Labels: map[string]string{"ollinone.instance": d.instance, "ollinone.platform": "cloudflared",
+				tokenLabel: tokenFingerprint(token)},
 		},
 		HostConfig: &container.HostConfig{
 			CapDrop:        []string{"ALL"},
@@ -107,9 +109,21 @@ func (d *DockerConnector) Start(ctx context.Context, token string) error {
 	return nil
 }
 
+// tokenLabel labels cloudflared with a fingerprint of its token, so the
+// Hub can tell a cloudflared run with another token (one a change was
+// checking when the Hub stopped) from the saved one's.
+const tokenLabel = "ollinone.tunnel-token"
+
+// tokenFingerprint is a SHA-256 of token: it tells tokens apart without
+// giving one away.
+func tokenFingerprint(token string) string {
+	return hex.EncodeToString(hash(token))
+}
+
 // Running implements Connector. A cloudflared of another image than the
-// Hub's (one a Hub before an update started) does not count.
-func (d *DockerConnector) Running(ctx context.Context) (bool, error) {
+// Hub's (one a Hub before an update started), or run with another token,
+// does not count.
+func (d *DockerConnector) Running(ctx context.Context, token string) (bool, error) {
 	res, err := d.cli.ContainerInspect(ctx, d.name(), client.ContainerInspectOptions{})
 	if cerrdefs.IsNotFound(err) {
 		return false, nil
@@ -118,7 +132,7 @@ func (d *DockerConnector) Running(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("tunnel: docker: %w", err)
 	}
 	c := res.Container
-	if c.Config == nil || c.Config.Image != d.image {
+	if c.Config == nil || c.Config.Image != d.image || c.Config.Labels[tokenLabel] != tokenFingerprint(token) {
 		return false, nil
 	}
 	return c.State != nil && (c.State.Running || c.State.Restarting), nil

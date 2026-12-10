@@ -149,6 +149,9 @@ type Lifecycle struct {
 	mu sync.Mutex
 	// domain is the Tunnel's domain, or "" before setup has it.
 	domain atomic.Pointer[string]
+	// verifying is the domain a change of the Tunnel's domain moves to
+	// while it is verified, or "" (see VerifyTunnelDomain).
+	verifying string
 }
 
 // New returns a Lifecycle. It talks to the Docker engine named by the
@@ -435,7 +438,7 @@ func (l *Lifecycle) syncRoutes(ctx context.Context, installing string) error {
 	if err != nil {
 		return err
 	}
-	return l.router.Sync(ctx, l.tunnelHub(), routes)
+	return l.router.Sync(ctx, l.tunnelHubs(), routes)
 }
 
 // waitHealthy waits until the App answers its health check through Caddy

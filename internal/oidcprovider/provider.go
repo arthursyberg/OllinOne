@@ -232,6 +232,20 @@ func (p *Provider) SetHubURL(hubURL string) error {
 	return nil
 }
 
+// RevokeAll ends every sign-in request, access token and refresh token
+// the Provider has issued, Sister Apps' included, as when the issuer moves:
+// every App and Sister App must sign its Users in again.
+func (p *Provider) RevokeAll(ctx context.Context) error {
+	return pgx.BeginFunc(ctx, p.store.db, func(tx pgx.Tx) error {
+		for _, table := range []string{"oidc_access_tokens", "oidc_refresh_tokens", "oidc_auth_requests"} {
+			if _, err := tx.Exec(ctx, `DELETE FROM `+table); err != nil {
+				return fmt.Errorf("oidcprovider: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
 // loginURL is where an authorization request sends the browser, followed
 // by the request's id.
 func (p *Provider) loginURL() string { return *p.hubURL.Load() + SignInPath + "?request=" }

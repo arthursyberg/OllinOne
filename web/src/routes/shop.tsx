@@ -230,6 +230,10 @@ function LoadingShop() {
 /** ShopAppPage is an App's page in the Shop: everything an Admin decides by, and installing it. */
 export function ShopAppPage() {
   const { id = "" } = useParams();
+  return <OneShopApp key={id} id={id} />;
+}
+
+function OneShopApp({ id }: { id: string }) {
   const location = useLocation();
   const from = (location.state as { shop?: string } | null)?.shop;
   const back = { to: "/settings/shop" + (from ? `?${from}` : ""), label: "Shop" };

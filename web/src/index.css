@@ -18,6 +18,7 @@
   --popover-foreground: #2b1d16;
   --primary: #c4402a;
   --primary-foreground: #ffffff;
+  --primary-hover: #ab3522;
   --secondary: #ffead9;
   --secondary-foreground: #2b1d16;
   --muted: #ffead9;
@@ -26,6 +27,7 @@
   --accent-foreground: #2b1d16;
   --destructive: #b3261e;
   --destructive-foreground: #ffffff;
+  --destructive-hover: #981d16;
   --border: #f1dccb;
   --input: #98745f;
   --ring: #c4402a;
@@ -47,6 +49,7 @@
     --popover-foreground: #fbeee4;
     --primary: #ff8a6b;
     --primary-foreground: #2a120b;
+    --primary-hover: #ff9d83;
     --secondary: #3a2a22;
     --secondary-foreground: #fbeee4;
     --muted: #3a2a22;
@@ -55,6 +58,7 @@
     --accent-foreground: #fbeee4;
     --destructive: #ff8f84;
     --destructive-foreground: #2a0d0a;
+    --destructive-hover: #ffa299;
     --border: #46352c;
     --input: #9a7d6c;
     --ring: #ff8a6b;
@@ -77,6 +81,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -85,6 +90,7 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-hover: var(--destructive-hover);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

@@ -5,7 +5,7 @@ import { api, type Backup, type Backups, type Destination, type DestinationKind 
 import { BucketFields, ExternalFields, externalKinds } from "@/components/destination-fields";
 import { ConfirmButton } from "@/components/dialog";
 import { LoadedView } from "@/components/loaded-view";
-import { RecoveryKitNotice } from "@/components/notice-card";
+import { RecoveryKitPrompt } from "@/components/prompt-card";
 import { PageHeader, SectionHeading } from "@/components/page-header";
 import { StatusDot, type Tone, toneOf } from "@/components/status-dot";
 import { Alert } from "@/components/ui/alert";
@@ -54,9 +54,10 @@ async function loadBackups(): Promise<BackupsData> {
 /**
  * Feedback is what the last action on the screen did. at is where it was
  * asked for, and so where it is told: "now" for the buttons at the top, a
- * Backup Destination's name or a backup's id.
+ * Backup Destination's name or a backup's id. id tells one action from the
+ * next, whose text may be the same.
  */
-type Feedback = { at: string; text: string; ok: boolean } | null;
+type Feedback = { id: number; at: string; text: string; ok: boolean } | null;
 
 /** Done records an action that changed backups: it reloads the screen, then says what happened. */
 type Done = (at: string, text: string, ok?: boolean) => Promise<void>;
@@ -71,8 +72,9 @@ export function BackupsPage() {
   const [feedback, setFeedback] = React.useState<Feedback>(null);
   const done: Done = async (at, text, ok = true) => {
     await reload();
-    setFeedback({ at, text, ok });
+    setFeedback({ id: Date.now(), at, text, ok });
   };
+  const clear = () => setFeedback(null);
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -80,7 +82,7 @@ export function BackupsPage() {
         lede="Every night the Hub backs up all Apps' data and its own state, encrypted, to its own disk and to every place below."
       />
       <LoadedView value={data} retry={reload}>
-        {(d) => <BackupsBody data={d} feedback={feedback} done={done} />}
+        {(d) => <BackupsBody data={d} feedback={feedback} clear={clear} done={done} />}
       </LoadedView>
     </div>
   );
@@ -89,18 +91,25 @@ export function BackupsPage() {
 function BackupsBody({
   data,
   feedback,
+  clear,
   done,
 }: {
   data: BackupsData;
   feedback: Feedback;
+  clear: () => void;
   done: Done;
 }) {
   const describe = (name: string) => data.destinations.find((d) => d.name === name)?.description ?? name;
+  // What the last one said goes first: it would read as what this one did.
   const backUp = useAction(async () => {
+    clear();
+    test.setError("");
     await api.takeBackup();
     await done("now", "Backup taken.");
   });
   const test = useAction(async () => {
+    clear();
+    backUp.setError("");
     const { results } = await api.testRestore();
     const summary = testRestoreSummary(results, describe);
     await done("now", summary.text + (summary.ok ? "" : " See below."), summary.ok);
@@ -112,7 +121,7 @@ function BackupsBody({
 
   return (
     <>
-      {data.kitOutdated && <RecoveryKitNotice />}
+      {data.kitOutdated && <RecoveryKitPrompt />}
 
       {hubDiskBackup.state === "failed" && (
         <Alert variant="destructive">The last backup failed: {hubDiskBackup.error}</Alert>
@@ -193,7 +202,7 @@ function BackupsBody({
 /** Said is the last action's feedback, if it was asked for at this place. */
 function Said({ at, feedback }: { at: string; feedback: Feedback }) {
   if (feedback?.at !== at) return null;
-  return <Alert variant={feedback.ok ? "default" : "destructive"}>{feedback.text}</Alert>;
+  return <Alert key={feedback.id} variant={feedback.ok ? "default" : "destructive"}>{feedback.text}</Alert>;
 }
 
 const kindIcons: Record<DestinationKind, LucideIcon> = {
@@ -517,7 +526,7 @@ function BackupItem({
           <ConfirmButton
             variant="outline"
             title={`Restore ${name}?`}
-            question={`Its data now will be replaced by the backup of ${when(b.takenAt)}.`}
+            question={`Its App Data now will be replaced by the backup of ${when(b.takenAt)}.`}
             confirmLabel={`Restore ${name}`}
             pendingLabel="Restoring…"
             confirm={async () => {

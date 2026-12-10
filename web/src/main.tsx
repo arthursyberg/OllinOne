@@ -6,7 +6,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 
 import { AppShell } from "@/components/app-shell";
 import { Loading } from "@/components/flow-screen";
-import { screen } from "@/lib/lazy-screen";
+import { lazyScreen } from "@/lib/lazy-screen";
 import { NotFound, SignedIn } from "@/routes/gates";
 import { Launcher } from "@/routes/launcher";
 import { SettingsLayout, SettingsOverview } from "@/routes/settings";
@@ -15,25 +15,25 @@ import { SessionProvider } from "@/session";
 
 // What everyone opens comes with the page; each other screen is fetched
 // when it first opens.
-const AlertsPage = screen(() => import("@/routes/alerts-page"), "AlertsPage");
-const AppPage = screen(() => import("@/routes/apps"), "AppPage");
-const AppsPage = screen(() => import("@/routes/apps"), "AppsPage");
-const BackupsPage = screen(() => import("@/routes/backups-page"), "BackupsPage");
-const JoinPage = screen(() => import("@/routes/join"), "JoinPage");
-const PairingPage = screen(() => import("@/routes/pairing"), "PairingPage");
-const RecoveryKitPage = screen(() => import("@/routes/recovery-kit"), "RecoveryKitPage");
-const ResetPasswordPage = screen(() => import("@/routes/join"), "ResetPasswordPage");
-const RestrictionsPage = screen(() => import("@/routes/restrictions"), "RestrictionsPage");
-const SecurityPage = screen(() => import("@/routes/security"), "SecurityPage");
-const SetupPage = screen(() => import("@/routes/setup"), "SetupPage");
-const ShopAppPage = screen(() => import("@/routes/shop"), "ShopAppPage");
-const ShopPage = screen(() => import("@/routes/shop"), "ShopPage");
-const SshPage = screen(() => import("@/routes/ssh"), "SshPage");
-const TunnelChangePage = screen(() => import("@/routes/tunnel-change"), "TunnelChangePage");
-const TunnelPage = screen(() => import("@/routes/tunnel"), "TunnelPage");
-const TunnelRepairPage = screen(() => import("@/routes/tunnel-repair"), "TunnelRepairPage");
-const UpdatesPage = screen(() => import("@/routes/updates-page"), "UpdatesPage");
-const UsersPage = screen(() => import("@/routes/users"), "UsersPage");
+const AlertsPage = lazyScreen(() => import("@/routes/alerts-page"), "AlertsPage");
+const AppPage = lazyScreen(() => import("@/routes/apps"), "AppPage");
+const AppsPage = lazyScreen(() => import("@/routes/apps"), "AppsPage");
+const BackupsPage = lazyScreen(() => import("@/routes/backups-page"), "BackupsPage");
+const JoinPage = lazyScreen(() => import("@/routes/join"), "JoinPage");
+const PairingPage = lazyScreen(() => import("@/routes/pairing"), "PairingPage");
+const RecoveryKitPage = lazyScreen(() => import("@/routes/recovery-kit"), "RecoveryKitPage");
+const ResetPasswordPage = lazyScreen(() => import("@/routes/join"), "ResetPasswordPage");
+const RestrictionsPage = lazyScreen(() => import("@/routes/restrictions"), "RestrictionsPage");
+const SecurityPage = lazyScreen(() => import("@/routes/security"), "SecurityPage");
+const SetupPage = lazyScreen(() => import("@/routes/setup"), "SetupPage");
+const ShopAppPage = lazyScreen(() => import("@/routes/shop"), "ShopAppPage");
+const ShopPage = lazyScreen(() => import("@/routes/shop"), "ShopPage");
+const SshPage = lazyScreen(() => import("@/routes/ssh"), "SshPage");
+const TunnelChangePage = lazyScreen(() => import("@/routes/tunnel-change"), "TunnelChangePage");
+const TunnelPage = lazyScreen(() => import("@/routes/tunnel"), "TunnelPage");
+const TunnelRepairPage = lazyScreen(() => import("@/routes/tunnel-repair"), "TunnelRepairPage");
+const UpdatesPage = lazyScreen(() => import("@/routes/updates-page"), "UpdatesPage");
+const UsersPage = lazyScreen(() => import("@/routes/users"), "UsersPage");
 
 function App() {
   return (

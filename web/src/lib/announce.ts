@@ -14,18 +14,17 @@ export function announce(text: string, near: Element | null) {
     region = document.createElement("div");
     region.setAttribute("data-announcer", "");
     region.setAttribute("role", "status");
+    region.setAttribute("aria-atomic", "false");
     region.className = "sr-only";
     host.append(region);
   }
-  // Emptied first, so that the same text twice is said twice; and taken away
-  // once said, so that nobody reading through the page comes across old news.
+  // Each text is a line of its own, so that two at once are both said and the
+  // same one twice is said twice; and it goes once said, so that nobody
+  // reading through the page comes across old news.
   const line = document.createElement("p");
-  region.replaceChildren();
+  line.textContent = text;
   const said = region;
-  setTimeout(() => {
-    line.textContent = text;
-    said.replaceChildren(line);
-  }, 100);
+  setTimeout(() => said.append(line), 100);
   setTimeout(() => line.remove(), 10_000);
 }
 

@@ -80,8 +80,8 @@ export function UsersPage() {
   // Every action on this screen reports here, above the list.
   const action = useAction(async (run: () => Promise<string | void>) => {
     setNotice("");
-    const said = await run();
-    if (said) setNotice(said);
+    const text = await run();
+    if (text) setNotice(text);
   });
 
   const said = useReveal<HTMLDivElement>(action.error || notice || shown);

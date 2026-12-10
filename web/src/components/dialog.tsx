@@ -15,6 +15,7 @@ export function Dialog({
   open,
   onClose,
   busy = false,
+  pressOutside = false,
   title,
   description,
   children,
@@ -24,6 +25,8 @@ export function Dialog({
   onClose: () => void;
   /** While busy, nothing closes it: the step it started is still running. */
   busy?: boolean;
+  /** Pressing outside closes it too: for one with nothing typed into it to lose. */
+  pressOutside?: boolean;
   title: string;
   description?: React.ReactNode;
   children: React.ReactNode;
@@ -47,9 +50,7 @@ export function Dialog({
         if (!busy) onClose();
       }}
       onClose={() => open && onClose()}
-      // Pressing outside closes it too. Not a click: one that began in a
-      // field and ended outside, selecting its text, would count.
-      onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}
+      onMouseDown={(e) => pressOutside && !busy && isOutside(e) && onClose()}
       className={cn(
         "fixed inset-0 m-auto h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-3xl border-2 border-border bg-card p-0 text-card-foreground shadow-soft backdrop:bg-black/50",
         className,
@@ -70,6 +71,12 @@ export function Dialog({
       )}
     </dialog>
   );
+}
+
+/** isOutside says whether a press on a dialog was on the backdrop around it, not on its scrollbar. */
+function isOutside(e: React.MouseEvent<HTMLDialogElement>): boolean {
+  const box = e.currentTarget.getBoundingClientRect();
+  return e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom;
 }
 
 /** DialogActions is the row of buttons a Dialog ends with, the main one last. */
@@ -110,7 +117,7 @@ export function ConfirmDialog({
     if (open) setError("");
   }, [open, setError]);
   return (
-    <Dialog open={open} onClose={onClose} busy={action.pending} title={title} description={children}>
+    <Dialog open={open} onClose={onClose} busy={action.pending} pressOutside title={title} description={children}>
       {action.error && (
         <Alert variant="destructive" className="mb-4">
           {action.error}

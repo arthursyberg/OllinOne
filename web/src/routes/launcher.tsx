@@ -13,7 +13,7 @@ import { useAlerts } from "@/alerts";
 import { api, type InstalledApp, type User } from "@/api";
 import { AppIcon } from "@/components/app-icon";
 import { Illustration } from "@/components/illustration";
-import { NoticeCard, RecoveryKitNotice } from "@/components/notice-card";
+import { PromptCard, RecoveryKitPrompt } from "@/components/prompt-card";
 import { SearchField } from "@/components/search-field";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -196,8 +196,8 @@ function HubSettingsCard({ user }: { user: User }) {
   }
   return (
     <div className="flex flex-col gap-3">
-      <NoticeCard to={to} icon={warn ? AlertTriangle : Sparkles} title="Hub settings" detail={detail} />
-      {kitOutdated && <RecoveryKitNotice />}
+      <PromptCard to={to} icon={warn ? AlertTriangle : Sparkles} title="Hub settings" detail={detail} />
+      {kitOutdated && <RecoveryKitPrompt />}
     </div>
   );
 }

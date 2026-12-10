@@ -311,6 +311,12 @@ function ConfirmName({
  */
 export function AppPage() {
   const { id = "" } = useParams();
+  // Going from one App straight to another, as the browser's history can,
+  // starts over: nothing of the first may show, or be saved, as the other's.
+  return <OneApp key={id} id={id} />;
+}
+
+function OneApp({ id }: { id: string }) {
   const [st, setSt] = React.useState<AppStatus | null>(null);
   const [error, setError] = React.useState<{ text: string; missing: boolean } | null>(null);
   const load = React.useCallback(
@@ -535,6 +541,7 @@ function VersionCard({ st, onChange }: { st: AppStatus; onChange: () => Promise<
             confirmLabel="Roll back"
             pendingLabel="Rolling back…"
             destructive
+            // It closes whether that worked or failed: the card says which, with what is on offer now.
             confirm={() => rollback.run(st.rollback!.version)}
           >
             <p>
@@ -552,25 +559,24 @@ function VersionCard({ st, onChange }: { st: AppStatus; onChange: () => Promise<
 /** RestrictionCard shows who may open the App, and changes it. */
 function RestrictionCard({ app }: { app: AppStatus }) {
   const [data, reload] = useLoad(async () => {
-    const [saved, { users }] = await Promise.all([api.appRestriction(app.id), api.users()]);
-    return { saved, usernames: users.map((u) => u.username) };
+    const [restriction, { users }] = await Promise.all([api.appRestriction(app.id), api.users()]);
+    return { restriction, usernames: users.map((u) => u.username) };
   });
+  // What the Hub answered to the last change made here, newer than data.
+  const [changed, setChanged] = React.useState<AppRestriction | null>(null);
   return (
     <CardSection title="Who can open it">
       <LoadedView value={data} retry={reload}>
-        {({ saved, usernames }) => (
+        {({ restriction, usernames }) => (
           <>
             <p className="text-muted-foreground">
-              {restrictionSummary(saved)} can open it. Users who can't open it don't see it on their home screen.
+              {restrictionSummary(changed ?? restriction)} can open it. Users who can't open it don't see it on their home screen.
             </p>
             <RestrictionForm
               appName={app.name}
-              saved={saved}
+              saved={changed ?? restriction}
               usernames={usernames}
-              onSave={async (r) => {
-                await api.setAppRestriction(app.id, r);
-                await reload();
-              }}
+              onSave={async (r) => setChanged(await api.setAppRestriction(app.id, r))}
             />
           </>
         )}

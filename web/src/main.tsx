@@ -7,10 +7,12 @@ import { BrowserRouter, Route, Routes } from "react-router";
 import { AppShell } from "@/components/app-shell";
 import { AlertsPage } from "@/routes/alerts-page";
 import { BackupsPage } from "@/routes/backups-page";
+import { AppPage, AppsPage } from "@/routes/apps";
 import { FlowLegacy, LegacyRoute, NotFound, SignedIn } from "@/routes/gates";
 import { Launcher } from "@/routes/launcher";
 import { RecoveryKitPage } from "@/routes/recovery-kit";
 import { SettingsLayout, SettingsOverview, SettingsSection } from "@/routes/settings";
+import { ShopAppPage, ShopPage } from "@/routes/shop";
 import { AppSignInPage, SignInPage } from "@/routes/sign-in";
 import { UpdatesPage } from "@/routes/updates-page";
 import { SessionProvider } from "@/session";
@@ -47,6 +49,10 @@ function App() {
           <Route path="backups" element={<BackupsPage />} />
           <Route path="updates" element={<UpdatesPage />} />
           <Route path="alerts" element={<AlertsPage />} />
+          <Route path="apps" element={<AppsPage />} />
+          <Route path="apps/:id" element={<AppPage />} />
+          <Route path="shop" element={<ShopPage />} />
+          <Route path="shop/:id" element={<ShopAppPage />} />
           <Route path=":section" element={<SettingsSection />} />
         </Route>
         <Route path="legacy/:screen" element={<LegacyRoute />} />

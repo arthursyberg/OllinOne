@@ -46,7 +46,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Build front end
         working-directory: web
-        run: npm ci && npm run build
+        run: npm ci && npm test && npm run build
       - name: Seam 1 tests against real Docker, PostgreSQL and Caddy
         run: go test -tags integration -timeout 30m -v ./test/integration/...
 

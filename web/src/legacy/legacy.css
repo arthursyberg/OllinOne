@@ -36,26 +36,8 @@
 .legacy .notice input { margin-bottom: 0.5rem; }
 .legacy .qr { width: 12rem; height: 12rem; display: block; margin: 1rem 0; }
 .legacy button.link { background: none; border: none; padding: 0; color: var(--link); font-weight: 400; text-decoration: underline; }
-.legacy .apps, .legacy .shop { list-style: none; padding: 0; }
-.legacy .shop li { background: var(--card); border-radius: 1rem; padding: 1rem; margin: 0 0 1rem; }
 .legacy .meta { color: var(--muted-foreground); font-size: 0.9rem; }
-.legacy .badge { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 0.1rem 0.45rem; border-radius: 0.6rem; vertical-align: middle; }
-.legacy .badge.unreviewed { background: #fff3cd; color: #7a4d00; border: 1px solid #e0c46c; }
-.legacy .badge.official { background: #e3f1e6; color: #1f5f2e; border: 1px solid #9fcca8; }
-.legacy .title { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-.legacy .icon { width: 2rem; height: 2rem; object-fit: contain; }
-.legacy h2 .icon { width: 3rem; height: 3rem; }
-.legacy .filters { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1rem 0; }
-.legacy .filters input { flex: 1 1 12rem; width: auto; margin: 0; }
-.legacy .filters select { font: inherit; padding: 0.4rem; }
-.legacy .screenshots { display: flex; gap: 0.5rem; overflow-x: auto; margin: 1rem 0; }
-.legacy .screenshots img { max-height: 16rem; border: 1px solid var(--border); }
-.legacy .details ul { margin: 0; padding-left: 1.1rem; }
 .legacy .logs { background: #1d2330; color: #e8eaf0; padding: 0.75rem; max-height: 24rem; overflow: auto; font-size: 0.8rem; white-space: pre-wrap; }
-.legacy label.check input { display: inline; width: auto; margin: 0 0.25rem 0 0; }
-.legacy .restriction { border: 1px solid var(--border); margin: 1rem 0 0; padding: 0.5rem 1rem; }
-.legacy .restriction label { display: block; }
-.legacy .restriction-users { margin-left: 1.5rem; }
 .legacy .guide li { margin: 0 0 1rem; }
 .legacy .guide p { margin: 0.25rem 0; }
 .legacy code { background: var(--muted); border-radius: 0.25rem; padding: 0 0.25rem; }

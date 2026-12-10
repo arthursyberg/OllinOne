@@ -10,7 +10,8 @@ import {
   Select,
   StatusDot,
   SubHeading,
-  useLoad,
+  type Tone,
+  toneOf,
   when,
 } from "@/components/section-page";
 import { Alert } from "@/components/ui/alert";
@@ -20,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { backupGlance, testRestoreGlance, testRestoreSummary } from "@/lib/backup-status";
 import { useAction } from "@/lib/use-action";
+import { useLoad } from "@/lib/use-load";
 
 interface BackupsData {
   backups: Backups;
@@ -36,7 +38,8 @@ async function loadBackups(): Promise<BackupsData> {
     api.allApps(),
     api.keptData(),
     api.destinations(),
-    api.recoveryKit(),
+    // The Recovery Kit prompt is a nudge: the screen works without it.
+    api.recoveryKit().catch(() => null),
   ]);
   const names = new Map<string, string>();
   for (const a of apps) names.set(a.id, a.name);
@@ -46,11 +49,15 @@ async function loadBackups(): Promise<BackupsData> {
     destinations: dests.destinations,
     filesystems: dests.filesystems,
     names,
-    kitOutdated: !kit.backupKeySaved && !!kit.backupKey,
+    kitOutdated: !!kit && !kit.backupKeySaved && !!kit.backupKey,
   };
 }
 
-type Notice = { text: string; ok: boolean } | null;
+/** Feedback is what the last action on the screen did. */
+type Feedback = { text: string; ok: boolean } | null;
+
+/** Done records an action that changed backups: it reloads the screen, then says what happened. */
+type Done = (text: string, ok?: boolean) => Promise<void>;
 
 /**
  * BackupsPage shows where backups go, with how the last backup to each
@@ -59,29 +66,29 @@ type Notice = { text: string; ok: boolean } | null;
  */
 export function BackupsPage() {
   const [data, reload] = useLoad(loadBackups);
-  const [notice, setNotice] = React.useState<Notice>(null);
-  const done = async (text: string, ok = true) => {
+  const [feedback, setFeedback] = React.useState<Feedback>(null);
+  const done: Done = async (text: string, ok = true) => {
     await reload();
-    setNotice({ text, ok });
+    setFeedback({ text, ok });
   };
   return (
     <SectionPage
       title="Backups"
       lede="Every night the Hub backs up all Apps' data and its own state, encrypted, to its own disk and to every place below."
     >
-      <LoadedView value={data}>{(d) => <BackupsBody data={d} notice={notice} done={done} />}</LoadedView>
+      <LoadedView value={data}>{(d) => <BackupsBody data={d} feedback={feedback} done={done} />}</LoadedView>
     </SectionPage>
   );
 }
 
 function BackupsBody({
   data,
-  notice,
+  feedback,
   done,
 }: {
   data: BackupsData;
-  notice: Notice;
-  done: (text: string, ok?: boolean) => Promise<void>;
+  feedback: Feedback;
+  done: Done;
 }) {
   const describe = (name: string) => data.destinations.find((d) => d.name === name)?.description ?? name;
   const backUp = useAction(async () => {
@@ -96,7 +103,7 @@ function BackupsBody({
   const sampleName = (app: string) => (app === "hub" ? "the Hub's own state" : (data.names.get(app) ?? app));
   const external = data.destinations.find((d) => d.name === "external");
   const bucket = data.destinations.find((d) => d.name === "bucket");
-  const lastFailed = backupGlance(data.backups);
+  const hubDiskBackup = backupGlance(data.backups);
 
   return (
     <>
@@ -118,8 +125,10 @@ function BackupsBody({
         </Link>
       )}
 
-      {notice && <Alert variant={notice.ok ? "default" : "destructive"}>{notice.text}</Alert>}
-      {lastFailed.state === "failed" && <Alert variant="destructive">The last backup failed: {lastFailed.error}</Alert>}
+      {feedback && <Alert variant={feedback.ok ? "default" : "destructive"}>{feedback.text}</Alert>}
+      {hubDiskBackup.state === "failed" && (
+        <Alert variant="destructive">The last backup failed: {hubDiskBackup.error}</Alert>
+      )}
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap gap-2">
@@ -210,9 +219,13 @@ function DestinationItem({
   d: Destination;
   filesystems: string[];
   sampleName: (app: string) => string;
-  done: (text: string) => Promise<void>;
+  done: Done;
 }) {
   const [editing, setEditing] = React.useState(false);
+  const saved: Done = async (text) => {
+    setEditing(false);
+    await done(text);
+  };
   const remove = useAction(async () => {
     await api.removeDestination(d.name);
     await done(`Backups no longer go to ${d.description}.`);
@@ -230,7 +243,7 @@ function DestinationItem({
           <p className="min-w-0 flex-1 font-semibold break-words">{capitalize(d.description)}</p>
         </div>
         <dl className="grid gap-2 sm:grid-cols-2">
-          <Glance label="Last backup" tone={backup.state === "never" ? "none" : backup.state}>
+          <Glance label="Last backup" tone={toneOf(backup.state)}>
             {backup.state === "never" && "None yet"}
             {backup.state === "ok" && when(backup.at)}
             {backup.state === "failed" && (
@@ -242,7 +255,7 @@ function DestinationItem({
               </>
             )}
           </Glance>
-          <Glance label="Last test restore" tone={test.state === "never" ? "none" : test.state}>
+          <Glance label="Last test restore" tone={toneOf(test.state)}>
             {test.state === "never" && "Not tested yet"}
             {test.state === "ok" && (
               <>
@@ -261,9 +274,9 @@ function DestinationItem({
           (editing ? (
             <div className="border-t-2 border-border pt-4">
               {d.name === "external" ? (
-                <ExternalForm filesystems={filesystems} current={d} onCancel={() => setEditing(false)} done={done} />
+                <ExternalForm filesystems={filesystems} current={d} onCancel={() => setEditing(false)} done={saved} />
               ) : (
-                <BucketForm current={d} onCancel={() => setEditing(false)} done={done} />
+                <BucketForm current={d} onCancel={() => setEditing(false)} done={saved} />
               )}
             </div>
           ) : (
@@ -276,7 +289,7 @@ function DestinationItem({
                 question={`Stop backing up to ${d.description}? The backups already there stay.`}
                 confirmLabel="Stop backing up here"
                 pending={remove.pending}
-                onConfirm={() => void remove.run()}
+                onConfirm={remove.run}
               />
             </div>
           ))}
@@ -292,7 +305,7 @@ function Glance({
   children,
 }: {
   label: string;
-  tone: "ok" | "failed" | "none";
+  tone: Tone;
   children: React.ReactNode;
 }) {
   return (
@@ -306,7 +319,7 @@ function Glance({
   );
 }
 
-/** AddDestination is a button that opens the form adding a place for backups. */
+/** AddDestination is a button that opens the form adding a Backup Destination. */
 function AddDestination({
   label,
   icon: Icon,
@@ -385,8 +398,8 @@ function Field({
 }
 
 /**
- * DestinationForm sends a place's settings to the Hub, which reaches it and
- * checks it before saving anything.
+ * DestinationForm sends a Backup Destination's settings to the Hub, which
+ * reaches it and checks it before saving anything.
  */
 function DestinationForm({
   name,
@@ -439,7 +452,7 @@ const externalKinds: { kind: DestinationKind; label: string }[] = [
   { kind: "folder", label: "A folder where a drive or share is already mounted" },
 ];
 
-/** ExternalForm adds or replaces the drive or share backups go to. */
+/** ExternalForm adds or replaces the drive or share Backup Destination. */
 function ExternalForm({
   filesystems,
   current,
@@ -449,7 +462,7 @@ function ExternalForm({
   filesystems: string[];
   current?: Destination;
   onCancel: () => void;
-  done: (text: string) => Promise<void>;
+  done: Done;
 }) {
   const [kind, setKind] = React.useState<DestinationKind>(current?.kind ?? "drive");
   const kindId = React.useId();
@@ -531,7 +544,7 @@ function ExternalForm({
   );
 }
 
-/** BucketForm adds or replaces the S3-compatible bucket backups go to. */
+/** BucketForm adds or replaces the S3-compatible bucket Backup Destination. */
 function BucketForm({
   current,
   onCancel,
@@ -539,7 +552,7 @@ function BucketForm({
 }: {
   current?: Destination;
   onCancel: () => void;
-  done: (text: string) => Promise<void>;
+  done: Done;
 }) {
   return (
     <DestinationForm
@@ -583,7 +596,7 @@ function BackupItem({
 }: {
   backup: Backup;
   names: Map<string, string>;
-  done: (text: string) => Promise<void>;
+  done: Done;
 }) {
   const [app, setApp] = React.useState(b.apps[0] ?? "");
   const pickId = React.useId();
@@ -618,7 +631,7 @@ function BackupItem({
             question={`Restore ${name} to this backup? Its data now will be replaced by the backup's.`}
             confirmLabel={`Restore ${name}`}
             pending={restore.pending}
-            onConfirm={() => void restore.run()}
+            onConfirm={restore.run}
             size="default"
           />
         </div>

@@ -2,11 +2,12 @@ import { ArrowRight, CircleCheck, PackageCheck } from "lucide-react";
 import * as React from "react";
 
 import { api, ApiError, type AppUpdate, type Update } from "@/api";
-import { LoadedView, SectionPage, StatusDot, SubHeading, useLoad, when } from "@/components/section-page";
+import { LoadedView, SectionPage, StatusDot, SubHeading, when } from "@/components/section-page";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useAction } from "@/lib/use-action";
+import { useLoad } from "@/lib/use-load";
 
 const outcomes: Record<Update["outcome"], { text: string; ok: boolean }> = {
   updated: { text: "Updated", ok: true },
@@ -15,8 +16,8 @@ const outcomes: Record<Update["outcome"], { text: string; ok: boolean }> = {
 };
 
 /** releaseName names a Release; an empty one is what the Core was installed with. */
-function releaseName(v: string): string {
-  return v ? `OllinOne ${v}` : "As installed";
+function releaseName(v: string | null): string {
+  return v ? `OllinOne ${v}` : "The Release it was installed with";
 }
 
 /**
@@ -35,7 +36,7 @@ export function UpdatesPage() {
       throw err;
     }
   });
-  const [notice, setNotice] = React.useState("");
+  const [feedback, setFeedback] = React.useState("");
 
   return (
     <SectionPage title="Updates" lede="The Release this Hub runs, and new versions of your Apps.">
@@ -49,7 +50,7 @@ export function UpdatesPage() {
               <div className="min-w-0">
                 <p className="text-sm text-muted-foreground">This Hub runs</p>
                 <p className="font-display text-xl font-black">
-                  {u.release ? `OllinOne ${u.release}` : "The Release it was installed with"}
+                  {releaseName(u.release)}
                 </p>
               </div>
             </div>
@@ -73,7 +74,7 @@ export function UpdatesPage() {
 
       <section aria-labelledby="app-updates" className="flex flex-col gap-3">
         <SubHeading id="app-updates">App updates</SubHeading>
-        {notice && <Alert>{notice}</Alert>}
+        {feedback && <Alert>{feedback}</Alert>}
         <LoadedView value={apps}>
           {(list) =>
             list.length === 0 ? (
@@ -88,7 +89,7 @@ export function UpdatesPage() {
                     key={u.appId}
                     update={u}
                     onUpdated={async (text) => {
-                      setNotice(text);
+                      setFeedback(text);
                       await reloadApps();
                     }}
                   />
@@ -99,30 +100,13 @@ export function UpdatesPage() {
         </LoadedView>
       </section>
 
-      <section aria-labelledby="release-history" className="flex flex-col gap-3">
-        <SubHeading id="release-history">Release history</SubHeading>
-        <LoadedView value={release}>
-          {(u) =>
-            u.history.length === 0 ? (
-              <p className="text-muted-foreground">No updates yet.</p>
-            ) : (
-              <Card className="overflow-hidden">
-                <ul className="divide-y-2 divide-border">
-                  {u.history.map((e) => (
-                    <HistoryItem key={`${e.startedAt}/${e.to}`} entry={e} />
-                  ))}
-                </ul>
-              </Card>
-            )
-          }
-        </LoadedView>
-      </section>
+      {release.state === "loaded" && <ReleaseHistory history={release.data.history} />}
     </SectionPage>
   );
 }
 
 /** AppUpdateItem offers one App's new version, with its notes, for the Admin to approve. */
-function AppUpdateItem({ update: u, onUpdated }: { update: AppUpdate; onUpdated: (notice: string) => Promise<void> }) {
+function AppUpdateItem({ update: u, onUpdated }: { update: AppUpdate; onUpdated: (feedback: string) => Promise<void> }) {
   const action = useAction(async () => {
     await api.updateApp(u.appId, u.version);
     await onUpdated(`${u.name} was updated to ${u.version}.`);
@@ -155,6 +139,26 @@ function AppUpdateItem({ update: u, onUpdated }: { update: AppUpdate; onUpdated:
         </div>
       </Card>
     </li>
+  );
+}
+
+/** ReleaseHistory is how each update of the Release went. */
+function ReleaseHistory({ history }: { history: Update[] }) {
+  return (
+    <section aria-labelledby="release-history" className="flex flex-col gap-3">
+      <SubHeading id="release-history">Release history</SubHeading>
+      {history.length === 0 ? (
+        <p className="text-muted-foreground">No updates yet.</p>
+      ) : (
+        <Card className="overflow-hidden">
+          <ul className="divide-y-2 divide-border">
+            {history.map((e) => (
+              <HistoryItem key={`${e.startedAt}/${e.to}`} entry={e} />
+            ))}
+          </ul>
+        </Card>
+      )}
+    </section>
   );
 }
 

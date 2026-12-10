@@ -5,7 +5,7 @@ import { Loading } from "@/components/flow-screen";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { errorText } from "@/session";
+import type { Loaded } from "@/lib/use-load";
 
 /** SectionPage is one section of the settings area: its heading, a lede, and the rest. */
 export function SectionPage({
@@ -44,30 +44,6 @@ export function SubHeading({ children, id }: { children: React.ReactNode; id?: s
   );
 }
 
-export type Loaded<T> = { state: "loading" } | { state: "loaded"; data: T } | { state: "failed"; message: string };
-
-/**
- * useLoad asks the Hub for what a screen shows, once and again on reload.
- * A reload keeps showing what was loaded until the new answer comes.
- */
-export function useLoad<T>(load: () => Promise<T>): [Loaded<T>, () => Promise<void>] {
-  const [value, setValue] = React.useState<Loaded<T>>({ state: "loading" });
-  const latest = React.useRef(load);
-  latest.current = load;
-  const reload = React.useCallback(async () => {
-    try {
-      const data = await latest.current();
-      setValue({ state: "loaded", data });
-    } catch (err) {
-      setValue({ state: "failed", message: errorText(err) });
-    }
-  }, []);
-  React.useEffect(() => {
-    void reload();
-  }, [reload]);
-  return [value, reload];
-}
-
 /** LoadedView shows a load's progress or failure, and children once it is in. */
 export function LoadedView<T>({ value, children }: { value: Loaded<T>; children: (data: T) => React.ReactNode }) {
   if (value.state === "loading") return <Loading />;
@@ -80,8 +56,16 @@ export function when(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-/** StatusDot marks a line as fine, failed or not yet known. */
-export function StatusDot({ tone }: { tone: "ok" | "failed" | "none" }) {
+/** Tone is how a line went: fine, failed, or not yet at all. */
+export type Tone = "ok" | "failed" | "none";
+
+/** toneOf is the Tone of a backup or Test Restore glance's state. */
+export function toneOf(state: "ok" | "failed" | "never"): Tone {
+  return state === "never" ? "none" : state;
+}
+
+/** StatusDot marks a line with its Tone. */
+export function StatusDot({ tone }: { tone: Tone }) {
   return (
     <span
       aria-hidden="true"
@@ -113,7 +97,8 @@ export function ConfirmButton({
   question: React.ReactNode;
   confirmLabel: string;
   pending: boolean;
-  onConfirm: () => void;
+  /** onConfirm runs the action; the question closes once it is done. */
+  onConfirm: () => Promise<void>;
   variant?: "outline" | "secondary" | "default";
   size?: "sm" | "default";
   disabled?: boolean;
@@ -129,7 +114,14 @@ export function ConfirmButton({
     <div className="flex w-full flex-col gap-2 rounded-2xl bg-secondary p-3" role="group" aria-label={label}>
       <p className="text-[15px]">{question}</p>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="destructive" size="sm" disabled={pending} onClick={onConfirm} autoFocus>
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          disabled={pending}
+          onClick={() => void onConfirm().then(() => setAsking(false))}
+          autoFocus
+        >
           {pending ? "Working…" : confirmLabel}
         </Button>
         <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={() => setAsking(false)}>

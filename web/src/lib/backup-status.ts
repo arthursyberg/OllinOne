@@ -1,9 +1,9 @@
-// How backing up to a place, and test-restoring from it, last went: what
-// the Backups screen shows of each Backup Destination at a glance. No
+// How the last backup to a Backup Destination, and the last Test Restore
+// from it, went: what the Backups screen shows of each at a glance. No
 // imports but types, so `node --test` runs it as it is.
 import type { Destination, TestRestoreResult } from "../api";
 
-/** BackupGlance is how the last backup to a place went. */
+/** BackupGlance is how the last backup to a Backup Destination went. */
 export type BackupGlance =
   | { state: "never" }
   | { state: "ok"; at: string }
@@ -23,12 +23,13 @@ export function backupGlance(d: Pick<Destination, "lastSuccessAt" | "lastFailure
   return { state: "never" };
 }
 
-/** TestRestoreGlance is how the last Test Restore from a place went. */
+/** TestRestoreGlance is how the last Test Restore from a Backup Destination went. */
 export type TestRestoreGlance =
   | { state: "never" }
   | { state: "ok"; at: string; app: string }
   | { state: "failed"; at: string; error: string };
 
+/** testRestoreGlance says whether the last Test Restore passed, and what it brought back. */
 export function testRestoreGlance(d: Pick<Destination, "lastTestAt" | "lastTestApp" | "lastTestError">): TestRestoreGlance {
   if (!d.lastTestAt) return { state: "never" };
   if (d.lastTestError) return { state: "failed", at: d.lastTestAt, error: d.lastTestError };

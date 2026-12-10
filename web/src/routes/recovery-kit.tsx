@@ -3,7 +3,6 @@ import { Link, Navigate, useNavigate } from "react-router";
 
 import { api } from "@/api";
 import { FlowScreen, Loading } from "@/components/flow-screen";
-import { useLoad } from "@/components/section-page";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -11,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { download, recoveryKitText } from "@/lib/recovery-kit";
 import { useAction } from "@/lib/use-action";
+import { useLoad } from "@/lib/use-load";
 import { useUser } from "@/session";
 
 /**
@@ -35,7 +35,8 @@ function RecoveryKitPrompt() {
   if (kit.state === "loading") return <Loading />;
   if (kit.state === "failed")
     return (
-      <FlowScreen icon={ShieldCheck} title="Your Recovery Kit" lede={kit.message}>
+      <FlowScreen icon={ShieldCheck} title="Your Recovery Kit">
+        <Alert variant="destructive">{kit.message}</Alert>
         <BackHome />
       </FlowScreen>
     );

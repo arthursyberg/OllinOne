@@ -24,7 +24,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Build front end
         working-directory: web
-        run: npm ci && npm run build
+        run: npm ci && npm run build && npm test
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...

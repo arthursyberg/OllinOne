@@ -3,18 +3,24 @@ import { Link } from "react-router";
 
 import { api, type Alert } from "@/api";
 import { Illustration } from "@/components/illustration";
-import { LoadedView, SectionPage, useLoad, when } from "@/components/section-page";
+import { LoadedView, SectionPage, when } from "@/components/section-page";
 import { Card } from "@/components/ui/card";
+import { useLoad } from "@/lib/use-load";
 
-/** The settings section where an Alert of each kind can be dealt with. */
-function sectionFor(kind: string): { to: string; label: string } | null {
-  if (kind.startsWith("backup_") || kind === "test_restore_failed" || kind === "restore_failed")
-    return { to: "/settings/backups", label: "Go to Backups" };
-  if (kind.startsWith("update_")) return { to: "/settings/updates", label: "Go to Updates" };
-  if (kind.startsWith("app_")) return { to: "/settings/apps", label: "Go to Apps" };
-  if (kind.startsWith("tunnel_")) return { to: "/settings/tunnel", label: "Go to Tunnel" };
-  return null;
-}
+const backups = { to: "/settings/backups", label: "Go to Backups" };
+const updates = { to: "/settings/updates", label: "Go to Updates" };
+const apps = { to: "/settings/apps", label: "Go to Apps" };
+
+/** Where an Alert of each kind (internal/alerts) can be dealt with; kinds not listed have no one place. */
+const sectionFor: Record<string, { to: string; label: string } | undefined> = {
+  backup_failed: backups,
+  backup_overdue: backups,
+  test_restore_failed: backups,
+  restore_failed: backups,
+  update_rolled_back: updates,
+  update_rollback_failed: updates,
+  app_unhealthy: apps,
+};
 
 /**
  * AlertsPage lists what the Hub has raised for Admins to look at. An Alert
@@ -46,7 +52,7 @@ export function AlertsPage() {
 }
 
 function AlertItem({ alert }: { alert: Alert }) {
-  const go = sectionFor(alert.kind);
+  const go = sectionFor[alert.kind];
   return (
     <li>
       <Card className="flex gap-3.5 p-4">

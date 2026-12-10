@@ -252,6 +252,25 @@ export interface Tunnel {
   origin: string;
 }
 
+/** A new token (and maybe domain) for the Tunnel, waiting for its link. */
+export interface TunnelChange {
+  domain: string;
+  hubUrl: string;
+  /** The routes to add in the Cloudflare dashboard for the new tunnel. */
+  routes: { hostname: string; service: string }[];
+  expiresAt: string;
+  /** The one-time link that proves the routes work; shown only when made. */
+  url?: string;
+}
+
+/** Tunnel Repair, at the Core's own address; see internal/api/tunnel_repair.go. */
+export interface TunnelRepairStatus {
+  open: boolean;
+  domain?: string;
+  hubUrl?: string;
+  change?: TunnelChange;
+}
+
 export interface SisterApp {
   id: string;
   stores: { appStore?: string; playStore?: string };
@@ -414,6 +433,10 @@ export const api = {
   updates: () => call<Updates>("GET", "/updates"),
   alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
   tunnel: () => call<Tunnel>("GET", "/tunnel"),
+  tunnelRepair: () => call<TunnelRepairStatus>("GET", "/tunnel-repair"),
+  repairTunnel: (recoveryCode: string, token: string, domain: string) =>
+    call<{ change: TunnelChange }>("POST", "/tunnel-repair", { recoveryCode, token, domain }),
+  verifyTunnelRepair: (token: string) => call<Tunnel & { warning?: string }>("POST", "/tunnel-repair/verify", { token }),
 
   shop: (query: ShopQuery = {}) => {
     const params = new URLSearchParams();

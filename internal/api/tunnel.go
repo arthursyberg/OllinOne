@@ -84,8 +84,9 @@ func (s *server) door(r *http.Request) string {
 }
 
 // coreDoor serves only first-run setup at the Core's own address, and
-// nothing once setup is done: browsers are sent to the Hub's address
-// through the Tunnel then. The health endpoint answers there always.
+// once setup is done only Tunnel Repair (see serveTunnelRepair): browsers
+// are sent to the Hub's address through the Tunnel otherwise. The health
+// endpoint answers there always.
 func (s *server) coreDoor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
@@ -99,10 +100,16 @@ func (s *server) coreDoor(next http.Handler) http.Handler {
 			return
 		}
 		if step == stepDone {
+			if s.serveTunnelRepair(next, w, r) {
+				return
+			}
 			if st.Domain == "" {
 				writeError(w, http.StatusNotFound, "not_found", "the Hub is not served at this address")
 				return
 			}
+			// Never from a browser's cache: it would hide Tunnel Repair
+			// from an Admin who opened this address before.
+			w.Header().Set("Cache-Control", "no-store")
 			http.Redirect(w, r, tunnel.HubURL(st.Domain)+r.URL.RequestURI(), http.StatusPermanentRedirect)
 			return
 		}
@@ -138,13 +145,20 @@ func (s *server) internalDoor(next http.Handler) http.Handler {
 // atCoreFromHome refuses requests that do not come to the Core's own
 // address from the home network: the Tunnel steps of first-run setup.
 func (s *server) atCoreFromHome(next http.HandlerFunc) http.HandlerFunc {
+	return s.homeDoorOnly("this step of setup", "first-run setup", next)
+}
+
+// homeDoorOnly refuses requests that do not come to the Core's own
+// address from the home network, naming what is served only there: the
+// Tunnel steps of first-run setup, and Tunnel Repair.
+func (s *server) homeDoorOnly(what, whole string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.door(r) != router.DoorCore {
-			writeError(w, http.StatusForbidden, "not_at_core_address", "this step of setup is only at the Core's own address, on the home network")
+			writeError(w, http.StatusForbidden, "not_at_core_address", what+" is only at the Core's own address, on the home network")
 			return
 		}
 		if !s.Home.FromHome(r, s.Proxies) {
-			writeError(w, http.StatusForbidden, "not_home_network", "first-run setup is only reachable from the home network")
+			writeError(w, http.StatusForbidden, "not_home_network", whole+" is only reachable from the home network")
 			return
 		}
 		next(w, r)
@@ -274,8 +288,10 @@ func (s *server) tunnelError(w http.ResponseWriter, r *http.Request, err error) 
 	case errors.Is(err, tunnel.ErrBadDomain):
 		writeError(w, http.StatusBadRequest, "bad_domain", err.Error())
 	case errors.Is(err, tunnel.ErrNoToken), errors.Is(err, tunnel.ErrNoDomain), errors.Is(err, tunnel.ErrVerified),
-		errors.Is(err, tunnel.ErrNotVerified):
+		errors.Is(err, tunnel.ErrNotVerified), errors.Is(err, tunnel.ErrNotSetUp):
 		writeError(w, http.StatusConflict, "wrong_step", err.Error())
+	case errors.Is(err, tunnel.ErrBadChangeLink):
+		writeError(w, http.StatusGone, "link_invalid", err.Error())
 	case errors.Is(err, tunnel.ErrBadSetupToken):
 		writeError(w, http.StatusGone, "setup_token_invalid", err.Error())
 	case errors.As(err, &check):

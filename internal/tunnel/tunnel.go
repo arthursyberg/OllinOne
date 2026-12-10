@@ -41,9 +41,9 @@ type Connector interface {
 	// Start runs cloudflared with token, replacing any cloudflared the
 	// Hub ran before. It does not wait for the tunnel to connect.
 	Start(ctx context.Context, token string) error
-	// Running reports whether cloudflared is running, as the Hub would
-	// start it now.
-	Running(ctx context.Context) (bool, error)
+	// Running reports whether cloudflared is running with token, as the
+	// Hub would start it now.
+	Running(ctx context.Context, token string) (bool, error)
 	// Ready reports whether cloudflared has a connection to Cloudflare.
 	Ready(ctx context.Context) bool
 	// Logs returns the last lines cloudflared wrote.
@@ -106,9 +106,17 @@ type Config struct {
 	Apply     Applier
 	// CheckTimeout bounds how long a new tunnel may take to connect.
 	CheckTimeout time.Duration
-	// SetupTokenLifetime is how long a setup link works.
+	// SetupTokenLifetime is how long a setup link works, and how long a
+	// Change waits for its link before it is given up.
 	SetupTokenLifetime time.Duration
-	Log                *slog.Logger
+	// RepairAfter is how long the Tunnel must be down before Tunnel
+	// Repair opens and an Alert is raised.
+	RepairAfter time.Duration
+	// Trial serves the Hub at https://hub.<domain> through the Tunnel
+	// while a Change to that domain waits for its link, so the link can
+	// prove the new routes work; "" stops. Nil when nothing needs it.
+	Trial func(ctx context.Context, domain string) error
+	Log   *slog.Logger
 }
 
 // Service is the Tunnel.
@@ -116,6 +124,9 @@ type Service struct {
 	cfg Config
 	// mu serialises changes to the Tunnel.
 	mu sync.Mutex
+	// outageMu guards outage, which the watcher and requests update.
+	outageMu sync.Mutex
+	outage   outage
 }
 
 // New returns the Tunnel service.
@@ -126,7 +137,10 @@ func New(cfg Config) *Service {
 	if cfg.SetupTokenLifetime <= 0 {
 		cfg.SetupTokenLifetime = 10 * time.Minute
 	}
-	return &Service{cfg: cfg}
+	if cfg.RepairAfter <= 0 {
+		cfg.RepairAfter = 5 * time.Minute
+	}
+	return &Service{cfg: cfg, outage: outage{threshold: cfg.RepairAfter}}
 }
 
 // sealLabel seals the token. It keeps the label tokens were sealed under
@@ -136,6 +150,8 @@ const sealLabel = "remote-access"
 type saved struct {
 	domain, tunnelID, token string
 	verified                bool
+	// changing says a Change waits for its link (see BeginChange).
+	changing bool
 }
 
 // status is v as Status, with whether cloudflared is connected now.
@@ -146,8 +162,9 @@ func (v saved) status(connected bool) Status {
 func (s *Service) load(ctx context.Context) (saved, bool, error) {
 	var v saved
 	var sealed []byte
-	err := s.cfg.DB.QueryRow(ctx, `SELECT domain, tunnel_id, token_sealed, verified FROM tunnel`).
-		Scan(&v.domain, &v.tunnelID, &sealed, &v.verified)
+	err := s.cfg.DB.QueryRow(ctx, `SELECT domain, tunnel_id, token_sealed, verified,
+			change_link_hash IS NOT NULL FROM tunnel`).
+		Scan(&v.domain, &v.tunnelID, &sealed, &v.verified, &v.changing)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return saved{}, false, nil
 	}
@@ -192,7 +209,14 @@ func (s *Service) Resume(ctx context.Context) error {
 	if !ok {
 		return s.cfg.Connector.Stop(ctx)
 	}
-	running, err := s.cfg.Connector.Running(ctx)
+	if v.changing {
+		// A Change waited for its link when the Hub stopped: give it up.
+		// Its new token may still run, and is replaced below.
+		if err := s.dropChange(ctx); err != nil {
+			return err
+		}
+	}
+	running, err := s.cfg.Connector.Running(ctx, v.token)
 	if err != nil || running {
 		return err
 	}

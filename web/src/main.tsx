@@ -20,6 +20,7 @@ import { ShopAppPage, ShopPage } from "@/routes/shop";
 import { AppSignInPage, SignInPage } from "@/routes/sign-in";
 import { UpdatesPage } from "@/routes/updates-page";
 import { UsersPage } from "@/routes/users";
+import { TunnelRepairPage } from "@/routes/tunnel-repair";
 import { SessionProvider } from "@/session";
 
 function App() {
@@ -47,6 +48,7 @@ function App() {
           </SignedIn>
         }
       />
+      <Route path="/tunnel-repair" element={<TunnelRepairPage />} />
 
       {/* Everything a signed-in User sees, in the shell. */}
       <Route

@@ -86,7 +86,8 @@ type Users interface {
 // Restrictions say whether a User may open an App (see
 // internal/restrictions). An App's client id is its App id.
 type Restrictions interface {
-	Allowed(ctx context.Context, appID string, userID int64) (bool, error)
+	// Allowed asks through db: the pool or a transaction.
+	Allowed(ctx context.Context, db queryRower, appID string, userID int64) (bool, error)
 }
 
 // AppURL returns the address an installed App is served at.
@@ -420,7 +421,7 @@ func (p *Provider) Approve(ctx context.Context, id, binding string, u identity.U
 	if a.phone() && agreedAs != u.Username {
 		return "", ErrOtherUser
 	}
-	if err := p.store.checkAllowed(ctx, a.appID, u.ID); err != nil {
+	if err := p.store.checkAllowed(ctx, p.store.db, a.appID, u.ID); err != nil {
 		return "", err
 	}
 	tag, err := p.store.db.Exec(ctx, `UPDATE oidc_auth_requests SET user_id = $2, auth_time = now()

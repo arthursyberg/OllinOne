@@ -29,7 +29,7 @@ func asList(v any) []any {
 // config builds Caddy's config and reads it back as JSON, as Caddy would.
 func config(t *testing.T, tunnelHub string, apps []AppRoute) map[string]any {
 	t.Helper()
-	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa"}, HubUpstream: "hub:8080"})
+	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa"}, HubUpstream: Upstream("hub", "ollinone_hub", "8080")})
 	raw, err := json.Marshal(r.caddyConfig(tunnelHub, apps))
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func config(t *testing.T, tunnelHub string, apps []AppRoute) map[string]any {
 	return out["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)
 }
 
-var notes = AppRoute{AppID: "org.example.notes", Host: "notes.hub.home.arpa", TunnelHost: "notes.example.com", Upstream: "notes-web:8080"}
+var notes = AppRoute{AppID: "org.example.notes", Host: "notes.hub.home.arpa", TunnelHost: "notes.example.com", Upstream: "notes-web.notes:8080"}
 
 func TestBeforeTheDomainIsSetTheTunnelServesNothing(t *testing.T) {
 	servers := config(t, "", []AppRoute{notes})
@@ -105,7 +105,7 @@ func TestTheCoreAddressReachesTheHub(t *testing.T) {
 // While a change of domain is verified, the Tunnel serves the Hub at its
 // name under the new domain too, ahead of any App, and Apps stay put.
 func TestWhileADomainChangeIsVerifiedTheHubIsServedAtBothNames(t *testing.T) {
-	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa"}, HubUpstream: "hub:8080"})
+	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa"}, HubUpstream: Upstream("hub", "ollinone_hub", "8080")})
 	if err := r.SetTrialHub(t.Context(), "hub.example.org"); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestAnAppCannotTakeTheHubsTunnelAddress(t *testing.T) {
 // every App at their home addresses over plain HTTP, on a port no Core
 // publishes. Caddy ends HTTPS nowhere and holds no certificate authority.
 func TestInsideTheCoreEverythingIsPlainHTTP(t *testing.T) {
-	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa", "192.168.1.188"}, HubUpstream: "hub:8080"})
+	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa", "192.168.1.188"}, HubUpstream: Upstream("hub", "ollinone_hub", "8080")})
 	raw, err := json.Marshal(r.caddyConfig("hub.example.com", []AppRoute{notes}))
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +186,7 @@ func TestEveryRouteHasItsOwnID(t *testing.T) {
 // Caddy refuses a config in which two routes share an @id, which would
 // take every App's route down with theirs.
 func TestAppsWhoseIDsDifferOnlyInPunctuationGetTheirOwnRouteIDs(t *testing.T) {
-	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa"}, HubUpstream: "hub:8080"})
+	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa"}, HubUpstream: Upstream("hub", "ollinone_hub", "8080")})
 	raw, err := json.Marshal(r.caddyConfig("hub.example.com", []AppRoute{
 		{AppID: "org.a-b", Host: "one.hub.home.arpa", TunnelHost: "one.example.com", Upstream: "one:80"},
 		{AppID: "org.a.b", Host: "two.hub.home.arpa", TunnelHost: "two.example.com", Upstream: "two:80"},

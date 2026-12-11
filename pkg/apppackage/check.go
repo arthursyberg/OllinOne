@@ -147,6 +147,7 @@ func (c *checker) manifest(m *Manifest) {
 	}
 	storage := c.needs(m.Needs)
 	c.images(m.Images, storage)
+	c.databaseNames(m)
 	c.web(m.Web)
 	c.settings(m.Settings)
 	c.oidc(m.OIDC)
@@ -310,6 +311,17 @@ func (c *checker) images(images []Image, storage map[string]bool) {
 	}
 	if webs != 1 {
 		c.add("images", "exactly one image must be marked web: true, found %d", webs)
+	}
+}
+
+// databaseNames refuses an image named like a database server the App asks
+// for: the App reaches that server by its engine's name on its own network,
+// and half its connections would go to the image's container instead.
+func (c *checker) databaseNames(m *Manifest) {
+	for i, img := range m.Images {
+		if slices.ContainsFunc(m.Needs.Databases, func(d Database) bool { return d.Engine == img.Name }) {
+			c.add(fmt.Sprintf("images[%d].name", i), "%q is the name the App reaches its %s databases by", img.Name, img.Name)
+		}
 	}
 }
 

@@ -26,7 +26,7 @@ Required fields are required of every App, even one that stores nothing. Those i
 | `changes` | No | What is new in this version; see [Updates](#updates) |
 | `dataVersion` | Yes | A whole number, 1 or more; see [Data version](#data-version). An App that stores nothing writes `1`. |
 | `images` | Yes | At least one, with exactly one marked `web: true` |
-| `images[].name` | Yes | Lower-case letters, digits and hyphens, at most 63, starting with a letter; each name once |
+| `images[].name` | Yes | Lower-case letters, digits and hyphens, at most 63, starting with a letter; each name once. Not `postgres` or `redis` if `needs.databases` asks for that engine: the App reaches its databases at that name. |
 | `images[].image` | Yes | Pinned by digest, as `name@sha256:<64 hex digits>`; see [Images](#images) |
 | `images[].web` | On one image | `true` on the image that answers at the App's address |
 | `images[].mounts` | No | List of `storage`, the name of an area in `needs.storage`, and `path`, an absolute path in the container; see [File storage](#file-storage) |

@@ -24,8 +24,20 @@ type Config struct {
 	CaddyAdmin string
 	// HubHosts are the addresses the Hub is served at (names or IPs).
 	HubHosts []string
-	// HubUpstream is where Caddy reaches the Hub, e.g. hub:8080.
+	// HubUpstream is where Caddy reaches the Hub (see Upstream).
 	HubUpstream string
+}
+
+// Upstream is the address at which Caddy dials port of container, a
+// container's name or alias, on the Docker network named network.
+//
+// Caddy is on every App's network, and Docker looks a bare name up on all of
+// them. An App picks its containers' names on its own network, so it could
+// answer to a bare name meant for the Hub or another App. Docker looks
+// <container>.<network> up on that network alone, and no App can take the
+// whole as a name of its own: an image's name holds no dot.
+func Upstream(container, network, port string) string {
+	return net.JoinHostPort(container+"."+network, port)
 }
 
 // TunnelPort is the port of Caddy's plain-HTTP server for the Tunnel:
@@ -73,8 +85,8 @@ type AppRoute struct {
 	// TunnelHost is the App's address under the Admin's own domain, such
 	// as notes.example.com, once the Tunnel's domain is set; empty before.
 	TunnelHost string
-	// Upstream is where Caddy reaches the App's web container, host:port
-	// on the App's network.
+	// Upstream is where Caddy reaches the App's web container, on the
+	// App's network (see Upstream).
 	Upstream string
 }
 

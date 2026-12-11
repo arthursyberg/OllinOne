@@ -54,7 +54,10 @@ type config struct {
 	// by it inside the Core.
 	HubName string
 
-	// OLLINONE_HUB_UPSTREAM: where Caddy reaches this process.
+	// HubUpstream is where Caddy reaches this process: the Hub's Compose
+	// service on the platform's network. It is no setting, because a Core
+	// keeps the compose.yaml it was installed with when it updates, and older
+	// ones set it to a name an App could take (see router.Upstream).
 	HubUpstream string
 	// OLLINONE_HOME_NETWORKS: comma-separated CIDRs counted as the home
 	// network; empty means the default (see internal/homenet).
@@ -164,7 +167,6 @@ func loadConfig(getenv func(string) string) (config, error) {
 		OfficialSource:      sourceURL(get("OLLINONE_OFFICIAL_SOURCE", sources.OfficialURL)),
 		CommunitySource:     sourceURL(get("OLLINONE_COMMUNITY_SOURCE", sources.CommunityURL)),
 		SourcesCache:        get("OLLINONE_SOURCES_CACHE", "/tmp/ollinone-sources"),
-		HubUpstream:         get("OLLINONE_HUB_UPSTREAM", "hub:8080"),
 		HomeNetworks:        get("OLLINONE_HOME_NETWORKS", ""),
 		TrustedProxies:      splitList(get("OLLINONE_TRUSTED_PROXIES", "caddy")),
 		DataDiskPath:        get("OLLINONE_DATA_DISK_PATH", "/var/lib/ollinone/backup"),
@@ -183,6 +185,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if c.PlatformNetwork == "" {
 		c.PlatformNetwork = c.Instance + "_hub"
 	}
+	_, port, err := net.SplitHostPort(c.Listen)
+	if err != nil {
+		return c, errors.New("OLLINONE_LISTEN is not a listen address such as :8080")
+	}
+	c.HubUpstream = router.Upstream("hub", c.PlatformNetwork, port)
 	tunnelTimeout, err := time.ParseDuration(get("OLLINONE_TUNNEL_CHECK_TIMEOUT", "30s"))
 	if err != nil || tunnelTimeout <= 0 {
 		return c, errors.New("OLLINONE_TUNNEL_CHECK_TIMEOUT is not a duration such as 30s")

@@ -16,8 +16,8 @@ import (
 //
 // A phone's Sister App signs in the same way, but the page must ask the
 // User first, whoever the browser is already signed in as: it reads what
-// the request is for here, and approving it must say the User agreed. The
-// answer then is the Sister App's own address.
+// the request is for here, and approving it must say that the User agreed and
+// whom the question named. The answer then is the Sister App's own address.
 //
 // Only the browser that started the sign-in may read or approve it: the
 // Provider gave that browser a cookie, sent only to these endpoints.
@@ -69,11 +69,13 @@ func (s *server) appSignIn(w http.ResponseWriter, r *http.Request) {
 		Request string `json:"request"`
 		// Confirmed says the User agreed to sign the phone in.
 		Confirmed bool `json:"confirmed"`
+		// Username is the User the question about the phone named.
+		Username string `json:"username"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	next, err := s.OIDC.Approve(r.Context(), in.Request, bindingOf(r, in.Request), currentUser(r), in.Confirmed)
+	next, err := s.OIDC.Approve(r.Context(), in.Request, bindingOf(r, in.Request), currentUser(r), in.Confirmed, in.Username)
 	if err != nil {
 		s.appSignInError(w, r, err)
 		return
@@ -85,6 +87,8 @@ func (s *server) appSignInError(w http.ResponseWriter, r *http.Request, err erro
 	switch {
 	case errors.Is(err, oidcprovider.ErrNotConfirmed):
 		writeError(w, http.StatusUnprocessableEntity, "confirmation_required", err.Error())
+	case errors.Is(err, oidcprovider.ErrOtherUser):
+		writeError(w, http.StatusConflict, "user_changed", err.Error())
 	case errors.Is(err, oidcprovider.ErrNotAllowed):
 		writeError(w, http.StatusForbidden, "app_not_allowed", err.Error())
 	case errors.Is(err, oidcprovider.ErrRequestInvalid):

@@ -514,9 +514,10 @@ export const api = {
   setAppRestriction: (id: string, r: AppRestriction) =>
     call<AppRestriction>("PUT", `/apps/${encodeURIComponent(id)}/restriction`, r),
   appSignInQuestion: (request: string) => call<AppSignInQuestion>("GET", `/app-sign-in/${encodeURIComponent(request)}`),
-  // confirmed says the User agreed to sign a phone in; the Hub refuses a phone's without it.
-  approveAppSignIn: (request: string, confirmed: boolean) =>
-    call<{ redirect: string }>("POST", "/app-sign-in", { request, confirmed }),
+  // agreedAs is the User who agreed to sign a phone in, as the question named them. The Hub
+  // refuses a phone's without it, or if the browser is signed in as someone else by now.
+  approveAppSignIn: (request: string, agreedAs?: string) =>
+    call<{ redirect: string }>("POST", "/app-sign-in", { request, confirmed: agreedAs !== undefined, username: agreedAs }),
   install: (appId: string, settings: SettingValues = {}) =>
     call<{ app: InstalledApp }>("POST", "/apps", { appId, settings }),
   appUpdates: () => call<{ updates: AppUpdate[] }>("GET", "/apps/updates"),

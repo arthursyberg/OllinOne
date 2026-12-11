@@ -148,9 +148,18 @@ func (p *sisterApp) open(browser *harness.Client) string {
 	return at.Query().Get("request")
 }
 
-// agree answers the Hub's question on its sign-in page: the User agrees.
-func agree(browser *harness.Client, request string) *harness.Response {
-	return browser.Post("/api/v1/app-sign-in", map[string]any{"request": request, "confirmed": true})
+// agree answers the Hub's question on its sign-in page, which names the
+// User the browser is signed in as: they agree.
+func agree(t *testing.T, browser *harness.Client, request string) *harness.Response {
+	t.Helper()
+	var now struct{ User struct{ Username string } }
+	browser.Get("/api/v1/session").JSON(t, &now)
+	return agreeAs(browser, request, now.User.Username)
+}
+
+// agreeAs answers a question that named the User username.
+func agreeAs(browser *harness.Client, request, username string) *harness.Response {
+	return browser.Post("/api/v1/app-sign-in", map[string]any{"request": request, "confirmed": true, "username": username})
 }
 
 // code is the code the Hub sends the User back to the app with.
@@ -181,7 +190,7 @@ func (p *sisterApp) redeem(code, verifier string) *harness.Response {
 func pair(t *testing.T, hub *harness.Hub, user *harness.Client, appID, device string) *sisterApp {
 	t.Helper()
 	phone := scan(t, hub, qrCodes(t, user)[appID].URI, device)
-	r := phone.redeem(phone.code(agree(user, phone.open(user))), phone.verifier)
+	r := phone.redeem(phone.code(agree(t, user, phone.open(user))), phone.verifier)
 	wantStatus(t, "signing in on "+device, r, http.StatusOK)
 	return phone
 }
@@ -266,11 +275,11 @@ func TestAUserConnectsAPhoneBySigningInAtTheHub(t *testing.T) {
 	phone := scan(t, hub, qrCodes(t, bo)[notesID].URI, "Bo's phone")
 	browser := hub.Client(t)
 	request := phone.open(browser)
-	wantError(t, "agreeing before signing in", agree(browser, request), http.StatusUnauthorized, "not_signed_in")
+	wantError(t, "agreeing before signing in", agree(t, browser, request), http.StatusUnauthorized, "not_signed_in")
 	wantError(t, "signing in without the two-factor code", signIn(browser, map[string]string{"username": "bo", "password": password}),
 		http.StatusUnauthorized, "second_factor_required")
 	wantStatus(t, "signing in", signIn(browser, map[string]string{"username": "bo", "password": password, "code": auth.code()}), http.StatusOK)
-	code := phone.code(agree(browser, request))
+	code := phone.code(agree(t, browser, request))
 	if list := devices(t, bo, "/api/v1/me/devices"); len(list) != 0 {
 		t.Fatalf("before the app has its tokens, bo's phones are %+v", list)
 	}
@@ -385,13 +394,17 @@ func TestTheHubAsksBeforeSigningAPhoneIn(t *testing.T) {
 
 	// Another browser, even one signed in, can neither read nor answer it.
 	wantError(t, "another browser reading the question", readQuestion(admin, request), http.StatusNotFound, "sign_in_request_invalid")
-	wantError(t, "another browser answering it", agree(admin, request), http.StatusNotFound, "sign_in_request_invalid")
+	wantError(t, "another browser answering it", agree(t, admin, request), http.StatusNotFound, "sign_in_request_invalid")
 	wantError(t, "reading an unknown question", readQuestion(bo, "nope"), http.StatusNotFound, "sign_in_request_invalid")
 
 	// Someone else can use their own account instead, in the same browser.
+	// A question that still named bo, because another tab changed who is
+	// signed in, does not sign the phone in as them, and stays open.
 	wantStatus(t, "signing bo out", bo.Do(http.MethodDelete, "/api/v1/session", nil), http.StatusNoContent)
 	wantStatus(t, "signing in as cy", signIn(bo, map[string]string{"username": "cy", "password": "cy's long password"}), http.StatusOK)
-	agreed := agree(bo, request)
+	wantError(t, "agreeing as bo, signed in as cy", agreeAs(bo, request, "bo"), http.StatusConflict, "user_changed")
+	wantError(t, "agreeing without saying as whom", agreeAs(bo, request, ""), http.StatusConflict, "user_changed")
+	agreed := agreeAs(bo, request, "cy")
 	wantStatus(t, "trading the code", phone.redeem(phone.code(agreed), phone.verifier), http.StatusOK)
 	if phone.username != "cy" {
 		t.Fatalf("the phone is signed in as %q, want cy", phone.username)
@@ -400,7 +413,7 @@ func TestTheHubAsksBeforeSigningAPhoneIn(t *testing.T) {
 		t.Fatalf("cy's phones are %+v", list)
 	}
 	wantError(t, "reading an answered question", readQuestion(bo, request), http.StatusNotFound, "sign_in_request_invalid")
-	wantError(t, "answering twice", agree(bo, request), http.StatusNotFound, "sign_in_request_invalid")
+	wantError(t, "answering twice", agree(t, bo, request), http.StatusNotFound, "sign_in_request_invalid")
 
 	// An App's own sign-in is no phone's, and needs no agreement.
 	request = openApp(t, bo)
@@ -478,7 +491,7 @@ func TestAPhonesCodesAndTokensAreItsAlone(t *testing.T) {
 	hub, admin := pairingHub(t, nil, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: otherWithSisterApp})
 	wantStatus(t, "install other", install(admin, otherID), http.StatusCreated)
 	phone := scan(t, hub, qrCodes(t, admin)[notesID].URI, "Ana's phone")
-	newCode := func() string { return phone.code(agree(admin, phone.open(admin))) }
+	newCode := func() string { return phone.code(agree(t, admin, phone.open(admin))) }
 
 	// Whoever intercepts a code cannot use it without the PKCE verifier.
 	for what, verifier := range map[string]string{"another verifier": random(), "no verifier": ""} {
@@ -522,7 +535,7 @@ func TestAUserRestrictedOutOfAnAppCannotUseItOnTheirPhone(t *testing.T) {
 	bo := invite(t, hub, admin, "bo", "bo's long password")
 	phone := pair(t, hub, bo, notesID, "Bo's phone")
 	agreedTo := scan(t, hub, qrCodes(t, bo)[notesID].URI, "Bo's second phone")
-	code := agreedTo.code(agree(bo, agreedTo.open(bo)))
+	code := agreedTo.code(agree(t, bo, agreedTo.open(bo)))
 	opened := scan(t, hub, qrCodes(t, bo)[notesID].URI, "Bo's third phone")
 	request := opened.open(bo)
 
@@ -538,8 +551,8 @@ func TestAUserRestrictedOutOfAnAppCannotUseItOnTheirPhone(t *testing.T) {
 	if r := agreedTo.redeem(code, agreedTo.verifier); r.StatusCode != http.StatusBadRequest {
 		t.Fatalf("trading a code from before the restriction: %s %s", r.Status, r.Body)
 	}
-	wantError(t, "agreeing while restricted", agree(bo, request), http.StatusForbidden, "app_not_allowed")
-	wantError(t, "signing in while restricted", agree(bo, opened.open(bo)), http.StatusForbidden, "app_not_allowed")
+	wantError(t, "agreeing while restricted", agree(t, bo, request), http.StatusForbidden, "app_not_allowed")
+	wantError(t, "signing in while restricted", agree(t, bo, opened.open(bo)), http.StatusForbidden, "app_not_allowed")
 	if list := devices(t, bo, "/api/v1/me/devices"); len(list) != 1 || list[0].Name != "Bo's phone" {
 		t.Fatalf("bo's phones are %+v, want only the one from before", list)
 	}

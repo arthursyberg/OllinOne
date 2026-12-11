@@ -43,35 +43,32 @@ function AppSignIn({ id }: { id: string }) {
 
   const username = session.state === "signed-in" ? session.user.username : null;
 
-  // confirmed is only ever true from the button that agrees.
-  const approve = async (confirmed: boolean) => {
+  // agreedAs is only ever given by the button that agrees.
+  const approve = async (agreedAs?: string) => {
     if (request.state !== "open" || username === null) return;
     try {
-      const { redirect } = await api.approveAppSignIn(id, confirmed);
+      const { redirect } = await api.approveAppSignIn(id, agreedAs);
       setRequest({ state: "approved", question: request.question, redirect });
       location.replace(redirect);
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
       if (err.code === "not_signed_in") return signOut();
+      if (err.code === "user_changed") return askAgain();
       const next = afterError(request, username, err.code);
       if (!next) throw err;
       setRequest(next);
     }
   };
 
-  // agree signs the phone in as the User the question names: not as someone
-  // who signed in in another tab since.
-  const agree = async () => {
+  // askAgain names the User who signed in in another tab since the question was asked.
+  const askAgain = async () => {
     const now = await api.session().catch((err) => {
       if (err instanceof ApiError && err.status === 401) return null;
       throw err;
     });
     if (!now) return signOut();
-    if (now.user.username !== username) {
-      signedIn(now.user);
-      throw new Error(`This browser is now signed in as ${now.user.username}. Is that who you want to sign in as?`);
-    }
-    await approve(true);
+    signedIn(now.user);
+    throw new Error(`This browser is now signed in as ${now.user.username}. Is that who you want to sign in as?`);
   };
 
   if (session.state === "loading") return <Loading />;
@@ -96,11 +93,11 @@ function AppSignIn({ id }: { id: string }) {
         />
       );
     case "ask":
-      return <Ask key="ask" question={screen.question} username={screen.username} onAgree={agree} onOther={signOut} />;
+      return <Ask key="ask" question={screen.question} username={screen.username} onAgree={() => approve(screen.username)} onOther={signOut} />;
     case "refused":
       return <Refused key="refused" question={screen.question} username={screen.username} onOther={signOut} />;
     case "continue":
-      return <ContinueToApp question={screen.question} approve={() => approve(false)} />;
+      return <ContinueToApp question={screen.question} approve={() => approve()} />;
     case "return":
       return <Return key="return" question={screen.question} redirect={screen.redirect} />;
   }

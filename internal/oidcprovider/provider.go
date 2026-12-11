@@ -70,6 +70,10 @@ var ErrRequestInvalid = errors.New("this sign-in request has expired or was alre
 // the User agreed to it.
 var ErrNotConfirmed = errors.New("the Hub signs a phone in only when you agree to it")
 
+// ErrOtherUser means the User who agreed to a phone's sign-in is not the one
+// the browser is signed in as now.
+var ErrOtherUser = errors.New("someone else is signed in to the Hub in this browser now")
+
 // ErrNotAllowed means the User is restricted out of the App they are
 // signing in to.
 var ErrNotAllowed = errors.New("an Admin has not given you access to this App")
@@ -398,16 +402,22 @@ func (p *Provider) SignIn(ctx context.Context, id, binding string) (SignIn, erro
 // binding is the value of the browser's BindingCookie(id): only the
 // browser that started the sign-in may approve it, so a link to the
 // sign-in page passed to someone else signs nobody in for the sender.
-// confirmed says the User agreed to the sign-in; a phone's gets
-// ErrNotConfirmed without it. A User restricted out of the App gets
-// ErrNotAllowed.
-func (p *Provider) Approve(ctx context.Context, id, binding string, u identity.User, confirmed bool) (string, error) {
+//
+// A phone's User is asked first. confirmed says they agreed, else it gets
+// ErrNotConfirmed; agreedAs is the username the question named, which gets
+// ErrOtherUser unless it is u's, as another tab may have signed someone else
+// in since. Either leaves the request open. An App's own sign-in needs
+// neither. A User restricted out of the App gets ErrNotAllowed.
+func (p *Provider) Approve(ctx context.Context, id, binding string, u identity.User, confirmed bool, agreedAs string) (string, error) {
 	a, err := p.store.waitingRequest(ctx, id, binding)
 	if err != nil {
 		return "", err
 	}
 	if a.phone() && !confirmed {
 		return "", ErrNotConfirmed
+	}
+	if a.phone() && agreedAs != u.Username {
+		return "", ErrOtherUser
 	}
 	if err := p.store.checkAllowed(ctx, a.appID, u.ID); err != nil {
 		return "", err

@@ -52,6 +52,10 @@ test("the Hub's refusals say what became of the request", () => {
   assert.deepEqual(afterError(request, "bo", "app_not_allowed"), { ...request, refused: "bo" });
 });
 
+test("a request the Hub does not know is over before its question could be read", () => {
+  assert.deepEqual(afterError({ state: "loading" }, null, "sign_in_request_invalid"), { state: "expired" });
+});
+
 test("a request stays as it was when the Hub could not answer", () => {
   assert.equal(afterError({ state: "open", question: phone }, "bo", "internal"), null);
 });

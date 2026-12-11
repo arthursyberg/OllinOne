@@ -98,7 +98,7 @@ func noticesReceived(t *testing.T, c *harness.Client, appURL string) []string {
 
 func TestDeletingAUserSignsThemOutEverywhereUntilUndone(t *testing.T) {
 	t.Parallel()
-	hub, admin := pairingHub(t, nil)
+	hub, admin := pairingHub(t)
 	bo := invite(t, hub, admin, "bo", "bo's long password")
 	boInApp := hub.Client(t)
 	boInApp.SetCookies(bo.Cookies())

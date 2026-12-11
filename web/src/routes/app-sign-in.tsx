@@ -19,7 +19,8 @@ import { errorText, useSession } from "@/session";
  */
 export function AppSignInPage() {
   const [params] = useSearchParams();
-  const id = params.get("request") ?? "";
+  const id = params.get("request");
+  if (!id) return <Expired />;
   return <AppSignIn key={id} id={id} />;
 }
 
@@ -33,8 +34,8 @@ function AppSignIn({ id }: { id: string }) {
       .then((question) => !cancelled && setRequest({ state: "open", question }))
       .catch((err) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 404) setRequest({ state: "expired" });
-        else setRequest({ state: "failed", message: errorText(err) });
+        const next = err instanceof ApiError ? afterError({ state: "loading" }, null, err.code) : null;
+        setRequest(next ?? { state: "failed", message: errorText(err) });
       });
     return () => {
       cancelled = true;

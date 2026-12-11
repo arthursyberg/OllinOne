@@ -45,7 +45,7 @@ type appSignInJSON struct {
 // is signed in yet.
 func (s *server) getAppSignIn(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	in, err := s.OIDC.SignIn(r.Context(), id, bindingOf(r, id))
+	in, err := s.OIDC.PurposeOf(r.Context(), id, bindingOf(r, id))
 	if err != nil {
 		s.appSignInError(w, r, err)
 		return

@@ -44,10 +44,10 @@ func otherWithoutSisterApp(m string) string {
 
 // pairingHub starts a Hub with the fixture App installed with a Sister
 // App, and returns it with its Admin, ana.
-func pairingHub(t *testing.T, opts []harness.Option, more ...harness.FixtureApp) (*harness.Hub, *harness.Client) {
+func pairingHub(t *testing.T, more ...harness.FixtureApp) (*harness.Hub, *harness.Client) {
 	t.Helper()
 	apps := append([]harness.FixtureApp{{Name: "notes", Variant: harness.FixtureOK, Edit: withSisterApp}}, more...)
-	hub := harness.Start(t, append(opts, harness.WithOfficialSource(harness.FixtureSource(t, apps...)))...)
+	hub := harness.Start(t, harness.WithOfficialSource(harness.FixtureSource(t, apps...)))
 	admin := signedInAdmin(t, hub)
 	wantStatus(t, "install", install(admin, notesID), http.StatusCreated)
 	return hub, admin
@@ -265,7 +265,7 @@ func devices(t *testing.T, c *harness.Client, path string) []device {
 
 func TestAUserConnectsAPhoneBySigningInAtTheHub(t *testing.T) {
 	t.Parallel()
-	hub, admin := pairingHub(t, nil)
+	hub, admin := pairingHub(t)
 	const password = "bo's long password"
 	bo := invite(t, hub, admin, "bo", password)
 	auth := turnOnSecondFactor(t, bo)
@@ -318,7 +318,7 @@ func TestAUserConnectsAPhoneBySigningInAtTheHub(t *testing.T) {
 
 func TestTheQRCodeIsTheSameForEveryUser(t *testing.T) {
 	t.Parallel()
-	hub, admin := pairingHub(t, nil, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: otherWithoutSisterApp})
+	hub, admin := pairingHub(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: otherWithoutSisterApp})
 	wantStatus(t, "install other", install(admin, otherID), http.StatusCreated)
 	bo := invite(t, hub, admin, "bo", "bo's long password")
 
@@ -354,7 +354,7 @@ func readQuestion(browser *harness.Client, request string) *harness.Response {
 
 func TestTheHubAsksBeforeSigningAPhoneIn(t *testing.T) {
 	t.Parallel()
-	hub, admin := pairingHub(t, nil)
+	hub, admin := pairingHub(t)
 	bo := invite(t, hub, admin, "bo", "bo's long password")
 	invite(t, hub, admin, "cy", "cy's long password")
 	phone := scan(t, hub, qrCodes(t, bo)[notesID].URI, "  The family's tablet ")
@@ -429,7 +429,7 @@ func TestTheHubAsksBeforeSigningAPhoneIn(t *testing.T) {
 
 func TestTheHubRefusesAPhoneSignInThatBreaksTheRules(t *testing.T) {
 	t.Parallel()
-	hub, admin := pairingHub(t, nil, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: otherWithoutSisterApp})
+	hub, admin := pairingHub(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: otherWithoutSisterApp})
 	wantStatus(t, "install other", install(admin, otherID), http.StatusCreated)
 	phone := scan(t, hub, qrCodes(t, admin)[notesID].URI, "Ana's phone")
 	ask := func(key, value string) *harness.Response {
@@ -488,7 +488,7 @@ func TestTheHubRefusesAPhoneSignInThatBreaksTheRules(t *testing.T) {
 func TestAPhonesCodesAndTokensAreItsAlone(t *testing.T) {
 	t.Parallel()
 	otherWithSisterApp := func(m string) string { return withSisterApp(otherWithoutSisterApp(m)) }
-	hub, admin := pairingHub(t, nil, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: otherWithSisterApp})
+	hub, admin := pairingHub(t, harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: otherWithSisterApp})
 	wantStatus(t, "install other", install(admin, otherID), http.StatusCreated)
 	phone := scan(t, hub, qrCodes(t, admin)[notesID].URI, "Ana's phone")
 	newCode := func() string { return phone.code(agree(t, admin, phone.open(admin))) }
@@ -531,7 +531,7 @@ func TestAPhonesCodesAndTokensAreItsAlone(t *testing.T) {
 
 func TestAUserRestrictedOutOfAnAppCannotUseItOnTheirPhone(t *testing.T) {
 	t.Parallel()
-	hub, admin := pairingHub(t, nil)
+	hub, admin := pairingHub(t)
 	bo := invite(t, hub, admin, "bo", "bo's long password")
 	phone := pair(t, hub, bo, notesID, "Bo's phone")
 	agreedTo := scan(t, hub, qrCodes(t, bo)[notesID].URI, "Bo's second phone")
@@ -562,7 +562,7 @@ func TestAUserRestrictedOutOfAnAppCannotUseItOnTheirPhone(t *testing.T) {
 // Hub (#75), keeps working after the update.
 func TestAPhoneConnectedBeforeTheUpdateStillWorks(t *testing.T) {
 	t.Parallel()
-	hub, admin := pairingHub(t, nil)
+	hub, admin := pairingHub(t)
 
 	// Take the Hub's database back to what the Release before left: its
 	// tables, a code nobody used, and a phone with its refresh token.
@@ -604,7 +604,7 @@ func TestAPhoneConnectedBeforeTheUpdateStillWorks(t *testing.T) {
 
 func TestAnAdminDisconnectsAUsersPhone(t *testing.T) {
 	t.Parallel()
-	hub, admin := pairingHub(t, nil)
+	hub, admin := pairingHub(t)
 	bo := invite(t, hub, admin, "bo", "bo's long password")
 	cy := invite(t, hub, admin, "cy", "cy's long password")
 	lost := pair(t, hub, bo, notesID, "Bo's old phone")

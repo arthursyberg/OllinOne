@@ -150,7 +150,7 @@ func New(ctx context.Context, db *pgxpool.Pool, users Users, restrictions Restri
 	if err != nil {
 		return nil, fmt.Errorf("oidcprovider: %w", err)
 	}
-	p.handler = http.StripPrefix(Path, p.bindBrowser(p.op))
+	p.handler = http.StripPrefix(Path, p.bindBrowser(keepDeviceName(p.op)))
 	return p, nil
 }
 
@@ -162,17 +162,18 @@ func BindingCookie(id string) string { return "ollinone_app_sign_in_" + id }
 // cookie is sent to.
 const BindingCookiePath = "/api/v1/app-sign-in"
 
+// authorizePath is the library's authorization endpoint, under Path.
+const authorizePath = "/authorize"
+
 // bindBrowser gives the browser that starts a sign-in a cookie with a
 // secret only it holds, and stores the secret's hash with the request.
-// Approve and SignIn ask for it back. It also reads the phone's name off a
-// Sister App's request, which the library would drop.
+// Approve and PurposeOf ask for it back.
 func (p *Provider) bindBrowser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/authorize" {
+		if r.URL.Path != authorizePath {
 			next.ServeHTTP(w, r)
 			return
 		}
-		r = withDeviceName(r)
 		next.ServeHTTP(&bindingWriter{ResponseWriter: w, r: r, p: p}, r)
 	})
 }
@@ -359,9 +360,9 @@ func (p *Provider) Unregister(ctx context.Context, appID string) error {
 	return err
 }
 
-// SignIn is what a waiting sign-in request is for, for the Hub's sign-in
-// page to say.
-type SignIn struct {
+// SignInPurpose is what a waiting sign-in request is for, for the Hub's
+// sign-in page to say.
+type SignInPurpose struct {
 	AppID   string
 	AppName string
 	// Phone is whether the App's Sister App asks, on the phone DeviceName:
@@ -373,15 +374,15 @@ type SignIn struct {
 	Cancel string
 }
 
-// SignIn returns what the sign-in request id is for. binding is the value
+// PurposeOf returns what the sign-in request id is for. binding is the value
 // of the browser's BindingCookie(id), as for Approve: only the browser that
 // started the sign-in may ask.
-func (p *Provider) SignIn(ctx context.Context, id, binding string) (SignIn, error) {
-	a, err := p.store.waitingRequest(ctx, id, binding)
+func (p *Provider) PurposeOf(ctx context.Context, id, binding string) (SignInPurpose, error) {
+	a, err := p.store.findWaiting(ctx, id, binding)
 	if err != nil {
-		return SignIn{}, err
+		return SignInPurpose{}, err
 	}
-	in := SignIn{AppID: a.appID, AppName: a.appName, Phone: a.phone()}
+	in := SignInPurpose{AppID: a.appID, AppName: a.appName, Phone: a.phone()}
 	if !in.Phone {
 		return in, nil
 	}
@@ -409,7 +410,7 @@ func (p *Provider) SignIn(ctx context.Context, id, binding string) (SignIn, erro
 // in since. Either leaves the request open. An App's own sign-in needs
 // neither. A User restricted out of the App gets ErrNotAllowed.
 func (p *Provider) Approve(ctx context.Context, id, binding string, u identity.User, confirmed bool, agreedAs string) (string, error) {
-	a, err := p.store.waitingRequest(ctx, id, binding)
+	a, err := p.store.findWaiting(ctx, id, binding)
 	if err != nil {
 		return "", err
 	}

@@ -49,16 +49,12 @@ export function appSignInScreen(request: AppSignInRequest, username: string | nu
 }
 
 /**
- * afterError is what becomes of a request when the Hub answers username's
- * with an error: it is over, or username may not open the App. null is for
- * any other error, which leaves it open to try again.
+ * afterError is what becomes of a request when the Hub answers with an
+ * error: it is over, or username, who tried to approve it, may not open the
+ * App. null is for any other error, which leaves it to try again.
  */
-export function afterError(
-  request: Extract<AppSignInRequest, { state: "open" }>,
-  username: string,
-  code: string,
-): AppSignInRequest | null {
+export function afterError(request: AppSignInRequest, username: string | null, code: string): AppSignInRequest | null {
   if (code === "sign_in_request_invalid") return { state: "expired" };
-  if (code === "app_not_allowed") return { ...request, refused: username };
+  if (code === "app_not_allowed" && request.state === "open" && username !== null) return { ...request, refused: username };
   return null;
 }

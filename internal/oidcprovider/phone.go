@@ -46,6 +46,10 @@ const (
 	maxDeviceName   = 100
 )
 
+// needsOfflineAccess tells a Sister App why its sign-in is refused without a
+// refresh token.
+const needsOfflineAccess = "a phone needs the offline_access scope to stay signed in"
+
 // PhoneClientID is the client id the Sister App of appID signs in as.
 func PhoneClientID(appID string) string { return phonePrefix + appID }
 
@@ -65,12 +69,17 @@ func appOfClient(clientID string) (appID string, phone bool) {
 
 type deviceNameKey struct{}
 
-// withDeviceName keeps the phone's name an authorization request gives for
+// keepDeviceName keeps the phone's name an authorization request gives for
 // CreateAuthRequest: the library drops parameters it does not know.
-func withDeviceName(r *http.Request) *http.Request {
-	// The library parses the form again and reports what is wrong with it.
-	_ = r.ParseForm()
-	return r.WithContext(context.WithValue(r.Context(), deviceNameKey{}, r.Form.Get(deviceNameParam)))
+func keepDeviceName(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == authorizePath {
+			// The library parses the form again and reports what is wrong with it.
+			_ = r.ParseForm()
+			r = r.WithContext(context.WithValue(r.Context(), deviceNameKey{}, r.Form.Get(deviceNameParam)))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // checkPhoneRequest checks what the library does not of a Sister App's
@@ -86,7 +95,7 @@ func (s *storage) checkPhoneRequest(ctx context.Context, r *oidc.AuthRequest) (s
 		return "", oidc.ErrInvalidRequestRedirectURI().WithDescription("a Sister App's redirect_uri is %s", client.RedirectURIs()[0])
 	}
 	if !slices.Contains(r.Scopes, oidc.ScopeOfflineAccess) {
-		return "", oidc.ErrInvalidScope().WithDescription("a phone needs the offline_access scope to stay signed in")
+		return "", oidc.ErrInvalidScope().WithDescription(needsOfflineAccess)
 	}
 	given, _ := ctx.Value(deviceNameKey{}).(string)
 	name := strings.TrimSpace(given)

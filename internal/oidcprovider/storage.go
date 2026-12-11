@@ -137,10 +137,10 @@ type waitingRequest struct {
 	appName string
 }
 
-// waitingRequest returns the sign-in request id if it still waits for its
+// findWaiting returns the sign-in request id if it still waits for its
 // User and binding is the secret of the browser that started it; else
 // ErrRequestInvalid.
-func (s *storage) waitingRequest(ctx context.Context, id, binding string) (waitingRequest, error) {
+func (s *storage) findWaiting(ctx context.Context, id, binding string) (waitingRequest, error) {
 	if binding == "" {
 		return waitingRequest{}, ErrRequestInvalid
 	}
@@ -197,7 +197,7 @@ func (s *storage) CreateAccessToken(ctx context.Context, r op.TokenRequest) (str
 	}
 	appID, phone := appOfClient(clientOf(r))
 	if phone {
-		return "", time.Time{}, oidc.ErrUnauthorizedClient().WithDescription("a phone needs the offline_access scope to stay signed in")
+		return "", time.Time{}, oidc.ErrUnauthorizedClient().WithDescription(needsOfflineAccess)
 	}
 	return s.insertAccessToken(ctx, s.db, appID, userID, nil, nil, r.GetScopes(), r.GetAudience())
 }

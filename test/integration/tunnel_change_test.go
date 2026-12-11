@@ -106,6 +106,10 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 		http.StatusBadRequest, "bad_domain")
 	wantError(t, "changing nothing", admin.Post("/api/v1/tunnel/change", map[string]string{"domain": strings.ToUpper(harness.Domain)}),
 		http.StatusBadRequest, "no_change")
+	// Cloudflare leads a name to one tunnel at a time, so another tunnel
+	// needs another domain.
+	wantError(t, "another tunnel on the same domain", admin.Post("/api/v1/tunnel/change", map[string]string{"token": harness.TunnelTokenFor(otherTunnelID, "n3w")}),
+		http.StatusBadRequest, "other_tunnel")
 
 	// A token that never connects leaves the Hub as it was, and the
 	// Admin sees cloudflared's own words.
@@ -169,16 +173,16 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 	wantError(t, "calling off nothing", admin.Do(http.MethodDelete, "/api/v1/tunnel/change", nil), http.StatusNotFound, "no_tunnel_change")
 
 	// A Hub restarted during a change is back as it was, without it.
-	c = startChange(t, admin, harness.TunnelTokenFor(otherTunnelID, "n3w"), "")
+	c = startChange(t, admin, harness.TunnelToken("n3w"), "")
 	_, token = changeLink(t, c)
 	hub.Restart(t, "hub")
 	admin, bo = signedInAgain(t, hub, admin), signedInAgain(t, hub, bo)
 	wantError(t, "a change after a restart", admin.Get("/api/v1/tunnel/change"), http.StatusNotFound, "no_tunnel_change")
 	wantError(t, "arriving after a restart", arrive(hub.Client(t), hub.URL, token), http.StatusGone, "link_invalid")
 
-	// A new token for the same domain: once a browser reaches the Hub
-	// through the new tunnel, it is saved, and the Hub keeps working.
-	c = startChange(t, admin, "cloudflared service install "+harness.TunnelTokenFor(otherTunnelID, "n3w"), "")
+	// A new token for the same tunnel: once a browser reaches the Hub
+	// through it, it is saved, and the Hub keeps working.
+	c = startChange(t, admin, "cloudflared service install "+harness.TunnelToken("n3w"), "")
 	at, token := changeLink(t, c)
 	if at != hub.URL {
 		t.Fatalf("a change of token is verified at %s, want %s", at, hub.URL)
@@ -186,19 +190,19 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 	if c = changeSettles(t, admin); c.State != "verifying" {
 		t.Fatalf("a change of token = %+v, want it verifying", c)
 	}
-	wantStatus(t, "arriving through the new tunnel", arrive(hub.Client(t), at, token), http.StatusOK)
+	wantStatus(t, "arriving with the new token", arrive(hub.Client(t), at, token), http.StatusOK)
 	if c = changeSettles(t, admin); c.State != "done" {
 		t.Fatalf("a verified change = %+v", c)
 	}
 	wantError(t, "arriving twice", arrive(hub.Client(t), at, token), http.StatusGone, "link_invalid")
-	if st := getTunnel(t, admin); st.TunnelID != otherTunnelID || st.Domain != harness.Domain || !st.Connected {
+	if st := getTunnel(t, admin); st.TunnelID != harness.TunnelID || st.Domain != harness.Domain || !st.Connected {
 		t.Fatalf("the Tunnel after a new token = %+v", st)
 	}
 	wantStatus(t, "bo still signed in after a new token", bo.Get("/api/v1/session"), http.StatusOK)
 
-	// A new domain, with a new token too: the Hub answers there, its issuer moves, and every
+	// A new domain, with another tunnel too: the Hub answers there, its issuer moves, and every
 	// earlier session stops working.
-	c = startChange(t, admin, harness.TunnelToken("s3cret"), " https://"+strings.ToUpper(movedDomain)+"/ ")
+	c = startChange(t, admin, harness.TunnelTokenFor(otherTunnelID, "s3cret"), " https://"+strings.ToUpper(movedDomain)+"/ ")
 	at, token = changeLink(t, c)
 	if at != movedHubURL || c.Domain != movedDomain || c.HubURL != movedHubURL {
 		t.Fatalf("a change of domain = %+v, verified at %s", c, at)
@@ -225,7 +229,7 @@ func TestAnAdminChangesTheTunnelsTokenAndDomain(t *testing.T) {
 	moved := hub.ClientAt(t, movedHubURL)
 	wantStatus(t, "signing in at the new domain",
 		signIn(moved, map[string]string{"username": "ana", "password": ana.password, "code": ana.auth.code()}), http.StatusOK)
-	if st := getTunnel(t, moved); st.Domain != movedDomain || st.HubURL != movedHubURL || st.TunnelID != harness.TunnelID || !st.Connected {
+	if st := getTunnel(t, moved); st.Domain != movedDomain || st.HubURL != movedHubURL || st.TunnelID != otherTunnelID || !st.Connected {
 		t.Fatalf("the Tunnel after the move = %+v", st)
 	}
 	// The Core's own address now sends browsers to the new domain.

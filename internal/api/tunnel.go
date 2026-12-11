@@ -292,6 +292,8 @@ func (s *server) tunnelError(w http.ResponseWriter, r *http.Request, err error) 
 		writeError(w, http.StatusConflict, "wrong_step", err.Error())
 	case errors.Is(err, tunnel.ErrNoChange):
 		writeError(w, http.StatusBadRequest, "no_change", err.Error())
+	case errors.Is(err, tunnel.ErrOtherTunnel):
+		writeError(w, http.StatusBadRequest, "other_tunnel", err.Error())
 	case errors.Is(err, tunnel.ErrChangeUnderWay), errors.Is(err, tunnel.ErrChangeCalledOff):
 		writeError(w, http.StatusConflict, "change_not_possible", err.Error())
 	case errors.Is(err, tunnel.ErrNoChangeYet), errors.Is(err, tunnel.ErrNotUnderWay):

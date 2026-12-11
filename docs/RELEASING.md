@@ -7,7 +7,8 @@ the private key never goes to GitHub, so a taken-over GitHub account cannot
 ship an update to every Hub.
 
 You need [minisign](https://jedisct1.github.io/minisign/)
-(`brew install minisign`, `apt install minisign`, or `scoop install minisign`).
+(`brew install minisign`, `apt install minisign`, or `scoop install minisign`),
+and `gh`, `jq` and `curl`.
 
 ## Once: make the release key
 
@@ -49,24 +50,21 @@ minisign -G -p minisign.pub -s ~/.minisign/ollinone.key
    installer starts on this Release's images (its `/opt/ollinone/release.env`)
    and updates from there.
 
-3. Download and read `release.json` (check the version and that every image
-   is the one you expect), then sign it:
+3. When the workflow is done, sign and publish the draft:
 
    ```sh
-   gh release download v1.2.0 --pattern release.json
-   minisign -S -s ~/.minisign/ollinone.key -m release.json
-   minisign -V -p minisign.pub -m release.json   # check before uploading
+   deploy/release/sign-and-publish.sh 1.2.0
    ```
 
-4. Upload the signature and publish. Cores fetch it as `release.json.minisig`;
-   minisign 2 names it `release.json.minisig2`, so copy it to that name
-   first (the updater verifies both minisign 1 and 2 signatures):
+   It shows the notes and images for you to read (check that every image is
+   the one you expect), asks before going on, and then for the key's
+   password. It signs in a new folder of its own, so an older `release.json`
+   or signature lying around is never used. It uploads the signature only if
+   it verifies with the key Cores trust, publishes, and then waits until
+   GitHub serves files that verify, which can take a few minutes.
 
-   ```sh
-   [ -f release.json.minisig ] || cp release.json.minisig2 release.json.minisig
-   gh release upload v1.2.0 release.json.minisig
-   gh release edit v1.2.0 --draft=false --latest
-   ```
+   If it stops after publishing, run it again. Cores refuse a Release whose
+   signature does not verify, and look again the next night.
 
 Cores pick it up that night, between 02:00 and 02:45 their time. A Release
 whose Hub does not start is rolled back on each Core and never retried

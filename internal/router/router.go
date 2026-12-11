@@ -11,7 +11,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 )
@@ -194,7 +193,9 @@ func (r *Router) caddyConfig(tunnelHub string, apps []AppRoute) obj {
 		tunnelRoutes = append(tunnelRoutes, hubRoute("tunnel-trial-hub", obj{"host": []string{r.trialHub}}, r.cfg.HubUpstream, DoorTunnel))
 	}
 	for _, a := range apps {
-		id := "app-" + strings.ReplaceAll(a.AppID, ".", "-")
+		// The exact App id: Caddy refuses the whole config if two routes
+		// share an @id.
+		id := "app-" + a.AppID
 		if tunnelHub != "" && a.TunnelHost != "" && a.TunnelHost != tunnelHub {
 			tunnelRoutes = append(tunnelRoutes, tunnelRoute("tunnel-"+id, a.TunnelHost, a.Upstream))
 		}

@@ -316,3 +316,40 @@ func TestAFailedInstallLeavesNothingBehind(t *testing.T) {
 		t.Fatalf("the reinstalled App found %v: the failed install's database was kept", notes.Notes)
 	}
 }
+
+// Two valid ids that differ only in punctuation, one with an image whose
+// name leaves no room in a DNS label for the rest, are still two Apps:
+// each gets its own containers, network and route, and Caddy finds both.
+func TestAppsWithSimilarAndLongNamesRunSideBySide(t *testing.T) {
+	t.Parallel()
+	const otherID = "org.ollinone.fixture-notes"
+	longImage := "web-" + strings.Repeat("x", 59)
+	source := harness.FixtureSource(t,
+		harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK},
+		harness.FixtureApp{Name: "notes", Variant: harness.FixtureOK, Edit: func(m string) string {
+			m = strings.Replace(m, "id: "+notesID, "id: "+otherID, 1)
+			m = strings.Replace(m, "- name: web\n", "- name: "+longImage+"\n", 1)
+			return strings.Replace(m, "address: notes", "address: other", 1)
+		}})
+	hub := harness.Start(t, harness.WithOfficialSource(source))
+	admin := signedInAdmin(t, hub)
+	for _, id := range []string{notesID, otherID} {
+		if r := install(admin, id); r.StatusCode != http.StatusCreated {
+			t.Fatalf("installing %s: %s %s", id, r.Status, r.Body)
+		}
+	}
+	c := hub.Client(t)
+	for _, address := range []string{"notes", "other"} {
+		u := "https://" + address + "." + harness.Domain
+		if r := c.DoURL(http.MethodPost, u+"/notes", map[string]string{"text": address}); r.StatusCode != http.StatusCreated {
+			t.Fatalf("adding a note at %s: %s %s", u, r.Status, r.Body)
+		}
+	}
+	for _, address := range []string{"notes", "other"} {
+		var notes struct{ Notes []string }
+		c.DoURL(http.MethodGet, "https://"+address+"."+harness.Domain+"/notes", nil).JSON(t, &notes)
+		if len(notes.Notes) != 1 || notes.Notes[0] != address {
+			t.Fatalf("notes at %s = %v, want only its own", address, notes.Notes)
+		}
+	}
+}

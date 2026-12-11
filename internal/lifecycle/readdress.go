@@ -19,7 +19,10 @@ import (
 // stopped. Containers that already match are left alone. It reports
 // whether it recreated a container.
 func (e *engine) readdressApp(ctx context.Context, appID string, caddyAliases []string, set map[string]string) (bool, error) {
-	netName := e.networkName(appID)
+	netName, err := e.appNetwork(ctx, appID)
+	if err != nil {
+		return false, err
+	}
 	caddy, err := e.platformContainer(ctx, "caddy")
 	if err != nil {
 		return false, err

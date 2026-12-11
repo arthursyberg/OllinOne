@@ -16,7 +16,7 @@ Required fields are required of every App, even one that stores nothing. Those i
 
 | Field | Required | Rules |
 |---|---|---|
-| `id` | Yes | Reverse-domain form in lower case, such as `org.example.notes`: letters, digits and hyphens, in two or more parts joined by dots. It starts with a letter, and no part starts with a hyphen. Never change it: App Data follows it, so a new `id` is a new App with no data. Nothing checks that you own the domain. |
+| `id` | Yes | Reverse-domain form in lower case, such as `org.example.notes`: letters, digits and hyphens, in two or more parts joined by dots. It starts with a letter, no part starts with a hyphen, and it is at most 253 characters long. Never change it: App Data follows it, so a new `id` is a new App with no data. Nothing checks that you own the domain. |
 | `name`, `author`, `description` | Yes | Any text |
 | `version` | Yes | A semantic version, such as `1.2.0` |
 | `license` | Yes | An OSI-approved SPDX identifier, such as `MIT`, or several joined with `AND` or `OR`. `WITH` after a license adds an exception to it. |
@@ -26,7 +26,7 @@ Required fields are required of every App, even one that stores nothing. Those i
 | `changes` | No | What is new in this version; see [Updates](#updates) |
 | `dataVersion` | Yes | A whole number, 1 or more; see [Data version](#data-version). An App that stores nothing writes `1`. |
 | `images` | Yes | At least one, with exactly one marked `web: true` |
-| `images[].name` | Yes | Lower-case letters, digits and hyphens, starting with a letter; each name once |
+| `images[].name` | Yes | Lower-case letters, digits and hyphens, at most 63, starting with a letter; each name once |
 | `images[].image` | Yes | Pinned by digest, as `name@sha256:<64 hex digits>`; see [Images](#images) |
 | `images[].web` | On one image | `true` on the image that answers at the App's address |
 | `images[].mounts` | No | List of `storage`, the name of an area in `needs.storage`, and `path`, an absolute path in the container; see [File storage](#file-storage) |
@@ -35,7 +35,7 @@ Required fields are required of every App, even one that stores nothing. Those i
 | `web.healthCheck` | Yes | A path starting with `/` |
 | `needs.databases` | No | List of `name` and `engine`, which is `postgres` or `redis`; see [Databases](#databases) |
 | `needs.storage`, `needs.secrets` | No | Lists of `name` |
-| `needs.databases[].name`, `needs.storage[].name`, `needs.secrets[].name` | Yes | As for `images[].name`; each name once in its list |
+| `needs.databases[].name`, `needs.storage[].name`, `needs.secrets[].name` | Yes | Lower-case letters, digits and hyphens, starting with a letter; each name once in its list |
 | `settings` | No | What the Admin fills in at install; see [Settings](#settings) |
 | `settings[].key` | Yes | Upper-case letters, digits and underscores, starting with a letter; each key once. Not starting with `OLLINONE_`, which the Hub keeps for its own variables, and not `PATH`, `HOME`, `HOSTNAME`, `USER`, `PWD`, `SHELL`, `TERM` or `LANG`. |
 | `settings[].label` | Yes | Any text |

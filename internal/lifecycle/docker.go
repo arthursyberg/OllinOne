@@ -3,6 +3,8 @@ package lifecycle
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
@@ -54,16 +56,45 @@ func newEngine(instance string) (*engine, error) {
 
 func (e *engine) Close() error { return e.cli.Close() }
 
-// slug is an App id as used in Docker object names (no dots, which
-// Docker's DNS would take for domain separators).
-func slug(appID string) string { return strings.ReplaceAll(appID, ".", "-") }
+// maxName is the longest name the Hub gives a Docker object. Caddy looks a
+// container up by its name, and a DNS label holds at most 63 characters.
+const maxName = 63
 
-func (e *engine) networkName(appID string) string {
-	return e.instance + "-app-" + slug(appID)
+// objectName is <instance>-app-<parts>-<hash>: readable, but made unique by
+// a hash of the exact parts (org.a-b and org.a.b would otherwise meet), and
+// cut short before the hash to fit maxName. It has no dots, which Docker's
+// DNS would take for domain separators.
+//
+// Older Hubs gave names with no hash, and an App they installed keeps those
+// until its containers are made again. So to find an App's existing
+// objects, go by their labels, never by the name they would get now.
+func (e *engine) objectName(parts ...string) string {
+	sum := sha256.Sum256([]byte(e.instance + "\x00" + strings.Join(parts, "\x00")))
+	suffix := "-" + hex.EncodeToString(sum[:8])
+	n := e.instance + "-app-" + strings.ReplaceAll(strings.Join(parts, "-"), ".", "-")
+	if len(n) > maxName-len(suffix) {
+		n = n[:maxName-len(suffix)]
+	}
+	return n + suffix
 }
 
-func (e *engine) containerName(appID, image string) string {
-	return e.instance + "-app-" + slug(appID) + "-" + image
+// networkName and containerName name what createApp makes.
+func (e *engine) networkName(appID string) string { return e.objectName(appID) }
+
+func (e *engine) containerName(appID, image string) string { return e.objectName(appID, image) }
+
+// appNetwork returns the name of the network the installed App is on.
+func (e *engine) appNetwork(ctx context.Context, appID string) (string, error) {
+	res, err := e.cli.NetworkList(ctx, client.NetworkListOptions{Filters: make(client.Filters).
+		Add("label", labelInstance+"="+e.instance).
+		Add("label", labelApp+"="+appID)})
+	if err != nil {
+		return "", fmt.Errorf("lifecycle: docker: %w", err)
+	}
+	if len(res.Items) == 0 {
+		return "", errors.New("lifecycle: the App has no network")
+	}
+	return res.Items[0].Name, nil
 }
 
 func (e *engine) labels(appID string) map[string]string {

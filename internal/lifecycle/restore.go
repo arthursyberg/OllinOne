@@ -12,6 +12,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/arthursyberg/OllinOne/internal/notices"
+	"github.com/arthursyberg/OllinOne/internal/platform"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/pkg/apppackage"
 )
@@ -152,6 +153,7 @@ func (e *engine) applyEnv(ctx context.Context, appID string, env []string) error
 		}
 		cfg := *in.Config
 		cfg.Env = merged
+		cfg.Labels, _ = platform.AppLabels(in.Config.Labels, e.instance, appID)
 		endpoints := map[string]*network.EndpointSettings{}
 		if in.NetworkSettings != nil {
 			for name, ep := range in.NetworkSettings.Networks {

@@ -33,6 +33,9 @@ type FixtureApp struct {
 	// Edit, if set, changes the manifest text before it is served, for
 	// example to make the package fail the checker.
 	Edit func(manifest string) string
+	// Labels, if set, are Docker labels the App's image carries. Docker
+	// copies an image's labels onto its containers.
+	Labels map[string]string
 }
 
 var (
@@ -99,26 +102,58 @@ func buildFixtures() error {
 				return err
 			}
 			fixtureTags = append(fixtureTags, tag)
-			if err := waitForRegistry(dir, tag); err != nil {
-				return err
-			}
-			out, err := exec.Command("docker", "image", "inspect", "--format", "{{range .RepoDigests}}{{println .}}{{end}}", tag).Output()
+			ref, err := pushFixture(dir, repo, tag)
 			if err != nil {
-				return fmt.Errorf("inspecting %s: %v", tag, err)
-			}
-			var ref string
-			for _, d := range strings.Fields(string(out)) {
-				if strings.HasPrefix(d, repo+"@sha256:") {
-					ref = d
-				}
-			}
-			if ref == "" {
-				return fmt.Errorf("%s has no digest from the fixture registry: %q", tag, out)
+				return err
 			}
 			fixtureRefs[app.Name()+"/"+variant] = ref
 		}
 	}
 	return nil
+}
+
+// pushFixture pushes tag, an image of repo, to the fixture registry and
+// returns its digest-pinned reference.
+func pushFixture(dir, repo, tag string) (string, error) {
+	if err := waitForRegistry(dir, tag); err != nil {
+		return "", err
+	}
+	out, err := exec.Command("docker", "image", "inspect", "--format", "{{range .RepoDigests}}{{println .}}{{end}}", tag).Output()
+	if err != nil {
+		return "", fmt.Errorf("inspecting %s: %v", tag, err)
+	}
+	for _, d := range strings.Fields(string(out)) {
+		if strings.HasPrefix(d, repo+"@sha256:") {
+			return d, nil
+		}
+	}
+	return "", fmt.Errorf("%s has no digest from the fixture registry: %q", tag, out)
+}
+
+// labelledImage makes the fixture image ref again with labels added and
+// returns the digest-pinned reference of the result.
+func labelledImage(t testing.TB, ref string, labels map[string]string) string {
+	t.Helper()
+	repo, _, _ := strings.Cut(ref, "@")
+	repo += "-labelled"
+	tag := repo + ":" + randomHex(6)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM "+ref+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"build", "--quiet", "--tag", tag}
+	for k, v := range labels {
+		args = append(args, "--label", k+"="+v)
+	}
+	if err := run(dir, nil, "docker", append(args, ".")...); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = exec.Command("docker", "image", "rm", "--force", tag).Run() })
+	pinned, err := pushFixture(dir, repo, tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pinned
 }
 
 // waitForRegistry pushes tag, retrying while the registry starts.
@@ -185,7 +220,11 @@ func PublishToSource(t testing.TB, source string, apps ...FixtureApp) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		manifest := strings.ReplaceAll(string(raw), "{{IMAGE}}", fixtureImage(t, app.Name, app.Variant))
+		image := fixtureImage(t, app.Name, app.Variant)
+		if len(app.Labels) > 0 {
+			image = labelledImage(t, image, app.Labels)
+		}
+		manifest := strings.ReplaceAll(string(raw), "{{IMAGE}}", image)
 		if app.Edit != nil {
 			manifest = app.Edit(manifest)
 		}

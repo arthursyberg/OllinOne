@@ -129,7 +129,8 @@ hub.Client(t).DoURL(http.MethodGet, "https://notes."+harness.Domain+"/notes", ni
 - `FixtureSource` writes a Source Git repository into a temporary folder,
   with the built image's digest filled in. `FixtureApp.Edit` changes the
   manifest text first (for example to break a check, or change the App id
-  to install the same App twice). `harness.PublishToSource` commits new
+  to install the same App twice), and `FixtureApp.Labels` puts Docker
+  labels on its image. `harness.PublishToSource` commits new
   packages to it; the Hub sees them after `POST /api/v1/shop/refresh`.
 - `WithOfficialSource` mounts the repository into the Hub with a Compose
   override file and names it the Official Source.

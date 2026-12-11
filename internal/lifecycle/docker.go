@@ -18,13 +18,14 @@ import (
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
+	"github.com/arthursyberg/OllinOne/internal/platform"
 	"github.com/arthursyberg/OllinOne/pkg/apppackage"
 )
 
 // Labels on every Docker object the Hub creates for an App.
 const (
-	labelInstance = "ollinone.instance"
-	labelApp      = "ollinone.app"
+	labelInstance = platform.LabelInstance
+	labelApp      = platform.LabelApp
 )
 
 // Names Apps reach the database servers by on their own network.
@@ -116,6 +117,21 @@ func (e *engine) labels(appID string) map[string]string {
 	return map[string]string{labelInstance: e.instance, labelApp: appID}
 }
 
+// containerLabels returns the labels for a container of the App made from
+// the image ref, which the engine has.
+func (e *engine) containerLabels(ctx context.Context, appID, ref string) (map[string]string, error) {
+	in, err := e.cli.ImageInspect(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	var image map[string]string
+	if in.Config != nil {
+		image = in.Config.Labels
+	}
+	labels, _ := platform.AppLabels(image, e.instance, appID)
+	return labels, nil
+}
+
 // ensureImage pulls ref (pinned by digest) unless the engine has it.
 func (e *engine) ensureImage(ctx context.Context, ref string) error {
 	if _, err := e.cli.ImageInspect(ctx, ref); err == nil {
@@ -135,16 +151,11 @@ func (e *engine) ensureImage(ctx context.Context, ref string) error {
 // platformContainer finds a container of this Hub's platform by its
 // Compose service name.
 func (e *engine) platformContainer(ctx context.Context, service string) (string, error) {
-	res, err := e.cli.ContainerList(ctx, client.ContainerListOptions{Filters: make(client.Filters).
-		Add("label", "com.docker.compose.project="+e.instance).
-		Add("label", "com.docker.compose.service="+service)})
+	c, err := platform.Container(ctx, e.cli, e.instance, service)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("lifecycle: %w", err)
 	}
-	if len(res.Items) == 0 {
-		return "", fmt.Errorf("lifecycle: the platform's %s container is not running", service)
-	}
-	return res.Items[0].ID, nil
+	return c.ID, nil
 }
 
 // createApp creates the App's network, joins Caddy and the database
@@ -209,13 +220,17 @@ func (e *engine) createApp(ctx context.Context, m *apppackage.Manifest, env []st
 		for _, mt := range img.Mounts {
 			mounts = append(mounts, mount.Mount{Type: mount.TypeVolume, Source: volumes[mt.Storage], Target: mt.Path})
 		}
+		labels, err := e.containerLabels(ctx, m.ID, img.Image)
+		if err != nil {
+			return fmt.Errorf("lifecycle: image of %s: %w", img.Name, err)
+		}
 		c, err := e.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 			Name: name,
 			Config: &container.Config{
 				Image:    img.Image,
 				Hostname: img.Name,
 				Env:      env,
-				Labels:   e.labels(m.ID),
+				Labels:   labels,
 			},
 			HostConfig: &container.HostConfig{
 				// No PortBindings: Apps are reached only through Caddy.

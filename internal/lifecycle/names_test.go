@@ -76,7 +76,8 @@ func TestReaddressingAnAppOnANetworkWithAnOlderName(t *testing.T) {
 		"Id": "caddy", "NetworkSettings": map[string]any{"Networks": map[string]any{oldName: map[string]any{"Aliases": []string{"old.home.arpa"}}}},
 	}))
 	docker.HandleFunc("GET /{version}/containers/web/json", answer(map[string]any{
-		"Id": "web", "Name": "/" + oldName + "-web", "Config": map[string]any{"Hostname": "web", "Env": []string{"A=1"}}, "HostConfig": map[string]any{},
+		"Id": "web", "Name": "/" + oldName + "-web", "Config": map[string]any{"Hostname": "web", "Env": []string{"A=1"},
+			"Labels": map[string]string{labelInstance: "ollinone", labelApp: "org.example.notes"}}, "HostConfig": map[string]any{},
 	}))
 	docker.HandleFunc("GET /{version}/networks", answer([]map[string]any{{
 		"Id": "net1", "Name": oldName, "Labels": map[string]string{labelInstance: "ollinone", labelApp: "org.example.notes"},

@@ -116,6 +116,8 @@ type Notices struct {
 
 // SisterApp declares the App's phone app, connected by Pairing.
 type SisterApp struct {
+	// ID is a lowercase reverse-domain identifier, and the link scheme the
+	// Hub sends the User back to after they sign in: <id>:/signed-in.
 	ID     string `yaml:"id" json:"id"`
 	Stores Stores `yaml:"stores" json:"stores"`
 }

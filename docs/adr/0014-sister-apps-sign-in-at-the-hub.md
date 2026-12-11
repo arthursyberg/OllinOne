@@ -4,7 +4,7 @@ A User connects a phone by signing in on the Hub's own page, in the phone's brow
 
 Until now the QR code was itself the sign-in: it held a one-time code, and whoever scanned it within five minutes was signed in as the User who opened the page. That kept the promise of story 84 of issue #5, "I never type a password on my phone". We drop that promise. Keeping it meant that a photo or a glance at the screen was enough to sign in as someone else, with no password and no second factor, and that a User needed a second screen already signed in. Typing a password once on each phone, and again only after signing out, being disconnected, 30 days without use or a move to another domain, is a small price. The Sister App still never sees the password.
 
-The Hub always asks the User before it signs a phone in, even when the phone's browser is already signed in, and the server refuses to approve the sign-in without their agreement. Otherwise any app on the phone could get itself signed in with nobody noticing. The Hub cannot prove which app is asking, only what it claims to be: PKCE stops another app from using a code it intercepts, and the question stops a silent sign-in, but neither stops a User who agrees to a malicious app's request.
+The Hub always asks the User before it signs a phone in, even when the phone's browser is already signed in, and refuses to approve the sign-in without their agreement. Otherwise any app on the phone could get itself signed in with nobody noticing. The Hub cannot prove which app is asking, only what it claims to be: PKCE stops another app from using a code it intercepts, and the question stops a silent sign-in, but neither stops a User who agrees to a malicious app's request.
 
 ## Considered Options
 

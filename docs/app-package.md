@@ -30,7 +30,7 @@ Required fields are required of every App, even one that stores nothing. Those i
 | `images[].image` | Yes | Pinned by digest, as `name@sha256:<64 hex digits>`; see [Images](#images) |
 | `images[].web` | On one image | `true` on the image that answers at the App's address |
 | `images[].mounts` | No | List of `storage`, the name of an area in `needs.storage`, and `path`, an absolute path in the container; see [File storage](#file-storage) |
-| `web.address` | Yes | One DNS name: lower-case letters, digits and hyphens, at most 63, with no hyphen first or last. Not `hub`. A Sister App must not work the App's address out from it: the Hub [tells phones the address](#sister-apps-and-pairing). See [Address and sandbox](#address-and-sandbox). |
+| `web.address` | Yes | One DNS name: lower-case letters, digits and hyphens, at most 63, with no hyphen first or last. Not `hub`. A Sister App must not work the App's address out from it: the Hub [tells phones the address](#sister-apps-and-pairing). Change it in an update only if you must: the Hub follows, but Users' bookmarks, their sessions in the App in a browser and sign-ins to the App under way stay behind at the old address, and phones cannot reach the App until their next token refresh. See [Address and sandbox](#address-and-sandbox). |
 | `web.port` | Yes | The port the web image listens on, 1 to 65535 |
 | `web.healthCheck` | Yes | A path starting with `/` |
 | `needs.databases` | No | List of `name` and `engine`, which is `postgres` or `redis`; see [Databases](#databases) |
@@ -183,12 +183,12 @@ An App may ship a phone app, its Sister App, declared under `sisterApp` in [the 
    | `redirect_uri` | `<sisterApp.id>:/signed-in`, such as `org.example.notes.mobile:/signed-in`. The Hub accepts no other |
    | `scope` | `openid profile offline_access`. A sign-in without `offline_access` is refused |
    | `code_challenge_method` | `S256`. PKCE is required, and no other method is accepted |
-   | `device_name` | The phone's name, 1 to 100 characters. This one is the Hub's own, so pass it as an extra parameter |
+   | `device_name` | The phone's name, 1 to 100 characters, none of them a control character such as a line break. This one is the Hub's own, so pass it as an extra parameter |
 
    Register `sisterApp.id` as a link scheme of the Sister App, so the phone opens it at the return address. It does not have to match the Sister App's id in the stores.
 3. **The User signs in and agrees.** They use their usual password and two-factor code, unless the phone's browser is already signed in to the Hub. The Hub then always asks whether to sign in to the App on this phone, naming the User, who can agree, use another account, or cancel.
 4. **Trade the code for tokens.** The Hub sends the User back to the return address with a code, which works once, and only with the PKCE verifier it was asked for with. Trade it at the issuer's token endpoint for an access token, an ID token and a refresh token. The phone now shows under the User's connected phones.
-5. **Find the App.** The ID token carries the claim `app_url`, the App's address, such as `https://notes.example.com`. Call the App there, and nowhere else. It comes with the first sign-in and every refresh.
+5. **Find the App.** The ID token carries the claim `app_url`, the App's address, such as `https://notes.example.com`. Call the App there, and nowhere else. It comes with the first sign-in and every refresh: replace the address you stored with it each time. An update of the App may change its address, and another App may then take the old one, so a Sister App that keeps calling it would hand that App its access tokens.
 6. **Call the App's server** with `Authorization: Bearer <access token>`. The App checks the token at the issuer's introspection endpoint with its own client id and secret: the answer is active only for a live token issued for this App, and its `client_id` is `phone:<the App's id>` for one its Sister App holds. The fixture App's `/phone/me` in [`signin.go`](../test/fixtures/apps/notes/signin.go) does this.
 7. **Stay signed in.** Access tokens last 15 minutes. Get new ones from the token endpoint with `grant_type=refresh_token`, `refresh_token` and `client_id`. The refresh token rotates at every use and lasts 30 days from the last use; keep only the newest.
 8. **Sign out** by revoking the refresh token at the issuer's revocation endpoint, which disconnects the phone. The phone's browser stays signed in to the Hub, as after signing in to any App, so tell the User.

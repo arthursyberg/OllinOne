@@ -419,8 +419,15 @@ func (in *install) saveSettings(ctx context.Context) error {
 }
 
 // syncRoutes pushes the routes of every installed App to Caddy, plus the
-// route of the App being installed when installing is not empty.
+// route of the App being installed when installing is not empty. The apps
+// table holds each web container's bare name and port, as it always has, so
+// an older Hub brought back by a failed update can still read it; the route
+// names the App's network too, so no other App can answer (router.Upstream).
 func (l *Lifecycle) syncRoutes(ctx context.Context, installing string) error {
+	networks, err := l.docker.appNetworks(ctx)
+	if err != nil {
+		return err
+	}
 	rows, err := l.db.Query(ctx, `SELECT id, host, upstream FROM apps
 		WHERE state = 'installed' OR id = $1 ORDER BY id`, installing)
 	if err != nil {
@@ -428,9 +435,23 @@ func (l *Lifecycle) syncRoutes(ctx context.Context, installing string) error {
 	}
 	routes, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (router.AppRoute, error) {
 		var a router.AppRoute
-		err := r.Scan(&a.AppID, &a.Host, &a.Upstream)
+		var upstream string
+		if err := r.Scan(&a.AppID, &a.Host, &upstream); err != nil {
+			return a, err
+		}
 		a.TunnelHost = l.tunnelHost(a.Host)
-		return a, err
+		container, port, err := net.SplitHostPort(upstream)
+		if err != nil {
+			return a, err
+		}
+		network, ok := networks[a.AppID]
+		if !ok {
+			// Its containers are gone too. The route then leads nowhere,
+			// which is better than to whoever has the bare name.
+			network = l.docker.networkName(a.AppID)
+		}
+		a.Upstream = router.Upstream(container, network, port)
+		return a, nil
 	})
 	if err != nil {
 		return err

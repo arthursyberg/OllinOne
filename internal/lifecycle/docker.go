@@ -97,6 +97,21 @@ func (e *engine) appNetwork(ctx context.Context, appID string) (string, error) {
 	return res.Items[0].Name, nil
 }
 
+// appNetworks returns the name of every installed App's network, by App id.
+func (e *engine) appNetworks(ctx context.Context) (map[string]string, error) {
+	res, err := e.cli.NetworkList(ctx, client.NetworkListOptions{Filters: make(client.Filters).
+		Add("label", labelInstance+"="+e.instance).
+		Add("label", labelApp)})
+	if err != nil {
+		return nil, fmt.Errorf("lifecycle: docker: %w", err)
+	}
+	out := make(map[string]string, len(res.Items))
+	for _, n := range res.Items {
+		out[n.Labels[labelApp]] = n.Name
+	}
+	return out, nil
+}
+
 func (e *engine) labels(appID string) map[string]string {
 	return map[string]string{labelInstance: e.instance, labelApp: appID}
 }

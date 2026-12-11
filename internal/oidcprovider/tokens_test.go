@@ -65,7 +65,8 @@ func newHub(t *testing.T) *hub {
 
 func newProvider(t *testing.T, db *pgxpool.Pool) *oidcprovider.Provider {
 	t.Helper()
-	p, err := oidcprovider.New(context.Background(), db, identity.New(db), restrictions.New(db), hubURL, "http://hub:8082", nil)
+	appURL := func(context.Context, string) (string, error) { return "https://notes.example.com", nil }
+	p, err := oidcprovider.New(context.Background(), db, identity.New(db), restrictions.New(db), appURL, hubURL, "http://hub:8082", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func (h *hub) code(u identity.User) string {
 			binding = c.Value
 		}
 	}
-	next, err := h.provider.Approve(context.Background(), id, binding, u)
+	next, err := h.provider.Approve(context.Background(), id, binding, u, false, "")
 	if err != nil {
 		h.t.Fatal(err)
 	}

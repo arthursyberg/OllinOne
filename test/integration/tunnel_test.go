@@ -60,8 +60,8 @@ func TestEveryAppIsReachedThroughTheTunnel(t *testing.T) {
 		t.Fatalf("the App sees %+v through the Tunnel, want bo", who)
 	}
 	// A phone connected now gets the Hub's address under the domain.
-	if c := connectPhone(t, admin, notesID); c.Hub != hub.URL {
-		t.Fatalf("Pairing hands phones %q, want %q", c.Hub, hub.URL)
+	if c := qrCodes(t, admin)[notesID]; c == nil || c.Hub != hub.URL {
+		t.Fatalf("the QR code is %+v, want the Hub at %s", c, hub.URL)
 	}
 	// Names the Hub does not serve answer nothing through the Tunnel.
 	if r := admin.DoURL(http.MethodGet, "https://other."+harness.Domain+"/", nil); r.StatusCode != http.StatusNotFound {

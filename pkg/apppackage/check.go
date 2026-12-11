@@ -122,10 +122,7 @@ var settingTypes = map[string]func(any) bool{
 }
 
 func (c *checker) manifest(m *Manifest) {
-	c.required("id", m.ID)
-	if m.ID != "" && !reverseDomain.MatchString(m.ID) {
-		c.add("id", "%q is not a lowercase reverse-domain identifier such as org.example.notes", m.ID)
-	}
+	c.identifier("id", m.ID, "org.example.notes")
 	if len(m.ID) > maxID {
 		c.add("id", "is %d characters long; it may be at most %d", len(m.ID), maxID)
 	}
@@ -147,6 +144,7 @@ func (c *checker) manifest(m *Manifest) {
 	}
 	storage := c.needs(m.Needs)
 	c.images(m.Images, storage)
+	c.databaseNames(m)
 	c.web(m.Web)
 	c.settings(m.Settings)
 	c.oidc(m.OIDC)
@@ -159,6 +157,14 @@ func (c *checker) manifest(m *Manifest) {
 func (c *checker) required(field, value string) {
 	if strings.TrimSpace(value) == "" {
 		c.add(field, "is required")
+	}
+}
+
+// identifier checks a required lowercase reverse-domain identifier.
+func (c *checker) identifier(field, value, example string) {
+	c.required(field, value)
+	if value != "" && !reverseDomain.MatchString(value) {
+		c.add(field, "%q is not a lowercase reverse-domain identifier such as %s", value, example)
 	}
 }
 
@@ -313,6 +319,17 @@ func (c *checker) images(images []Image, storage map[string]bool) {
 	}
 }
 
+// databaseNames refuses an image named like a database server the App asks
+// for: the App reaches that server by its engine's name on its own network,
+// and half its connections would go to the image's container instead.
+func (c *checker) databaseNames(m *Manifest) {
+	for i, img := range m.Images {
+		if slices.ContainsFunc(m.Needs.Databases, func(d Database) bool { return d.Engine == img.Name }) {
+			c.add(fmt.Sprintf("images[%d].name", i), "%q is the name the App reaches its %s databases by", img.Name, img.Name)
+		}
+	}
+}
+
 func (c *checker) web(w Web) {
 	switch {
 	case w.Address == "":
@@ -366,7 +383,9 @@ func (c *checker) oidc(o OIDC) {
 }
 
 func (c *checker) sisterApp(s *SisterApp) {
-	c.required("sisterApp.id", s.ID)
+	// The Sister App's return address after signing in starts with its id, so
+	// the id must be a valid link scheme, as every identifier of this form is.
+	c.identifier("sisterApp.id", s.ID, "org.example.notes.mobile")
 	if s.Stores.AppStore == "" && s.Stores.PlayStore == "" {
 		c.add("sisterApp.stores", "at least one store link is required")
 	}

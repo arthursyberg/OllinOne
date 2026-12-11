@@ -28,6 +28,7 @@ func TestCheckRejects(t *testing.T) {
 		{"hub-address", "web.address", "kept for the Hub itself"},
 		{"reserved-setting", "settings[0].key", "must not start with OLLINONE_"},
 		{"duplicate-secret", "needs.secrets[1].name", "declared twice"},
+		{"bad-sister-app-id", "sisterApp.id", "not a lowercase reverse-domain identifier"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.fixture+"/"+tc.field, func(t *testing.T) {

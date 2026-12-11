@@ -56,7 +56,7 @@ export function FlowScreen({
         <h1
           ref={heading}
           tabIndex={-1}
-          className="mt-1 mb-2 font-display text-[30px] leading-9 font-black tracking-tight outline-none print:hidden"
+          className="mt-1 mb-2 font-display text-[30px] leading-9 font-black tracking-tight break-words outline-none print:hidden"
         >
           {title}
         </h1>

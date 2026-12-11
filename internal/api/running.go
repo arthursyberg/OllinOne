@@ -42,7 +42,7 @@ func (s *server) appStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := appStatusJSON{
-		appJSON: toAppJSON(st.App), State: string(st.State), Health: string(st.Health),
+		appJSON: s.toAppJSON(st.App), State: string(st.State), Health: string(st.Health),
 		HealthDetail: st.HealthDetail, Restarts: st.Restarts, DataBytes: st.DataBytes,
 	}
 	if s.AppUpdates != nil {

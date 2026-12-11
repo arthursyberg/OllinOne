@@ -294,6 +294,15 @@ func TestMovingTheHubMovesEveryApp(t *testing.T) {
 	}
 	bo := hub.ClientAt(t, movedHubURL)
 	wantStatus(t, "bo signs in at the new domain", signIn(bo, map[string]string{"username": "bo", "password": "correct horse battery"}), http.StatusOK)
+	// Once signed in again, a phone finds the App at the new domain.
+	if c := qrCodes(t, bo)[notesID]; c == nil || c.Hub != movedHubURL {
+		t.Fatalf("after the move the QR code is %+v, want the Hub at %s", c, movedHubURL)
+	}
+	phone = pair(t, hub, bo, notesID, "Bo's phone")
+	if phone.appURL != movedNotesURL {
+		t.Fatalf("the phone is told its App is at %q, want %s", phone.appURL, movedNotesURL)
+	}
+	wantStatus(t, "the phone calling its App after the move", phone.callApp(phone.appURL), http.StatusOK)
 	r, signInAt := follow(t, bo, movedNotesURL+"/login")
 	if r.StatusCode != http.StatusOK || signInAt.Host != "hub."+movedDomain || signInAt.Path != "/app-sign-in" {
 		t.Fatalf("opening the App ended at %s with %s, want the Hub's sign-in page at the new domain", signInAt, r.Status)

@@ -77,6 +77,13 @@ func (l *Lifecycle) installedApps(ctx context.Context) ([]installedApp, error) {
 	return l.queryInstalled(ctx, ``)
 }
 
+// URL is the address the installed App with this id is served at, or
+// ErrNotInstalled.
+func (l *Lifecycle) URL(ctx context.Context, appID string) (string, error) {
+	a, err := l.installed(ctx, appID)
+	return a.URL, err
+}
+
 // installed returns the installed App with this id, or ErrNotInstalled.
 func (l *Lifecycle) installed(ctx context.Context, appID string) (installedApp, error) {
 	apps, err := l.queryInstalled(ctx, `AND id = $1`, appID)

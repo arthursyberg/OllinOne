@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/arthursyberg/OllinOne/internal/lifecycle"
+	"github.com/arthursyberg/OllinOne/internal/pairing"
 	"github.com/arthursyberg/OllinOne/internal/provisioner"
 	"github.com/arthursyberg/OllinOne/internal/sources"
 	"github.com/arthursyberg/OllinOne/pkg/apppackage"
@@ -84,16 +85,32 @@ type appJSON struct {
 	// SisterApp is the App's phone app, or null: an App with one offers
 	// "Connect phone".
 	SisterApp *apppackage.SisterApp `json:"sisterApp"`
+	// Pairing is what "Connect phone" shows, or null for an App without a
+	// Sister App.
+	Pairing *pairingJSON `json:"pairing"`
 	// Icon is the Hub's address for the App's icon, for the launcher. It
 	// answers 404 when the App's Source no longer lists an icon for it.
 	Icon string `json:"icon"`
 }
 
-func toAppJSON(a lifecycle.App) appJSON {
-	return appJSON{
+// pairingJSON tells a phone which Hub and which App to connect to: URI is
+// the QR code's text, Hub the Hub's address for a User to type instead.
+// Neither is secret, and both last as long as the Hub keeps its domain.
+type pairingJSON struct {
+	Hub string `json:"hub"`
+	URI string `json:"uri"`
+}
+
+func (s *server) toAppJSON(a lifecycle.App) appJSON {
+	out := appJSON{
 		ID: a.ID, Name: a.Name, Version: a.Version, Source: string(a.Source), URL: a.URL, SisterApp: a.SisterApp,
 		Icon: Prefix + "/apps/" + url.PathEscape(a.ID) + "/icon",
 	}
+	if a.SisterApp != nil {
+		hub := s.OIDC.HubURL()
+		out.Pairing = &pairingJSON{Hub: hub, URI: pairing.URI(hub, a.ID)}
+	}
+	return out
 }
 
 // getShop lists the Apps the Sources offer, narrowed by the query
@@ -326,7 +343,7 @@ func (s *server) writeApps(w http.ResponseWriter, r *http.Request, hidden map[st
 	out := make([]appJSON, 0, len(apps))
 	for _, a := range apps {
 		if !hidden[a.ID] {
-			out = append(out, toAppJSON(a))
+			out = append(out, s.toAppJSON(a))
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
@@ -349,7 +366,7 @@ func (s *server) installApp(w http.ResponseWriter, r *http.Request) {
 	var tooNew *provisioner.DataTooNewError
 	switch {
 	case err == nil:
-		writeJSON(w, http.StatusCreated, map[string]any{"app": toAppJSON(app)})
+		writeJSON(w, http.StatusCreated, map[string]any{"app": s.toAppJSON(app)})
 	case errors.Is(err, sources.ErrNotListed):
 		writeError(w, http.StatusNotFound, "not_in_shop", "no Source lists an App with this id")
 	case errors.As(err, &refused):

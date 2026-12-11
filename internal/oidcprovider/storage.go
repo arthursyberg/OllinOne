@@ -20,25 +20,29 @@ type storage struct {
 	db           *pgxpool.Pool
 	users        Users
 	restrictions Restrictions
+	appURL       AppURL
 	keys         *keys
 	loginURL     func() string
 }
 
 var _ op.Storage = (*storage)(nil)
 
-// authRequest is a stored sign-in request, as op.AuthRequest.
+// authRequest is a stored sign-in request, as op.AuthRequest. deviceName is
+// set when the App's Sister App asks, on the phone of that name.
 type authRequest struct {
-	id, clientID, redirectURI, state, nonce, responseMode, codeChallenge string
-	scopes                                                               []string
-	userID                                                               *int64
-	authTime                                                             *time.Time
+	id, appID, redirectURI, state, nonce, responseMode, codeChallenge string
+	scopes                                                            []string
+	userID                                                            *int64
+	authTime                                                          *time.Time
+	deviceName                                                        *string
 }
+
+func (a *authRequest) phone() bool { return a.deviceName != nil }
 
 func (a *authRequest) GetID() string                      { return a.id }
 func (a *authRequest) GetACR() string                     { return "" }
 func (a *authRequest) GetAMR() []string                   { return nil }
-func (a *authRequest) GetAudience() []string              { return []string{a.clientID} }
-func (a *authRequest) GetClientID() string                { return a.clientID }
+func (a *authRequest) GetAudience() []string              { return []string{a.appID} }
 func (a *authRequest) GetNonce() string                   { return a.nonce }
 func (a *authRequest) GetRedirectURI() string             { return a.redirectURI }
 func (a *authRequest) GetScopes() []string                { return a.scopes }
@@ -46,6 +50,13 @@ func (a *authRequest) GetState() string                   { return a.state }
 func (a *authRequest) Done() bool                         { return a.userID != nil }
 func (a *authRequest) GetResponseType() oidc.ResponseType { return oidc.ResponseTypeCode }
 func (a *authRequest) GetResponseMode() oidc.ResponseMode { return oidc.ResponseMode(a.responseMode) }
+
+func (a *authRequest) GetClientID() string {
+	if a.phone() {
+		return PhoneClientID(a.appID)
+	}
+	return a.appID
+}
 
 func (a *authRequest) GetCodeChallenge() *oidc.CodeChallenge {
 	return &oidc.CodeChallenge{Challenge: a.codeChallenge, Method: oidc.CodeChallengeMethodS256}
@@ -80,19 +91,25 @@ func (s *storage) CreateAuthRequest(ctx context.Context, r *oidc.AuthRequest, _ 
 	if r.ResponseMode != "" && r.ResponseMode != oidc.ResponseModeQuery {
 		return nil, oidc.ErrInvalidRequest().WithDescription("only response_mode=query is supported")
 	}
-	if _, phone := appOfClient(r.ClientID); phone {
-		return nil, oidc.ErrUnauthorizedClient().WithDescription("a Sister App connects by Pairing")
+	appID, phone := appOfClient(r.ClientID)
+	var deviceName *string
+	if phone {
+		name, err := s.checkPhoneRequest(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		deviceName = &name
 	}
 	// Forget sign-ins that were never finished.
 	if _, err := s.db.Exec(ctx, `DELETE FROM oidc_auth_requests WHERE expires_at < now()`); err != nil {
 		return nil, err
 	}
-	a := &authRequest{id: newID(), clientID: r.ClientID, redirectURI: r.RedirectURI, state: r.State,
+	a := &authRequest{id: newID(), appID: appID, deviceName: deviceName, redirectURI: r.RedirectURI, state: r.State,
 		nonce: r.Nonce, responseMode: string(r.ResponseMode), codeChallenge: r.CodeChallenge, scopes: r.Scopes}
 	_, err := s.db.Exec(ctx, `INSERT INTO oidc_auth_requests
-			(id, client_id, redirect_uri, scopes, state, nonce, response_mode, code_challenge, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9))`,
-		a.id, a.clientID, a.redirectURI, a.scopes, a.state, a.nonce, a.responseMode, a.codeChallenge,
+			(id, client_id, redirect_uri, scopes, state, nonce, response_mode, code_challenge, device_name, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(secs => $10))`,
+		a.id, a.appID, a.redirectURI, a.scopes, a.state, a.nonce, a.responseMode, a.codeChallenge, a.deviceName,
 		authRequestLifetime.Seconds())
 	if err != nil {
 		return nil, err
@@ -101,16 +118,41 @@ func (s *storage) CreateAuthRequest(ctx context.Context, r *oidc.AuthRequest, _ 
 }
 
 const authRequestColumns = `id, client_id, redirect_uri, scopes, state, nonce, response_mode,
-	code_challenge, user_id, auth_time`
+	code_challenge, user_id, auth_time, device_name`
 
 func scanAuthRequest(row pgx.Row) (*authRequest, error) {
 	a := &authRequest{}
-	err := row.Scan(&a.id, &a.clientID, &a.redirectURI, &a.scopes, &a.state, &a.nonce, &a.responseMode,
-		&a.codeChallenge, &a.userID, &a.authTime)
+	err := row.Scan(&a.id, &a.appID, &a.redirectURI, &a.scopes, &a.state, &a.nonce, &a.responseMode,
+		&a.codeChallenge, &a.userID, &a.authTime, &a.deviceName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, oidc.ErrInvalidRequest().WithDescription("the sign-in request has expired")
 	}
 	return a, err
+}
+
+// waitingRequest is a sign-in request no User has approved yet, with the
+// name of the App it is for.
+type waitingRequest struct {
+	*authRequest
+	appName string
+}
+
+// waitingRequest returns the sign-in request id if it still waits for its
+// User and binding is the secret of the browser that started it; else
+// ErrRequestInvalid.
+func (s *storage) waitingRequest(ctx context.Context, id, binding string) (waitingRequest, error) {
+	if binding == "" {
+		return waitingRequest{}, ErrRequestInvalid
+	}
+	w := waitingRequest{authRequest: &authRequest{}}
+	err := s.db.QueryRow(ctx, `SELECT r.client_id, a.name, r.redirect_uri, r.state, r.response_mode, r.device_name
+		FROM oidc_auth_requests r JOIN apps a ON a.id = r.client_id
+		WHERE r.id = $1 AND r.browser_hash = $2 AND r.expires_at > now() AND r.user_id IS NULL`, id, hash(binding)).
+		Scan(&w.appID, &w.appName, &w.redirectURI, &w.state, &w.responseMode, &w.deviceName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return waitingRequest{}, ErrRequestInvalid
+	}
+	return w, err
 }
 
 func (s *storage) AuthRequestByID(ctx context.Context, id string) (op.AuthRequest, error) {
@@ -155,7 +197,7 @@ func (s *storage) CreateAccessToken(ctx context.Context, r op.TokenRequest) (str
 	}
 	appID, phone := appOfClient(clientOf(r))
 	if phone {
-		return "", time.Time{}, oidc.ErrUnauthorizedClient().WithDescription("a Sister App connects by Pairing")
+		return "", time.Time{}, oidc.ErrUnauthorizedClient().WithDescription("a phone needs the offline_access scope to stay signed in")
 	}
 	return s.insertAccessToken(ctx, s.db, appID, userID, nil, nil, r.GetScopes(), r.GetAudience())
 }
@@ -204,6 +246,8 @@ func insertRefreshToken(ctx context.Context, tx pgx.Tx, appID string, userID int
 }
 
 // CreateAccessAndRefreshTokens issues an access token and a refresh token.
+// Trading a Sister App's code also registers its phone as a device, which
+// the tokens are bound to.
 // On a refresh it rotates: the presented refresh token, and the access
 // tokens issued with it, stop working. A Sister App's refresh keeps its
 // tokens bound to its device, and an App and its Sister App can never use
@@ -215,10 +259,11 @@ func (s *storage) CreateAccessAndRefreshTokens(ctx context.Context, r op.TokenRe
 	}
 	appID, phone := appOfClient(clientOf(r))
 	var amr []string
+	var deviceName *string
 	authTime := time.Now()
 	switch req := r.(type) {
-	case op.AuthRequest:
-		amr, authTime = req.GetAMR(), req.GetAuthTime()
+	case *authRequest:
+		amr, authTime, deviceName = req.GetAMR(), req.GetAuthTime(), req.deviceName
 	case op.RefreshTokenRequest:
 		amr, authTime = req.GetAMR(), req.GetAuthTime()
 	}
@@ -242,7 +287,14 @@ func (s *storage) CreateAccessAndRefreshTokens(ctx context.Context, r op.TokenRe
 				}
 			}
 		} else if phone {
-			return op.ErrInvalidRefreshToken
+			if deviceName == nil {
+				return op.ErrInvalidRefreshToken
+			}
+			id, err := registerDevice(ctx, tx, appID, userID, *deviceName)
+			if err != nil {
+				return err
+			}
+			deviceID = &id
 		}
 		refreshID, token, err := insertRefreshToken(ctx, tx, appID, userID, deviceID, r.GetScopes(), r.GetAudience(), amr, authTime)
 		if err != nil {
@@ -378,16 +430,13 @@ func (s *storage) KeySet(context.Context) ([]op.Key, error) {
 func (s *storage) GetClientByClientID(ctx context.Context, clientID string) (op.Client, error) {
 	if appID, phone := appOfClient(clientID); phone {
 		// Only an installed App that declares a Sister App has one.
-		var ok bool
-		err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM apps JOIN oidc_clients USING (id)
-			WHERE id = $1 AND state = 'installed' AND sister_app IS NOT NULL)`, appID).Scan(&ok)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
+		c := &phoneClient{appID: appID, loginURL: s.loginURL()}
+		err := s.db.QueryRow(ctx, `SELECT sister_app->>'id' FROM apps JOIN oidc_clients USING (id)
+			WHERE id = $1 AND state = 'installed' AND sister_app IS NOT NULL`, appID).Scan(&c.sisterID)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("oidcprovider: no client %q", clientID)
 		}
-		return &phoneClient{appID: appID}, nil
+		return c, err
 	}
 	c := &client{loginURL: s.loginURL()}
 	err := s.db.QueryRow(ctx, `SELECT id, redirect_uris FROM oidc_clients WHERE id = $1`, clientID).

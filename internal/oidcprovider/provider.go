@@ -19,8 +19,9 @@
 // Admin restricts them out, tokens the App already holds for them stop
 // working (no new tokens, no refresh, no userinfo or introspection).
 //
-// An App's Sister App is a second, public client of the same App, which
-// may only refresh tokens; Pairing gives it its first one (see phone.go).
+// An App's Sister App is a second, public client of the same App: a phone
+// signs in through the same flow, but only once the User has agreed to it
+// on the Hub's page (see phone.go).
 package oidcprovider
 
 import (
@@ -65,6 +66,10 @@ const (
 // used.
 var ErrRequestInvalid = errors.New("this sign-in request has expired or was already used; open the App again")
 
+// ErrNotConfirmed means a phone's sign-in was approved without saying that
+// the User agreed to it.
+var ErrNotConfirmed = errors.New("the Hub signs a phone in only when you agree to it")
+
 // ErrNotAllowed means the User is restricted out of the App they are
 // signing in to.
 var ErrNotAllowed = errors.New("an Admin has not given you access to this App")
@@ -79,6 +84,9 @@ type Users interface {
 type Restrictions interface {
 	Allowed(ctx context.Context, appID string, userID int64) (bool, error)
 }
+
+// AppURL returns the address an installed App is served at.
+type AppURL func(ctx context.Context, appID string) (string, error)
 
 // Credentials are what an App needs to sign Users in through the Hub.
 type Credentials struct {
@@ -102,10 +110,11 @@ type Provider struct {
 
 // New returns the Provider for the Hub served at hubURL (such as
 // https://hub.example.com) and, inside the Core, at internalURL (such as
-// http://hub.home.arpa:8082). Its issuer is hubURL + Path. It makes its
+// http://hub.home.arpa:8082). Its issuer is hubURL + Path. appURL tells
+// phones where their App is. It makes its
 // signing and encryption keys on first start and keeps them in the Hub's
 // database.
-func New(ctx context.Context, db *pgxpool.Pool, users Users, restrictions Restrictions, hubURL, internalURL string, log *slog.Logger) (*Provider, error) {
+func New(ctx context.Context, db *pgxpool.Pool, users Users, restrictions Restrictions, appURL AppURL, hubURL, internalURL string, log *slog.Logger) (*Provider, error) {
 	p := &Provider{internalURL: strings.TrimSuffix(internalURL, "/")}
 	if err := p.SetHubURL(hubURL); err != nil {
 		return nil, err
@@ -114,7 +123,7 @@ func New(ctx context.Context, db *pgxpool.Pool, users Users, restrictions Restri
 	if err != nil {
 		return nil, err
 	}
-	p.store = &storage{db: db, users: users, restrictions: restrictions, keys: keys, loginURL: p.loginURL}
+	p.store = &storage{db: db, users: users, restrictions: restrictions, appURL: appURL, keys: keys, loginURL: p.loginURL}
 	cfg := &op.Config{
 		CryptoKey:             keys.crypto,
 		CodeMethodS256:        true,
@@ -122,7 +131,7 @@ func New(ctx context.Context, db *pgxpool.Pool, users Users, restrictions Restri
 		GrantTypeRefreshToken: true,
 		SupportedUILocales:    []language.Tag{language.English},
 		SupportedScopes:       []string{"openid", "profile", "offline_access"},
-		SupportedClaims:       []string{"sub", "aud", "exp", "iat", "iss", "auth_time", "nonce", "azp", "at_hash", "name", "preferred_username"},
+		SupportedClaims:       []string{"sub", "aud", "exp", "iat", "iss", "auth_time", "nonce", "azp", "at_hash", "name", "preferred_username", appURLClaim},
 	}
 	opts := []op.Option{}
 	if log != nil {
@@ -145,18 +154,21 @@ func New(ctx context.Context, db *pgxpool.Pool, users Users, restrictions Restri
 // browser that started it. Its path is the API endpoint that approves.
 func BindingCookie(id string) string { return "ollinone_app_sign_in_" + id }
 
-// BindingCookiePath is the only path the binding cookie is sent to.
+// BindingCookiePath is the only path, with those under it, the binding
+// cookie is sent to.
 const BindingCookiePath = "/api/v1/app-sign-in"
 
 // bindBrowser gives the browser that starts a sign-in a cookie with a
 // secret only it holds, and stores the secret's hash with the request.
-// Approve asks for it back.
+// Approve and SignIn ask for it back. It also reads the phone's name off a
+// Sister App's request, which the library would drop.
 func (p *Provider) bindBrowser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/authorize" {
 			next.ServeHTTP(w, r)
 			return
 		}
+		r = withDeviceName(r)
 		next.ServeHTTP(&bindingWriter{ResponseWriter: w, r: r, p: p}, r)
 	})
 }
@@ -343,27 +355,61 @@ func (p *Provider) Unregister(ctx context.Context, appID string) error {
 	return err
 }
 
+// SignIn is what a waiting sign-in request is for, for the Hub's sign-in
+// page to say.
+type SignIn struct {
+	AppID   string
+	AppName string
+	// Phone is whether the App's Sister App asks, on the phone DeviceName:
+	// the User must then agree before Approve.
+	Phone      bool
+	DeviceName string
+	// Cancel is the address that takes a phone's User back to the Sister
+	// App not signed in, if they do not agree.
+	Cancel string
+}
+
+// SignIn returns what the sign-in request id is for. binding is the value
+// of the browser's BindingCookie(id), as for Approve: only the browser that
+// started the sign-in may ask.
+func (p *Provider) SignIn(ctx context.Context, id, binding string) (SignIn, error) {
+	a, err := p.store.waitingRequest(ctx, id, binding)
+	if err != nil {
+		return SignIn{}, err
+	}
+	in := SignIn{AppID: a.appID, AppName: a.appName, Phone: a.phone()}
+	if !in.Phone {
+		return in, nil
+	}
+	in.DeviceName = *a.deviceName
+	denied := oidc.ErrAccessDenied()
+	denied.State = a.state
+	in.Cancel, err = op.AuthResponseURL(a.redirectURI, a.GetResponseType(), a.GetResponseMode(), denied, p.op.Encoder())
+	return in, err
+}
+
 // Approve records that the sign-in request id is for u, who is signed in
-// at the Hub, and returns the address to send their browser to next: the
-// Provider's callback, which sends them on to the App with a code.
+// at the Hub, and returns the address to send their browser to next: for an
+// App the Provider's callback, which sends them on to the App with a code;
+// for a phone the Sister App's return address itself, with its code, so the
+// Hub's page can also offer it as a link where the browser does not open an
+// app by itself.
+//
 // binding is the value of the browser's BindingCookie(id): only the
 // browser that started the sign-in may approve it, so a link to the
 // sign-in page passed to someone else signs nobody in for the sender.
-// A User restricted out of the App gets ErrNotAllowed.
-func (p *Provider) Approve(ctx context.Context, id, binding string, u identity.User) (string, error) {
-	if binding == "" {
-		return "", ErrRequestInvalid
-	}
-	var clientID string
-	err := p.store.db.QueryRow(ctx, `SELECT client_id FROM oidc_auth_requests
-		WHERE id = $1 AND browser_hash = $2 AND expires_at > now() AND user_id IS NULL`, id, hash(binding)).Scan(&clientID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrRequestInvalid
-	}
+// confirmed says the User agreed to the sign-in; a phone's gets
+// ErrNotConfirmed without it. A User restricted out of the App gets
+// ErrNotAllowed.
+func (p *Provider) Approve(ctx context.Context, id, binding string, u identity.User, confirmed bool) (string, error) {
+	a, err := p.store.waitingRequest(ctx, id, binding)
 	if err != nil {
 		return "", err
 	}
-	if err := p.store.checkAllowed(ctx, clientID, u.ID); err != nil {
+	if a.phone() && !confirmed {
+		return "", ErrNotConfirmed
+	}
+	if err := p.store.checkAllowed(ctx, a.appID, u.ID); err != nil {
 		return "", err
 	}
 	tag, err := p.store.db.Exec(ctx, `UPDATE oidc_auth_requests SET user_id = $2, auth_time = now()
@@ -373,6 +419,13 @@ func (p *Provider) Approve(ctx context.Context, id, binding string, u identity.U
 	}
 	if tag.RowsAffected() == 0 {
 		return "", ErrRequestInvalid
+	}
+	if a.phone() {
+		approved, err := p.store.AuthRequestByID(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		return op.BuildAuthResponseCallbackURL(ctx, approved, p.op)
 	}
 	return p.op.AuthorizationEndpoint().Absolute(p.Issuer()) + "/callback?id=" + url.QueryEscape(id), nil
 }

@@ -173,12 +173,11 @@ function ChangeForm({ tunnel, onStarted }: { tunnel: Tunnel; onStarted: (change:
               <p className="text-[15px] font-semibold">Add these routes {effects.newToken ? "to the new tunnel " : ""}first</p>
             ) : (
               <p className="text-[15px] leading-relaxed">
-                <strong>The routes the tunnel needs.</strong> A new token for the same tunnel keeps them. For another tunnel,
-                start the change here first, then move them to it: a name leads to one tunnel at a time, so moving them earlier
-                cuts the Hub off.
+                <strong>The token must be for the tunnel the Hub has now.</strong> It keeps its routes, so there is nothing to
+                add in Cloudflare. To use another tunnel, type a new domain too.
               </p>
             )}
-            <RouteList routes={routesFor(next, tunnel.origin)} />
+            {effects.movesDomain && <RouteList routes={routesFor(next, tunnel.origin)} />}
           </div>
         )}
         <div>

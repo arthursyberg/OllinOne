@@ -150,6 +150,11 @@ export function RouteList({ routes }: { routes: TunnelRoute[] }) {
         no DNS record for the <code className="font-mono">*</code> name by itself, add a proxied CNAME record named{" "}
         <code className="font-mono">*</code> that points to your tunnel.
       </p>
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        If another tunnel had these names before, their old DNS records may still lead to it. Under your domain&apos;s DNS
+        records, check that both point to this tunnel: its id, then{" "}
+        <code className="font-mono [overflow-wrap:anywhere]">.cfargotunnel.com</code>.
+      </p>
     </div>
   );
 }
@@ -223,6 +228,7 @@ export function ContinueAtHub({ hubUrl, link }: { hubUrl: string; link: () => Pr
           </p>
           <ul className="mt-1 list-disc pl-5">
             <li>check both routes are in the Cloudflare dashboard, exactly as shown above;</li>
+            <li>check the DNS records of both names point to this tunnel, not an older one;</li>
             <li>if you just added them, give them a few minutes;</li>
             <li>try again. Nothing is lost by trying.</li>
           </ul>

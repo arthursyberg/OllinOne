@@ -94,6 +94,11 @@ var (
 	// ErrNoChange means the token and domain asked for are the Tunnel's
 	// already.
 	ErrNoChange = errors.New("that is the Tunnel's token and domain already: paste a new token, type a new domain, or both")
+	// ErrOtherTunnel means settings were asked to put another tunnel behind
+	// the domain the Hub has. Cloudflare's DNS leads a name to one tunnel at
+	// a time, so the names would have to be moved by hand while nobody can
+	// reach the Hub.
+	ErrOtherTunnel = errors.New("that token is for another tunnel than the one the Hub uses now: to keep this domain, paste a new token for the same tunnel; to use another tunnel, type a new domain too")
 	// ErrChangeUnderWay means another change has not ended yet.
 	ErrChangeUnderWay = errors.New("another change of the Tunnel is under way: finish it or call it off first")
 	// ErrNoChangeYet means no change was asked for since the Hub started.
@@ -227,6 +232,8 @@ func (s *Service) startChange(ctx context.Context, pastedToken, typedDomain stri
 
 // changed is cur with the pasted token and typed domain, each kept if
 // empty; a repair must bring a token, and may bring the one cur has.
+// Another tunnel needs another domain too, except in a repair: the old
+// tunnel may be gone for good, and its domain must not be lost with it.
 func changed(cur saved, pastedToken, typedDomain string, repair bool) (saved, error) {
 	next := cur
 	if repair || strings.TrimSpace(pastedToken) != "" {
@@ -245,6 +252,9 @@ func changed(cur saved, pastedToken, typedDomain string, repair bool) (saved, er
 	}
 	if !repair && next.token == cur.token && next.domain == cur.domain {
 		return saved{}, ErrNoChange
+	}
+	if !repair && next.tunnelID != cur.tunnelID && next.domain == cur.domain {
+		return saved{}, ErrOtherTunnel
 	}
 	return next, nil
 }

@@ -13,6 +13,8 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
+
+	"github.com/arthursyberg/OllinOne/internal/platform"
 )
 
 // The backup runner: restic runs in a short-lived container per command,
@@ -194,16 +196,11 @@ func (d *docker) removeVolume(ctx context.Context, name string) error {
 // platformContainer finds a container of this Hub's platform by its
 // Compose service name.
 func (d *docker) platformContainer(ctx context.Context, service string) (container.InspectResponse, error) {
-	res, err := d.cli.ContainerList(ctx, client.ContainerListOptions{Filters: make(client.Filters).
-		Add("label", "com.docker.compose.project="+d.instance).
-		Add("label", "com.docker.compose.service="+service)})
+	c, err := platform.Container(ctx, d.cli, d.instance, service)
 	if err != nil {
-		return container.InspectResponse{}, err
+		return container.InspectResponse{}, fmt.Errorf("backup: %w", err)
 	}
-	if len(res.Items) == 0 {
-		return container.InspectResponse{}, fmt.Errorf("backup: the platform's %s container is not running", service)
-	}
-	in, err := d.cli.ContainerInspect(ctx, res.Items[0].ID, client.ContainerInspectOptions{})
+	in, err := d.cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
 	return in.Container, err
 }
 

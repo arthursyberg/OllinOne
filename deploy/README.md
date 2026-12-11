@@ -30,7 +30,10 @@ setup asks for the tunnel token and domain, then carries you to
   `http://<the Hub's own name>:8082`, and each App at its home address
   `<app>.<OLLINONE_APP_DOMAIN>`.
   Docker objects the Hub creates are named after the Compose project and
-  labelled `ollinone.instance=<project>` and `ollinone.app=<App id>`.
+  labelled `ollinone.instance=<project>` and `ollinone.app=<App id>`. Docker
+  copies an image's labels onto its containers, so the Hub blanks an App
+  image's `com.docker.compose.*` and `ollinone.*` labels, and never takes a
+  container labelled `ollinone.app` for one of the platform's.
 - **PostgreSQL** holds the Hub's own state and, in databases of their own,
   every App's. It joins every App's network so Apps reach their own
   databases; only the Hub's role may open the Hub's database, and only over

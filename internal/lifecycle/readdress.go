@@ -9,15 +9,18 @@ import (
 
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+
+	"github.com/arthursyberg/OllinOne/internal/platform"
 )
 
 // readdressApp makes Caddy answer to exactly caddyAliases on the App's
 // network, and gives every container of the App the environment
-// variables in set. Docker cannot change a container's environment, so a
-// container whose variables differ is recreated from its own
-// configuration, with the same volumes, and started again unless it was
-// stopped. Containers that already match are left alone. It reports
-// whether it recreated a container.
+// variables in set and the labels of an App's container (older Hubs let
+// through those of its image). Docker cannot change either on a container,
+// so one that differs is recreated from its own configuration, with the
+// same volumes, and started again unless it was stopped. Containers that
+// already match are left alone. It reports whether it recreated a
+// container.
 func (e *engine) readdressApp(ctx context.Context, appID string, caddyAliases []string, set map[string]string) (bool, error) {
 	netName, err := e.appNetwork(ctx, appID)
 	if err != nil {
@@ -55,7 +58,7 @@ func (e *engine) readdressApp(ctx context.Context, appID string, caddyAliases []
 	}
 	recreated := false
 	for _, c := range cs {
-		changed, err := e.setEnv(ctx, c.ID, netName, set)
+		changed, err := e.setEnv(ctx, appID, c.ID, netName, set)
 		if err != nil {
 			return recreated, fmt.Errorf("lifecycle: container %s: %w", c.Name, err)
 		}
@@ -80,12 +83,12 @@ func sameAliases(have, want []string, containerID string) bool {
 	return true
 }
 
-// setEnv recreates the container with the variables in set, unless it
-// already has them. It reports whether it recreated it. The old container
-// is set aside under another name until the new one has started, and comes
-// back if the new one cannot be made, so a failure never leaves the App
-// without its container.
-func (e *engine) setEnv(ctx context.Context, id, netName string, set map[string]string) (bool, error) {
+// setEnv recreates the App's container with the variables in set and an
+// App container's labels, unless it already has them. It reports whether
+// it recreated it. The old container is set aside under another name until
+// the new one has started, and comes back if the new one cannot be made,
+// so a failure never leaves the App without its container.
+func (e *engine) setEnv(ctx context.Context, appID, id, netName string, set map[string]string) (bool, error) {
 	in, err := e.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return false, err
@@ -94,12 +97,13 @@ func (e *engine) setEnv(ctx context.Context, id, netName string, set map[string]
 	if c.Config == nil || c.HostConfig == nil {
 		return false, fmt.Errorf("docker gave no configuration")
 	}
-	env, changed := withEnv(c.Config.Env, set)
-	if !changed {
+	env, newEnv := withEnv(c.Config.Env, set)
+	labels, newLabels := platform.AppLabels(c.Config.Labels, e.instance, appID)
+	if !newEnv && !newLabels {
 		return false, nil
 	}
 	cfg := *c.Config
-	cfg.Env = env
+	cfg.Env, cfg.Labels = env, labels
 	name := strings.TrimPrefix(c.Name, "/")
 	wasRunning := c.State != nil && (c.State.Running || c.State.Restarting)
 	if _, err := e.cli.ContainerStop(ctx, id, client.ContainerStopOptions{}); err != nil {

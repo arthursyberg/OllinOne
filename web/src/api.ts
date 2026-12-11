@@ -69,6 +69,12 @@ export interface SignedIn {
   recoveryKit?: { recoveryCode: string };
 }
 
+/** A published application the tunnel needs in the Cloudflare dashboard. */
+export interface TunnelRoute {
+  hostname: string;
+  service: string;
+}
+
 /** The steps of first-run setup, in order; see internal/api/tunnel.go. */
 export type SetupStep = "tunnel" | "domain" | "verify" | "admin" | "done";
 
@@ -76,7 +82,7 @@ export interface SetupStatus {
   step: SetupStep;
   open: boolean;
   /** The door the page was reached by: the Core's own address, or the Tunnel. */
-  door: "core" | "tunnel" | "https" | "";
+  door: "core" | "tunnel" | "";
   homeNetwork: boolean;
   /** Whether this browser arrived through the Tunnel with the setup link. */
   claimed: boolean;
@@ -85,7 +91,9 @@ export interface SetupStatus {
   domain?: string;
   hubUrl?: string;
   /** The routes to add in the Cloudflare dashboard, once the domain is typed. */
-  routes?: { hostname: string; service: string }[];
+  routes?: TunnelRoute[];
+  /** Whether the first Admin may still set or skip a Repair Key as setup's last step. */
+  sshKeyStep?: boolean;
   // Present when first-run setup can restore a whole Hub from a backup.
   canRestore?: boolean;
   filesystems?: string[];
@@ -101,9 +109,16 @@ export interface HubRestoreStatus {
   updatedAt: string;
 }
 
+/** The keys of a Recovery Kit. */
+export interface RecoveryKit {
+  recoveryCode?: string;
+  diskRecoveryKey?: string;
+  backupKey?: string;
+}
+
 export interface SetupStarted {
   setupToken: string;
-  recoveryKit: { recoveryCode: string; diskRecoveryKey?: string; backupKey?: string };
+  recoveryKit: RecoveryKit & { recoveryCode: string };
 }
 
 export interface RecoveryKitStatus {
@@ -239,6 +254,8 @@ export interface InstalledApp {
   url: string;
   // The App's phone app, connected by Pairing; null when it has none.
   sisterApp: SisterApp | null;
+  // The Hub's address for the App's icon; it answers 404 when there is none.
+  icon: string;
 }
 
 export interface Tunnel {
@@ -248,6 +265,43 @@ export interface Tunnel {
   hubUrl?: string;
   /** The service the tunnel's published applications point at. */
   origin: string;
+}
+
+/**
+ * A change of the Tunnel's token or domain, from settings or Tunnel Repair;
+ * see internal/api/tunnel_change.go. It ends as done, failed, expired or
+ * cancelled, and only done saves it.
+ */
+export interface TunnelChange {
+  state: "connecting" | "verifying" | "moving" | "undoing" | "done" | "failed" | "expired" | "cancelled";
+  domain: string;
+  tunnelId: string;
+  hubUrl: string;
+  /** The routes to add in the Cloudflare dashboard for the new tunnel. */
+  routes: TunnelRoute[];
+  /** When a verifying change is given up. */
+  expiresAt?: string;
+  /** The one-time link that proves the routes work; shown only when made. */
+  url?: string;
+  /** cloudflared's last lines, when the new token did not connect. */
+  logs?: string[];
+  /** Why it failed, or what is left undone. */
+  error?: string;
+}
+
+/** Tunnel Repair, at the Core's own address; see internal/api/tunnel_repair.go. */
+export interface TunnelRepairStatus {
+  open: boolean;
+  domain?: string;
+  hubUrl?: string;
+  change?: TunnelChange;
+}
+
+/** The Repair Key: the one SSH key that may log in to the Core; see internal/api/ssh_key.go. */
+export interface RepairKey {
+  type: string;
+  fingerprint: string;
+  comment: string;
 }
 
 export interface SisterApp {
@@ -344,6 +398,11 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+
+  /** Whether the Hub itself said so, not Cloudflare or a server in between. */
+  get fromHub(): boolean {
+    return this.code !== "unknown";
+  }
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -357,7 +416,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = data?.error ?? {};
-    throw new ApiError(res.status, err.code ?? "unknown", err.message ?? res.statusText, data);
+    throw new ApiError(res.status, err.code ?? "unknown", err.message || `The Hub did not answer (error ${res.status}).`, data);
   }
   return data as T;
 }
@@ -371,6 +430,8 @@ export const api = {
   setupDomain: (domain: string) => call<SetupStatus>("POST", "/setup/domain", { domain }),
   setupLink: () => call<{ url: string }>("POST", "/setup/verify"),
   claimSetup: (token: string) => call<SetupStatus>("POST", "/setup/claim", { token }),
+  setupRepairKey: (key: string) => call<{ key: RepairKey }>("POST", "/setup/ssh-key", { key }),
+  skipRepairKey: () => call<void>("POST", "/setup/ssh-key/skip"),
   restoreHub: (body: Record<string, string>) => call<{ backup: { id: string; takenAt: string } }>("POST", "/setup/restore", body),
   session: () => call<{ user: User }>("GET", "/session"),
   signIn: (req: SignInRequest) => call<SignedIn>("POST", "/session", req),
@@ -412,6 +473,18 @@ export const api = {
   updates: () => call<Updates>("GET", "/updates"),
   alerts: () => call<{ alerts: Alert[] }>("GET", "/alerts"),
   tunnel: () => call<Tunnel>("GET", "/tunnel"),
+  startTunnelChange: (token: string, domain: string) => call<TunnelChange>("POST", "/tunnel/change", { token, domain }),
+  tunnelChange: () => call<TunnelChange>("GET", "/tunnel/change"),
+  cancelTunnelChange: () => call<TunnelChange>("DELETE", "/tunnel/change"),
+  /** Finishes a change, from settings or Tunnel Repair, whose link was followed. */
+  verifyTunnelChange: (token: string) => call<Tunnel & { warning?: string }>("POST", "/tunnel/change/verify", { token }),
+  tunnelRepair: () => call<TunnelRepairStatus>("GET", "/tunnel-repair"),
+  repairTunnel: (recoveryCode: string, token: string, domain: string) =>
+    call<{ change: TunnelChange }>("POST", "/tunnel-repair", { recoveryCode, token, domain }),
+
+  repairKey: () => call<{ key: RepairKey | null }>("GET", "/ssh-key"),
+  setRepairKey: (key: string) => call<{ key: RepairKey }>("PUT", "/ssh-key", { key }),
+  removeRepairKey: () => call<void>("DELETE", "/ssh-key"),
 
   shop: (query: ShopQuery = {}) => {
     const params = new URLSearchParams();

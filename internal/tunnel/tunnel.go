@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/arthursyberg/OllinOne/internal/secrets"
@@ -41,9 +42,9 @@ type Connector interface {
 	// Start runs cloudflared with token, replacing any cloudflared the
 	// Hub ran before. It does not wait for the tunnel to connect.
 	Start(ctx context.Context, token string) error
-	// Running reports whether cloudflared is running, as the Hub would
-	// start it now.
-	Running(ctx context.Context) (bool, error)
+	// Running reports whether cloudflared is running with token, as the
+	// Hub would start it now.
+	Running(ctx context.Context, token string) (bool, error)
 	// Ready reports whether cloudflared has a connection to Cloudflare.
 	Ready(ctx context.Context) bool
 	// Logs returns the last lines cloudflared wrote.
@@ -52,8 +53,9 @@ type Connector interface {
 	Stop(ctx context.Context) error
 }
 
-// Applier tells the rest of the Hub the Tunnel's domain once it is set:
-// the Hub's address and issuer, Caddy's routes, and every App's addresses.
+// Applier tells the rest of the Hub the Tunnel's domain once it is set or
+// changed: the Hub's address and issuer, Caddy's routes, and every App's
+// addresses.
 type Applier func(ctx context.Context, domain string) error
 
 // Status is the Tunnel as setup and the Admin see it.
@@ -91,6 +93,9 @@ var (
 	ErrNoToken = errors.New("paste a tunnel token first")
 	// ErrNoDomain means a setup link was asked for before the domain.
 	ErrNoDomain = errors.New("type your domain first")
+	// ErrNotVerified means the Tunnel is not set up yet, so it has no
+	// Settings to carry over to a Hub Restore.
+	ErrNotVerified = errors.New("set up the Tunnel first")
 	// ErrBadSetupToken means a setup token is unknown, used or expired.
 	ErrBadSetupToken = errors.New("this setup link was already used or is too old: open setup at the Core's own address and try again")
 )
@@ -101,11 +106,22 @@ type Config struct {
 	Box       *secrets.Box
 	Connector Connector
 	Apply     Applier
+	// EndSessions signs every User out of the Hub and every App, in the
+	// transaction that saves a change to another domain.
+	EndSessions func(ctx context.Context, tx pgx.Tx) error
 	// CheckTimeout bounds how long a new tunnel may take to connect.
 	CheckTimeout time.Duration
-	// SetupTokenLifetime is how long a setup link works.
+	// SetupTokenLifetime is how long a setup link works, and how long a
+	// change waits for its link before it is given up.
 	SetupTokenLifetime time.Duration
-	Log                *slog.Logger
+	// RepairAfter is how long the Tunnel must be down before Tunnel
+	// Repair opens and an Alert is raised.
+	RepairAfter time.Duration
+	// Trial serves the Hub at https://hub.<domain> through the Tunnel
+	// while a change to that domain waits for its link, so the link can
+	// prove the new routes work; "" stops.
+	Trial func(ctx context.Context, domain string) error
+	Log   *slog.Logger
 }
 
 // Service is the Tunnel.
@@ -113,6 +129,14 @@ type Service struct {
 	cfg Config
 	// mu serialises changes to the Tunnel.
 	mu sync.Mutex
+	// change is the change under way, or the last one since the Hub
+	// started; cmu guards it and its state, apart from mu so the Admin can
+	// watch a change, and call it off, while it connects.
+	change *change
+	cmu    sync.Mutex
+	// outageMu guards outage, which the watcher and requests update.
+	outageMu sync.Mutex
+	outage   outage
 }
 
 // New returns the Tunnel service.
@@ -123,7 +147,10 @@ func New(cfg Config) *Service {
 	if cfg.SetupTokenLifetime <= 0 {
 		cfg.SetupTokenLifetime = 10 * time.Minute
 	}
-	return &Service{cfg: cfg}
+	if cfg.RepairAfter <= 0 {
+		cfg.RepairAfter = 5 * time.Minute
+	}
+	return &Service{cfg: cfg, outage: outage{threshold: cfg.RepairAfter}}
 }
 
 // sealLabel seals the token. It keeps the label tokens were sealed under
@@ -157,8 +184,13 @@ func (s *Service) load(ctx context.Context) (saved, bool, error) {
 	return v, true, nil
 }
 
-func (s *Service) save(ctx context.Context, v saved) error {
-	_, err := s.cfg.DB.Exec(ctx, `INSERT INTO tunnel (domain, tunnel_id, token_sealed, verified)
+func (s *Service) save(ctx context.Context, v saved) error { return s.saveIn(ctx, s.cfg.DB, v) }
+
+// saveIn saves v through db: the pool or a transaction.
+func (s *Service) saveIn(ctx context.Context, db interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}, v saved) error {
+	_, err := db.Exec(ctx, `INSERT INTO tunnel (domain, tunnel_id, token_sealed, verified)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (singleton) DO UPDATE SET domain = EXCLUDED.domain, tunnel_id = EXCLUDED.tunnel_id,
 			token_sealed = EXCLUDED.token_sealed, verified = EXCLUDED.verified, updated_at = now()`,
@@ -176,9 +208,10 @@ func (s *Service) Domain(ctx context.Context) (string, error) {
 	return v.domain, err
 }
 
-// Resume makes sure cloudflared runs at Hub start once a token is saved
-// (Docker normally keeps it running across restarts), and that it does
-// not before: a Hub stopped while checking a pasted token saved nothing.
+// Resume makes sure cloudflared runs with the saved token at Hub start
+// once one is saved (Docker normally keeps it running across restarts),
+// and that it does not before: a Hub stopped while checking a pasted
+// token, or during a change, saved nothing.
 func (s *Service) Resume(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -189,7 +222,12 @@ func (s *Service) Resume(ctx context.Context) error {
 	if !ok {
 		return s.cfg.Connector.Stop(ctx)
 	}
-	running, err := s.cfg.Connector.Running(ctx)
+	// A change asked for while the Hub was starting runs its own
+	// cloudflared, and ends with the saved one if it is not verified.
+	if c, err := s.CurrentChange(); err == nil && c.underWay() {
+		return nil
+	}
+	running, err := s.cfg.Connector.Running(ctx, v.token)
 	if err != nil || running {
 		return err
 	}
@@ -269,6 +307,56 @@ func (s *Service) SetDomain(ctx context.Context, typed string) (Status, error) {
 	return v.status(s.cfg.Connector.Ready(ctx)), nil
 }
 
+// Settings are what makes the Tunnel: the tunnel token and the domain. A
+// Hub Restore carries those set up on the fresh Core over to the restored
+// Hub, in place of the backup's (see Adopt).
+type Settings struct {
+	Token  string `json:"token"`
+	Domain string `json:"domain"`
+}
+
+// Settings returns the token and domain of a verified Tunnel, or
+// ErrNotVerified before setup verified it.
+func (s *Service) Settings(ctx context.Context) (Settings, error) {
+	v, ok, err := s.load(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	if !ok || !v.verified {
+		return Settings{}, ErrNotVerified
+	}
+	return Settings{Token: v.token, Domain: v.domain}, nil
+}
+
+// Adopt saves set as the verified Tunnel, replacing whatever Tunnel is
+// saved, and drops any setup link or claim. A Hub Restore calls it as the
+// restored Hub starts, before anything reads the domain: the token and
+// domain the Admin set up on the fresh Core, which were just shown to
+// work, win over the backup's. It does not touch cloudflared, which still
+// runs with set's token from setup (Resume starts it if not).
+func (s *Service) Adopt(ctx context.Context, set Settings) error {
+	tok, err := ParseToken(set.Token)
+	if err != nil {
+		return fmt.Errorf("tunnel: the token to keep: %w", err)
+	}
+	domain, err := ParseDomain(set.Domain)
+	if err != nil {
+		return fmt.Errorf("tunnel: the domain to keep: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err = s.cfg.DB.Exec(ctx, `INSERT INTO tunnel (domain, tunnel_id, token_sealed, verified)
+		VALUES ($1, $2, $3, true)
+		ON CONFLICT (singleton) DO UPDATE SET domain = EXCLUDED.domain, tunnel_id = EXCLUDED.tunnel_id,
+			token_sealed = EXCLUDED.token_sealed, verified = true, setup_token_hash = NULL,
+			setup_token_expires_at = NULL, claim_hash = NULL, updated_at = now()`,
+		domain, tok.TunnelID, s.cfg.Box.Seal(sealLabel, tok.Value))
+	if err != nil {
+		return fmt.Errorf("tunnel: %w", err)
+	}
+	return nil
+}
+
 // NewSetupToken returns a new one-time setup token, replacing any earlier
 // one, for the link that sends the Admin's browser to the Hub through the
 // Tunnel (see Arrive). It lasts the configured lifetime.
@@ -334,10 +422,26 @@ func (s *Service) check(ctx context.Context, token string) error {
 	if err := s.cfg.Connector.Start(ctx, token); err != nil {
 		return err
 	}
+	if err := s.waitReady(ctx); err == nil || ctx.Err() != nil {
+		return err
+	}
+	logs := s.cfg.Connector.Logs(ctx, 20)
+	if err := s.cfg.Connector.Stop(ctx); err != nil {
+		s.cfg.Log.Error("stopping a tunnel that did not connect", "err", err)
+	}
+	return &CheckError{Logs: logs}
+}
+
+// waitReady waits until cloudflared connects to Cloudflare, for up to the
+// check timeout.
+func (s *Service) waitReady(ctx context.Context) error {
 	deadline := time.Now().Add(s.cfg.CheckTimeout)
-	for time.Now().Before(deadline) {
+	for {
 		if s.cfg.Connector.Ready(ctx) {
 			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return errors.New("tunnel: cloudflared did not connect in time")
 		}
 		select {
 		case <-ctx.Done():
@@ -345,11 +449,6 @@ func (s *Service) check(ctx context.Context, token string) error {
 		case <-time.After(time.Second):
 		}
 	}
-	logs := s.cfg.Connector.Logs(ctx, 20)
-	if err := s.cfg.Connector.Stop(ctx); err != nil {
-		s.cfg.Log.Error("stopping a tunnel that did not connect", "err", err)
-	}
-	return &CheckError{Logs: logs}
 }
 
 func newSecret() string {

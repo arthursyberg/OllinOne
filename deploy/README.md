@@ -93,7 +93,8 @@ Set these in the environment of `docker compose` (or a `.env` file next to
 | `OLLINONE_DOCKER_SOCKET` | `/var/run/docker.sock` | The Docker socket on the machine. |
 | `OLLINONE_CLOUDFLARED_IMAGE` | a pinned `cloudflare/cloudflared` | The cloudflared image the Hub runs for the Tunnel. |
 | `OLLINONE_TUNNEL_CHECK_TIMEOUT` | `30s` | How long a new Cloudflare Tunnel may take to connect before the Hub gives up and saves nothing. |
-| `OLLINONE_SETUP_TOKEN_LIFETIME` | `10m` | How long the one-time link that carries the Admin's browser from the Core's address to `https://hub.<domain>` works during first-run setup. |
+| `OLLINONE_SETUP_TOKEN_LIFETIME` | `10m` | How long the one-time link that carries the Admin's browser from the Core's address to `https://hub.<domain>` works during first-run setup, and how long a change of token or domain, from settings or Tunnel Repair, waits for a browser to reach the Hub before everything goes back. |
+| `OLLINONE_TUNNEL_REPAIR_AFTER` | `5m` | How long the Tunnel must stay disconnected before the Hub raises an Alert and offers Tunnel Repair at the Core's own address, on the home network. |
 | `OLLINONE_BACKUP_AT` | `02:30` | Time of day (HH:MM, in `TZ`) of the nightly backup. |
 | `OLLINONE_BACKUP_MAX_AGE` | `24h` | How long the Hub may go without a successful backup before it raises an Alert. |
 | `OLLINONE_USER_DELETION_GRACE` | `24h` | How long an Admin may undo a User Deletion before the User is erased and every App is told to erase their data. Keep it at 24h on a real Hub; tests shorten it. |

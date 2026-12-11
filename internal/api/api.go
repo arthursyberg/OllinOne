@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/arthursyberg/OllinOne/internal/alerts"
@@ -102,6 +104,8 @@ func New(d Deps) http.Handler {
 	s.routesUpdates(mux)
 	s.routesUninstall(mux)
 	s.routesTunnel(mux)
+	s.routesTunnelChange(mux)
+	s.routesTunnelRepair(mux)
 	s.routesBackups(mux)
 	s.routesUserDeletion(mux)
 	s.routesSSHKey(mux)
@@ -199,12 +203,24 @@ func securityHeaders(next http.Handler) http.Handler {
 }
 
 // frontEnd serves the built front end; unknown paths get index.html so the
-// front end can route on the client.
+// front end can route on the client. Files under assets/ carry a hash of
+// their content in their name, so browsers may keep them for good.
 func frontEnd(web fs.FS) http.Handler {
 	files := http.FileServerFS(web)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			if _, err := fs.Stat(web, r.URL.Path[1:]); err == nil {
+				if strings.HasPrefix(r.URL.Path, "/assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
+				// Go knows no font types, and the Hub image has no
+				// mime.types to look them up in.
+				switch path.Ext(r.URL.Path) {
+				case ".woff2":
+					w.Header().Set("Content-Type", "font/woff2")
+				case ".woff":
+					w.Header().Set("Content-Type", "font/woff")
+				}
 				files.ServeHTTP(w, r)
 				return
 			}

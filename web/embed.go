@@ -1,5 +1,6 @@
-// Package web holds the Hub's TypeScript front end. `npm run build` writes
-// it to dist/, which is embedded into the Hub binary.
+// Package web holds the Hub's front end: React, Tailwind and shadcn/ui, with
+// its fonts bundled. `npm run build` writes it to dist/, which is embedded
+// into the Hub binary.
 package web
 
 import (

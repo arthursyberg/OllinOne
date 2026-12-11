@@ -44,6 +44,12 @@ func (h *Hub) Client(t testing.TB) *Client {
 	return h.newClient(t, h.URL, h.Transport())
 }
 
+// ClientAt returns a new edge client whose paths are relative to base,
+// such as https://hub.<another domain> once the Hub has moved there.
+func (h *Hub) ClientAt(t testing.TB, base string) *Client {
+	return h.newClient(t, base, h.Transport())
+}
+
 // Home returns a new client at the Core's own address over plain HTTP,
 // from the home network, as an Admin opens first-run setup.
 func (h *Hub) Home(t testing.TB) *Client {

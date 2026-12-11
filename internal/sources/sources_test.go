@@ -149,6 +149,9 @@ func TestFilterBySearchCategoryAndSource(t *testing.T) {
 	if got := strings.Join(Categories(all), ","); got != "media,productivity" {
 		t.Errorf("Categories = %q", got)
 	}
+	if got := Categories(nil); got == nil || len(got) != 0 {
+		t.Errorf("Categories of no listings = %#v, want an empty list", got)
+	}
 }
 
 func TestFileServesOnlyTheIconAndScreenshots(t *testing.T) {

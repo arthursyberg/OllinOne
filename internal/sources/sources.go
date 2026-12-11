@@ -266,10 +266,11 @@ func Filter(listings []Listing, q Query) []Listing {
 }
 
 // Categories returns the categories the listings use, sorted, each once
-// however App Authors capitalised it (Filter ignores case too).
+// however App Authors capitalised it (Filter ignores case too). With none
+// it returns an empty list, not nil, which the API would send as null.
 func Categories(listings []Listing) []string {
 	seen := map[string]bool{}
-	var out []string
+	out := []string{}
 	for _, l := range listings {
 		c := strings.ToLower(strings.TrimSpace(l.Manifest.Category))
 		if c != "" && !seen[c] {

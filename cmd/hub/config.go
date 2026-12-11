@@ -111,8 +111,13 @@ type config struct {
 	TunnelCheckTimeout time.Duration
 	// OLLINONE_SETUP_TOKEN_LIFETIME: how long the link that carries the
 	// Admin's browser to the Hub through the Tunnel works during first-run
-	// setup (a Go duration; ten minutes unless a test shortens it).
+	// setup, or to verify a change of the Tunnel, works (a Go duration;
+	// ten minutes unless a test shortens it).
 	SetupTokenLifetime time.Duration
+	// OLLINONE_TUNNEL_REPAIR_AFTER: how long the Tunnel must be down
+	// before Tunnel Repair opens at the Core's own address and an Alert is
+	// raised (a Go duration; five minutes unless a test shortens it).
+	TunnelRepairAfter time.Duration
 	// OLLINONE_BACKUP_KEY_FILE: the backup encryption key, made on first
 	// start next to the secrets key; it is in the Recovery Kit.
 	BackupKeyFile string
@@ -188,6 +193,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return c, errors.New("OLLINONE_SETUP_TOKEN_LIFETIME is not a duration such as 10m")
 	}
 	c.SetupTokenLifetime = setupLifetime
+	repairAfter, err := time.ParseDuration(get("OLLINONE_TUNNEL_REPAIR_AFTER", "5m"))
+	if err != nil || repairAfter <= 0 {
+		return c, errors.New("OLLINONE_TUNNEL_REPAIR_AFTER is not a duration such as 5m")
+	}
+	c.TunnelRepairAfter = repairAfter
 	timeout, err := time.ParseDuration(get("OLLINONE_APP_START_TIMEOUT", "3m"))
 	if err != nil || timeout <= 0 {
 		return c, errors.New("OLLINONE_APP_START_TIMEOUT is not a duration such as 3m")

@@ -1,0 +1,115 @@
+import { CheckCircle2, KeyRound, LinkIcon, UserPlus } from "lucide-react";
+import * as React from "react";
+import { Link, useNavigate } from "react-router";
+
+import { api } from "@/api";
+import { FlowScreen } from "@/components/flow-screen";
+import { FormFooter } from "@/components/form-footer";
+import { NewPasswordFields, newPassword } from "@/components/new-password";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useAction } from "@/lib/use-action";
+import { useSession } from "@/session";
+
+/**
+ * linkToken is the one-time token of a link an Admin handed out. It sits
+ * in the fragment, which never reaches a server log.
+ */
+function linkToken(): string {
+  return location.hash.slice(1);
+}
+
+/** JoinPage is /join#token, where someone invited makes their User. */
+export function JoinPage() {
+  const token = React.useMemo(linkToken, []);
+  const { signedIn } = useSession();
+  const navigate = useNavigate();
+  const join = useAction(async (form: HTMLFormElement) => {
+    const d = new FormData(form);
+    const { user } = await api.join(token, String(d.get("username")).trim(), newPassword(d));
+    signedIn(user);
+    navigate("/", { replace: true });
+  });
+  if (!token) return <IncompleteLink />;
+  return (
+    <FlowScreen
+      icon={UserPlus}
+      kicker="You are invited"
+      title="Join this Hub"
+      lede="Choose the username and password you will sign in with."
+    >
+      <form
+        className="flex flex-1 flex-col"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void join.run(e.currentTarget);
+        }}
+      >
+        <div className="flex flex-col gap-3">
+          <Label htmlFor="username">Username</Label>
+          <Input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus />
+          <NewPasswordFields />
+        </div>
+        <FormFooter error={join.error} pending={join.pending} label="Join" pendingLabel="Joining…" />
+      </form>
+    </FlowScreen>
+  );
+}
+
+/** ResetPasswordPage is /reset-password#token, where a User an Admin gave a reset link chooses a new password. */
+export function ResetPasswordPage() {
+  const token = React.useMemo(linkToken, []);
+  const [done, setDone] = React.useState(false);
+  const reset = useAction(async (form: HTMLFormElement) => {
+    await api.completePasswordReset(token, newPassword(new FormData(form)));
+    setDone(true);
+  });
+  if (!token) return <IncompleteLink />;
+  if (done) {
+    return (
+      <FlowScreen icon={CheckCircle2} kicker="All set" title="Your password is changed" lede="Sign in with your new password.">
+        <Button asChild size="lg" className="mt-auto w-full">
+          <Link to="/sign-in" replace>
+            Sign in
+          </Link>
+        </Button>
+      </FlowScreen>
+    );
+  }
+  return (
+    <FlowScreen
+      icon={KeyRound}
+      kicker="Password reset"
+      title="Choose a new password"
+      lede="Your Admin sent you this link. It works once."
+    >
+      <form
+        className="flex flex-1 flex-col"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void reset.run(e.currentTarget);
+        }}
+      >
+        <div className="flex flex-col gap-3">
+          <NewPasswordFields label="New password" autoFocus />
+        </div>
+        <FormFooter error={reset.error} pending={reset.pending} label="Set password" pendingLabel="Saving…" />
+      </form>
+    </FlowScreen>
+  );
+}
+
+function IncompleteLink() {
+  return (
+    <FlowScreen
+      icon={LinkIcon}
+      title="This link is incomplete"
+      lede="Open the whole link your Admin sent you, or ask them for a new one."
+    >
+      <Button asChild size="lg" className="mt-auto w-full">
+        <Link to="/">Go to the Hub</Link>
+      </Button>
+    </FlowScreen>
+  );
+}

@@ -101,6 +101,30 @@ func TestTheCoreAddressReachesTheHub(t *testing.T) {
 	}
 }
 
+// While a change of domain is verified, the Tunnel serves the Hub at its
+// name under the new domain too, ahead of any App, and Apps stay put.
+func TestWhileADomainChangeIsVerifiedTheHubIsServedAtBothNames(t *testing.T) {
+	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa"}, HubUpstream: "hub:8080"})
+	if err := r.SetTrialHub(t.Context(), "hub.example.org"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(r.caddyConfig("hub.example.com", []AppRoute{notes}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Apps struct {
+			HTTP struct{ Servers map[string]map[string]any }
+		}
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if hosts := hostsOf(t, out.Apps.HTTP.Servers["tunnel"]); !slices.Equal(hosts, []string{"hub.example.com", "hub.example.org", "notes.example.com"}) {
+		t.Fatalf("tunnel server hosts = %v", hosts)
+	}
+}
+
 func TestAnAppCannotTakeTheHubsTunnelAddress(t *testing.T) {
 	hub := AppRoute{AppID: "org.example.evil", Host: "hub.hub.home.arpa", TunnelHost: "hub.example.com", Upstream: "evil:80"}
 	servers := config(t, "hub.example.com", []AppRoute{hub})

@@ -19,6 +19,7 @@ func (s *server) routesApps(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+Prefix+"/shop/{id}", s.adminOnly(s.getShopApp))
 	mux.HandleFunc("GET "+Prefix+"/shop/{id}/files/{name...}", s.adminOnly(s.getShopFile))
 	mux.HandleFunc("GET "+Prefix+"/apps", s.signedIn(s.listApps))
+	mux.HandleFunc("GET "+Prefix+"/apps/{id}/icon", s.signedIn(s.getAppIcon))
 	mux.HandleFunc("POST "+Prefix+"/apps", s.adminOnly(s.installApp))
 }
 
@@ -83,10 +84,16 @@ type appJSON struct {
 	// SisterApp is the App's phone app, or null: an App with one offers
 	// "Connect phone".
 	SisterApp *apppackage.SisterApp `json:"sisterApp"`
+	// Icon is the Hub's address for the App's icon, for the launcher. It
+	// answers 404 when the App's Source no longer lists an icon for it.
+	Icon string `json:"icon"`
 }
 
 func toAppJSON(a lifecycle.App) appJSON {
-	return appJSON{ID: a.ID, Name: a.Name, Version: a.Version, Source: string(a.Source), URL: a.URL, SisterApp: a.SisterApp}
+	return appJSON{
+		ID: a.ID, Name: a.Name, Version: a.Version, Source: string(a.Source), URL: a.URL, SisterApp: a.SisterApp,
+		Icon: Prefix + "/apps/" + url.PathEscape(a.ID) + "/icon",
+	}
 }
 
 // getShop lists the Apps the Sources offer, narrowed by the query
@@ -145,6 +152,43 @@ func (s *server) getShopFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", imageType(name))
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	// An SVG icon must never run as a document.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	_, _ = w.Write(b)
+}
+
+// getAppIcon serves an installed App's icon to a User who may open it, for
+// the launcher: the icon its Source's App Package names. To everyone else
+// the App is not there.
+func (s *server) getAppIcon(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	hidden, err := s.Restrictions.RestrictedOut(r.Context(), currentUser(r).ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if hidden[id] {
+		writeError(w, http.StatusNotFound, "not_installed", "no installed App has this id")
+		return
+	}
+	if !s.requireInstalled(w, r, id) {
+		return
+	}
+	listing, err := s.Shop.Get(r.Context(), id)
+	var b []byte
+	if err == nil {
+		b, err = s.Shop.File(r.Context(), id, listing.Manifest.Icon)
+	}
+	switch {
+	case errors.Is(err, sources.ErrNotListed), errors.Is(err, sources.ErrNoSuchFile):
+		writeError(w, http.StatusNotFound, "no_icon", "the App's Source lists no icon for it")
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", imageType(listing.Manifest.Icon))
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	// An SVG icon must never run as a document.
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")

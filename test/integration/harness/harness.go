@@ -42,16 +42,27 @@ const Domain = "ollinone-it.example.com"
 // Cf-Connecting-Ip: a documentation address, never the home network.
 const EdgeClientIP = "203.0.113.7"
 
-// TunnelToken makes a tunnel token of the shape Cloudflare gives out. The
-// cloudflared stand-in never connects with the secret "refused".
-func TunnelToken(secret string) string {
+// TunnelID is the id of the tunnel TunnelToken's tokens are for.
+const TunnelID = "6ff42ae2-765d-4adf-8112-31c55c1551ef"
+
+// TunnelToken makes a tunnel token of the shape Cloudflare gives out, for
+// the tunnel TunnelID. The cloudflared stand-in never connects with the
+// secret "refused".
+func TunnelToken(secret string) string { return TunnelTokenFor(TunnelID, secret) }
+
+// TunnelTokenFor makes a tunnel token as TunnelToken does, for the tunnel
+// with id tunnelID.
+func TunnelTokenFor(tunnelID, secret string) string {
 	s := base64.StdEncoding.EncodeToString([]byte(secret))
 	return base64.StdEncoding.EncodeToString([]byte(
-		`{"a":"0123456789abcdef0123456789abcdef","t":"6ff42ae2-765d-4adf-8112-31c55c1551ef","s":"` + s + `"}`))
+		`{"a":"0123456789abcdef0123456789abcdef","t":"` + tunnelID + `","s":"` + s + `"}`))
 }
 
 // Hub is one running Hub stack.
 type Hub struct {
+	// Domain is the Admin's domain the Tunnel serves this Hub under:
+	// harness.Domain unless WithDomain changed it.
+	Domain string
 	// Host is the Hub's address under the Admin's domain, hub.<Domain>.
 	Host string
 	// URL is https://<Host>; edge clients from Client() send it to the
@@ -61,6 +72,7 @@ type Hub struct {
 	HomeHost string
 
 	project      string
+	tunnelToken  string
 	env          []string
 	files        []string
 	httpAddr     string
@@ -77,6 +89,8 @@ type Option func(*config)
 
 type config struct {
 	host      string
+	domain    string
+	token     string
 	env       map[string]string
 	official  string
 	community string
@@ -87,6 +101,18 @@ type config struct {
 // where its Tunnel is not set up yet, for tests of that setup.
 func WithoutTunnel() Option {
 	return func(c *config) { c.noTunnel = true }
+}
+
+// WithDomain has Start type domain, instead of Domain, in the Tunnel steps
+// of first-run setup.
+func WithDomain(domain string) Option {
+	return func(c *config) { c.domain = domain }
+}
+
+// WithTunnelToken has Start paste token (see TunnelTokenFor), instead of
+// TunnelToken("s3cret"), in the Tunnel steps of first-run setup.
+func WithTunnelToken(token string) Option {
+	return func(c *config) { c.token = token }
 }
 
 // WithOfficialSource serves the Source Git repository in dir (see
@@ -121,7 +147,7 @@ func WithHost(host string) Option {
 // logs are printed.
 func Start(t testing.TB, opts ...Option) *Hub {
 	t.Helper()
-	cfg := &config{host: DefaultHost, env: map[string]string{
+	cfg := &config{host: DefaultHost, domain: Domain, token: TunnelToken("s3cret"), env: map[string]string{
 		"OLLINONE_CLOUDFLARED_IMAGE":    CloudflaredStub(t),
 		"OLLINONE_TUNNEL_CHECK_TIMEOUT": "5s",
 	}}
@@ -131,10 +157,12 @@ func Start(t testing.TB, opts ...Option) *Hub {
 	image := hubImage(t)
 
 	h := &Hub{
-		Host:     "hub." + Domain,
-		URL:      "https://hub." + Domain,
-		HomeHost: cfg.host,
-		project:  "ollinone-it-" + randomHex(6),
+		Domain:      cfg.domain,
+		Host:        "hub." + cfg.domain,
+		URL:         "https://hub." + cfg.domain,
+		HomeHost:    cfg.host,
+		project:     "ollinone-it-" + randomHex(6),
+		tunnelToken: cfg.token,
 	}
 	h.files = []string{filepath.Join(RepoRoot(), "deploy", "compose.yaml"), tunnelPortOverride(t)}
 	if cfg.official != "" || cfg.community != "" {
@@ -190,8 +218,8 @@ func (h *Hub) setUpTunnel(t testing.TB) {
 		path string
 		body map[string]string
 	}{
-		{"/api/v1/setup/tunnel", map[string]string{"token": TunnelToken("s3cret")}},
-		{"/api/v1/setup/domain", map[string]string{"domain": Domain}},
+		{"/api/v1/setup/tunnel", map[string]string{"token": h.tunnelToken}},
+		{"/api/v1/setup/domain", map[string]string{"domain": h.Domain}},
 	} {
 		if r := home.Post(step.path, step.body); r.StatusCode != http.StatusOK {
 			t.Fatalf("setting up the Tunnel, %s: %s %s", step.path, r.Status, r.Body)
@@ -307,6 +335,27 @@ func (h *Hub) Restart(t testing.TB, services ...string) {
 	t.Helper()
 	if out, err := h.compose(append([]string{"restart"}, services...)...); err != nil {
 		t.Fatalf("restart %v: %v\n%s", services, err, out)
+	}
+	h.waitReady(t)
+}
+
+// MovedTo records that an Admin moved the Hub to domain, so that Host,
+// URL, the edge clients made from now on and the wait for the Hub after a
+// restart are at https://hub.<domain>. It changes nothing the Hub sees.
+func (h *Hub) MovedTo(domain string) {
+	h.Host = "hub." + domain
+	h.URL = "https://" + h.Host
+}
+
+// SetEnv changes a Hub setting (as WithEnv does at Start) and recreates
+// the Hub container with it, waiting until it answers again. It sets up a
+// condition, such as a home network the test's own address is not on.
+func (h *Hub) SetEnv(t testing.TB, key, value string) {
+	t.Helper()
+	// The last value of a key wins in a command's environment.
+	h.env = append(h.env, key+"="+value)
+	if out, err := h.compose("up", "--detach", "--no-deps", "--no-build", "hub"); err != nil {
+		t.Fatalf("recreating the Hub with %s: %v\n%s", key, err, out)
 	}
 	h.waitReady(t)
 }

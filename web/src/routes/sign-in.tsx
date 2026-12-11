@@ -1,4 +1,4 @@
-import { KeyRound, LifeBuoy, LogIn, ShieldCheck, Smartphone } from "lucide-react";
+import { LifeBuoy, LogIn, ShieldCheck, Smartphone } from "lucide-react";
 import * as React from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 
@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAction } from "@/lib/use-action";
-import { errorText, useSession } from "@/session";
+import { useSession } from "@/session";
 
 type Step =
   | { step: "password" }
@@ -254,41 +254,5 @@ export function SignInPage() {
         navigate(next, { replace: true });
       }}
     />
-  );
-}
-
-/**
- * AppSignInPage is /app-sign-in?request=…, where an App sends a User to
- * sign in: once they are, the Hub sends them back to the App.
- */
-export function AppSignInPage() {
-  const { session, signedIn } = useSession();
-  const [params] = useSearchParams();
-  const request = params.get("request") ?? "";
-  if (session.state === "loading") return <Loading />;
-  if (session.state === "signed-in") return <ContinueToApp request={request} />;
-  return <SignIn intro="Sign in to the Hub to continue to the App." onDone={signedIn} />;
-}
-
-function ContinueToApp({ request }: { request: string }) {
-  const [error, setError] = React.useState("");
-  // The App's sign-in request is answered once, even when React runs the
-  // effect twice.
-  const started = React.useRef(false);
-  React.useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    api
-      .appSignIn(request)
-      .then(({ redirect }) => location.replace(redirect))
-      .catch((err) => setError(errorText(err)));
-  }, [request]);
-  if (!error) return <Loading label="Signing you in to the App…" />;
-  return (
-    <FlowScreen icon={KeyRound} title="Could not sign you in to the App" lede={error}>
-      <Button asChild size="lg" className="mt-auto w-full">
-        <a href="/">Go to the Hub</a>
-      </Button>
-    </FlowScreen>
   );
 }

@@ -5,6 +5,7 @@ package integration
 import (
 	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -169,6 +170,62 @@ func TestDeletingAUserSignsThemOutEverywhereUntilUndone(t *testing.T) {
 	deleteUser(t, admin, "bo")
 	wantError(t, "demoting the last Admin left", admin.Do(http.MethodPut, "/api/v1/users/ana/role", map[string]string{"role": "user"}),
 		http.StatusConflict, "last_admin")
+}
+
+// However a User Deletion and the last step of their phones' sign-ins
+// interleave, no phone of the deleted User's is left signed in. Every order
+// the rounds happen to hit must end the same way.
+func TestAPhoneSigningInWhileItsUserIsDeletedEndsUpSignedOut(t *testing.T) {
+	t.Parallel()
+	hub, admin := pairingHub(t)
+	bo := invite(t, hub, admin, "bo", "bo's long password")
+	qr := qrCodes(t, bo)[notesID].URI
+	// No more phones: trading a code takes two of the Hub's few database
+	// connections.
+	phones := make([]*sisterApp, 2)
+	for i := range phones {
+		phones[i] = scan(t, hub, qr, "Bo's phone")
+	}
+	for round := range 20 {
+		codes := make([]string, len(phones))
+		for i, p := range phones {
+			p.access, p.refreshToken, p.nonce = "", "", random()
+			codes[i] = p.code(agree(t, bo, p.open(bo)))
+		}
+		var all sync.WaitGroup
+		for i, p := range phones {
+			all.Add(1)
+			go func() {
+				defer all.Done()
+				p.redeem(codes[i], p.verifier)
+			}()
+		}
+		// Some rounds give the phones a small head start.
+		time.Sleep(time.Duration(round%4) * 500 * time.Microsecond)
+		d := deleteUser(t, admin, "bo")
+		all.Wait()
+
+		// Undoing shows what the deletion left: it signs nothing in again.
+		wantStatus(t, "undoing", admin.Post("/api/v1/user-deletions/"+d.ID+"/undo", nil), http.StatusOK)
+		if list := devices(t, admin, "/api/v1/users/bo/devices"); len(list) != 0 {
+			t.Fatalf("round %d left bo's phones %+v", round, list)
+		}
+		signedIn := 0
+		for _, p := range phones {
+			if p.access == "" {
+				continue
+			}
+			signedIn++
+			if r := p.callApp(notesURL); r.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("round %d: the App accepts a phone: %s %s", round, r.Status, r.Body)
+			}
+			if r := p.refresh(); r.StatusCode != http.StatusBadRequest {
+				t.Fatalf("round %d: a phone refreshing: %s %s", round, r.Status, r.Body)
+			}
+		}
+		t.Logf("round %d: %d of %d phones got tokens before the deletion", round, signedIn, len(phones))
+		wantStatus(t, "bo signing in again", signIn(bo, map[string]string{"username": "bo", "password": "bo's long password"}), http.StatusOK)
+	}
 }
 
 func TestAfterTheUndoWindowEveryAppErasesTheDeletedUser(t *testing.T) {

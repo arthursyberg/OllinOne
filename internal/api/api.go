@@ -46,7 +46,7 @@ type Deps struct {
 	OIDC *oidcprovider.Provider
 	// Restrictions say who may open each App.
 	Restrictions *restrictions.Restrictions
-	// Pairing connects phones' Sister Apps to Apps.
+	// Pairing is the list of phones connected to Apps.
 	Pairing *pairing.Pairing
 	// Notices delivers User Deletion notices to Apps; Admins see which
 	// Apps have confirmed each. Nil shows none.

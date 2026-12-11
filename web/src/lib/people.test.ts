@@ -7,12 +7,12 @@ import { countdown, erasureProgress, restrictionSummary, timeLeft } from "./peop
 
 const now = Date.parse("2026-12-08T12:00:00Z");
 
-test("a Pairing code's countdown shows minutes and seconds left", () => {
+test("a Tunnel change's countdown shows minutes and seconds left", () => {
   assert.equal(countdown("2026-12-08T12:05:00Z", now), "5:00");
   assert.equal(countdown("2026-12-08T12:00:09.400Z", now), "0:10");
 });
 
-test("an expired Pairing code counts down to zero, not below", () => {
+test("an expired Tunnel change counts down to zero, not below", () => {
   assert.equal(countdown("2026-12-08T11:59:00Z", now), "0:00");
 });
 

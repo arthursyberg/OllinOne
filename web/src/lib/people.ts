@@ -1,6 +1,6 @@
-// What the people screens (Users, Restrictions, Pairing, Password and
-// sign-in) say about times and choices, kept apart from React so it can be
-// tested on its own.
+// What the people screens (Users, Restrictions, Password and sign-in) and
+// the Tunnel's say about times and choices, kept apart from React so it can
+// be tested on its own.
 
 import type { AppRestriction, UserDeletion } from "../api";
 

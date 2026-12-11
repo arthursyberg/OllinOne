@@ -122,10 +122,7 @@ var settingTypes = map[string]func(any) bool{
 }
 
 func (c *checker) manifest(m *Manifest) {
-	c.required("id", m.ID)
-	if m.ID != "" && !reverseDomain.MatchString(m.ID) {
-		c.add("id", "%q is not a lowercase reverse-domain identifier such as org.example.notes", m.ID)
-	}
+	c.identifier("id", m.ID, "org.example.notes")
 	if len(m.ID) > maxID {
 		c.add("id", "is %d characters long; it may be at most %d", len(m.ID), maxID)
 	}
@@ -160,6 +157,14 @@ func (c *checker) manifest(m *Manifest) {
 func (c *checker) required(field, value string) {
 	if strings.TrimSpace(value) == "" {
 		c.add(field, "is required")
+	}
+}
+
+// identifier checks a required lowercase reverse-domain identifier.
+func (c *checker) identifier(field, value, example string) {
+	c.required(field, value)
+	if value != "" && !reverseDomain.MatchString(value) {
+		c.add(field, "%q is not a lowercase reverse-domain identifier such as %s", value, example)
 	}
 }
 
@@ -378,7 +383,9 @@ func (c *checker) oidc(o OIDC) {
 }
 
 func (c *checker) sisterApp(s *SisterApp) {
-	c.required("sisterApp.id", s.ID)
+	// The Sister App's return address after signing in starts with its id, so
+	// the id must be a valid link scheme, as every identifier of this form is.
+	c.identifier("sisterApp.id", s.ID, "org.example.notes.mobile")
 	if s.Stores.AppStore == "" && s.Stores.PlayStore == "" {
 		c.add("sisterApp.stores", "at least one store link is required")
 	}

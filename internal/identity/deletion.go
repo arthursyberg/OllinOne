@@ -85,7 +85,6 @@ func signOutEverywhere(ctx context.Context, tx pgx.Tx, userID int64) error {
 	for _, q := range []string{
 		`DELETE FROM sessions WHERE user_id = $1`,
 		`DELETE FROM devices WHERE user_id = $1`,
-		`DELETE FROM pairing_codes WHERE user_id = $1`,
 		`DELETE FROM oidc_access_tokens WHERE user_id = $1`,
 		`DELETE FROM oidc_refresh_tokens WHERE user_id = $1`,
 		`DELETE FROM oidc_auth_requests WHERE user_id = $1`,

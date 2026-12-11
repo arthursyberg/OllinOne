@@ -7,10 +7,11 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppShell } from "@/components/app-shell";
 import { Loading } from "@/components/flow-screen";
 import { lazyScreen } from "@/lib/lazy-screen";
+import { AppSignInPage } from "@/routes/app-sign-in";
 import { NotFound, SignedIn } from "@/routes/gates";
 import { Launcher } from "@/routes/launcher";
 import { SettingsLayout, SettingsOverview } from "@/routes/settings";
-import { AppSignInPage, SignInPage } from "@/routes/sign-in";
+import { SignInPage } from "@/routes/sign-in";
 import { SessionProvider } from "@/session";
 
 // What everyone opens comes with the page; each other screen is fetched

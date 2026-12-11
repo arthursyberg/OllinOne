@@ -174,7 +174,10 @@ func run(log *slog.Logger) error {
 	}
 
 	restricted := restrictions.New(db)
-	oidc, err = oidcprovider.New(ctx, db, users, restricted, hubURL(cfg.HubName, domain), router.InternalURL(cfg.HubName), log)
+	// Phones are told their App's address, which App Lifecycle, made
+	// below, knows.
+	appURL := func(ctx context.Context, appID string) (string, error) { return apps.URL(ctx, appID) }
+	oidc, err = oidcprovider.New(ctx, db, users, restricted, appURL, hubURL(cfg.HubName, domain), router.InternalURL(cfg.HubName), log)
 	if err != nil {
 		return err
 	}
@@ -219,7 +222,7 @@ func run(log *slog.Logger) error {
 		Identity:            users,
 		OIDC:                oidc,
 		Restrictions:        restricted,
-		Pairing:             pairing.New(db, oidc, restricted, cfg.PairingCodeLifetime),
+		Pairing:             pairing.New(db),
 		Shop:                shop,
 		Lifecycle:           apps,
 		Notices:             notify,

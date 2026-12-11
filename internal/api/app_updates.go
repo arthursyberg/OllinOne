@@ -84,7 +84,7 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request) {
 	var tooNew *provisioner.DataTooNewError
 	switch {
 	case err == nil:
-		writeJSON(w, http.StatusOK, map[string]any{"app": toAppJSON(app), "backup": snap.ID})
+		writeJSON(w, http.StatusOK, map[string]any{"app": s.toAppJSON(app), "backup": snap.ID})
 	case errors.As(err, &failed):
 		// First: it wraps what failed, which may look like the refusals
 		// below, but the update was applied and rolled back.
@@ -121,7 +121,7 @@ func (s *server) rollBackApp(w http.ResponseWriter, r *http.Request) {
 	app, err := s.AppUpdates.Rollback(r.Context(), appID)
 	switch {
 	case err == nil:
-		writeJSON(w, http.StatusOK, map[string]any{"app": toAppJSON(app)})
+		writeJSON(w, http.StatusOK, map[string]any{"app": s.toAppJSON(app)})
 	case errors.Is(err, lifecycle.ErrNotInstalled):
 		writeError(w, http.StatusNotFound, "not_installed", "no installed App has this id")
 	case errors.Is(err, appupdates.ErrNoRollback):

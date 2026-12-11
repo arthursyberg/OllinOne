@@ -30,7 +30,7 @@ Required fields are required of every App, even one that stores nothing. Those i
 | `images[].image` | Yes | Pinned by digest, as `name@sha256:<64 hex digits>`; see [Images](#images) |
 | `images[].web` | On one image | `true` on the image that answers at the App's address |
 | `images[].mounts` | No | List of `storage`, the name of an area in `needs.storage`, and `path`, an absolute path in the container; see [File storage](#file-storage) |
-| `web.address` | Yes | One DNS name: lower-case letters, digits and hyphens, at most 63, with no hyphen first or last. Not `hub`. Do not change it once a Sister App is out: phones [work out the App's address from it](#sister-apps-and-pairing). See [Address and sandbox](#address-and-sandbox). |
+| `web.address` | Yes | One DNS name: lower-case letters, digits and hyphens, at most 63, with no hyphen first or last. Not `hub`. A Sister App must not work the App's address out from it: the Hub [tells phones the address](#sister-apps-and-pairing). Change it in an update only if you must: the Hub follows, but Users' bookmarks, their sessions in the App in a browser and sign-ins to the App under way stay behind at the old address, and phones cannot reach the App until their next token refresh. See [Address and sandbox](#address-and-sandbox). |
 | `web.port` | Yes | The port the web image listens on, 1 to 65535 |
 | `web.healthCheck` | Yes | A path starting with `/` |
 | `needs.databases` | No | List of `name` and `engine`, which is `postgres` or `redis`; see [Databases](#databases) |
@@ -45,7 +45,7 @@ Required fields are required of every App, even one that stores nothing. Those i
 | `oidc.redirectPaths` | Yes | At least one path starting with `/`; see [Signing Users in](#signing-users-in) |
 | `notices.endpoint` | Yes | A path starting with `/`; see [Notices](#notices-and-user-deletion) |
 | `sisterApp` | No | Only for an App with a phone app; see [Sister Apps and Pairing](#sister-apps-and-pairing) |
-| `sisterApp.id` | Yes | Any text, such as `org.example.notes.mobile`. The Hub does not use it today. |
+| `sisterApp.id` | Yes | The same form as `id`, without its length limit, such as `org.example.notes.mobile`. It decides [where the Hub sends the User back](#sister-apps-and-pairing) after signing in on a phone, so do not change it once the Sister App is out: copies already on phones could no longer sign in. |
 | `sisterApp.stores` | Yes | `appStore`, `playStore` or both, each an `https://` link |
 
 ### Images
@@ -172,22 +172,42 @@ Either way, show the User a page that says they are signed out of the App and st
 
 ## Sister Apps and Pairing
 
-An App may ship a phone app, its Sister App, declared under `sisterApp` in [the manifest](#the-manifest). The Hub then shows "Connect phone" on the App. A Sister App signs in by Pairing and no other way: never build a phone login of your own.
+An App may ship a phone app, its Sister App, declared under `sisterApp` in [the manifest](#the-manifest). The Hub then shows "Connect phone" on the App. A Sister App connects by Pairing and no other way: the User signs in on the Hub's own page, with ordinary OpenID Connect, and the Sister App never sees the password ([ADR 0014](adr/0014-sister-apps-sign-in-at-the-hub.md)). Never build a phone login of your own.
 
-1. The User presses "Connect phone" and the Hub shows a QR code holding `ollinone://pair?hub=<the Hub's address>&app=<the App's id>&code=<one-time code>`. The code is bound to that User and App, works once, and expires after five minutes; asking again replaces it.
-2. The Sister App scans it from inside the app: every Sister App shares the `ollinone://` link, so the phone's own camera may open the wrong one. It checks that `app` is its own App, and sends `POST <hub>/api/v1/pairing` with the JSON body `{"code": "<code>", "device": "<a name for the phone, 1 to 100 characters>"}`. The Hub answers `200` with `{"deviceId", "appId", "username", "issuer", "clientId", "refreshToken"}`, or `410 pairing_code_invalid` for a used, replaced or expired code, `403 app_not_allowed` when an Admin has restricted the User out of the App, and `422 bad_device_name`.
-3. From then on the Sister App is the public OpenID Connect client `clientId` (`phone:<the App's id>`), with no secret. It gets access and ID tokens from the issuer's token endpoint with `grant_type=refresh_token`, `refresh_token` and `client_id`. The refresh token rotates at every use and lasts 30 days from the last use; keep only the newest.
-4. It calls the App's server with `Authorization: Bearer <access token>`. The Hub does not tell it where that is, so the Sister App works it out from the Hub's address in the QR code. For the App `notes`, `https://hub.example.com` becomes `https://notes.example.com`: the first part of the name is replaced by the App's `web.address`, which is why [that must not change](#the-manifest) once the Sister App is out. The App checks the token at the issuer's introspection endpoint with its own client id and secret: the answer is active only for a live token issued for this App, and its `client_id` is `phone:<the App's id>` for one its Sister App holds. The fixture App's `/phone/me` in [`signin.go`](../test/fixtures/apps/notes/signin.go) does this.
-5. To sign out, the Sister App revokes its refresh token at the issuer's revocation endpoint, which disconnects the phone.
+1. **Learn the Hub's address.** "Connect phone" shows a QR code holding `ollinone://pair?hub=<the Hub's address>&app=<the App's id>`, and the address in plain text. The User scans the code from inside the Sister App, or types the address. The code is not secret, never runs out, and is the same for every User.
+2. **Open the Hub's sign-in page.** The Sister App is the public OpenID Connect client `phone:<the App's id>`, with no secret. Discover the issuer, `<the Hub's address>/oidc`, as usual, and start the authorization code flow in the system's browser sheet with:
+
+   | Parameter | Value |
+   |---|---|
+   | `client_id` | `phone:<the App's id>` |
+   | `redirect_uri` | `<sisterApp.id>:/signed-in`, such as `org.example.notes.mobile:/signed-in`. The Hub accepts no other |
+   | `scope` | `openid profile offline_access`. A sign-in without `offline_access` is refused |
+   | `code_challenge_method` | `S256`. PKCE is required, and no other method is accepted |
+   | `device_name` | The phone's name, 1 to 100 characters, none of them a control character such as a line break. This one is the Hub's own, so pass it as an extra parameter |
+
+   Register `sisterApp.id` as a link scheme of the Sister App, so the phone opens it at the return address. It does not have to match the Sister App's id in the stores.
+3. **The User signs in and agrees.** They use their usual password and two-factor code, unless the phone's browser is already signed in to the Hub. The Hub then always asks whether to sign in to the App on this phone, naming the User, who can agree, use another account, or cancel.
+4. **Trade the code for tokens.** The Hub sends the User back to the return address with a code, which works once, and only with the PKCE verifier it was asked for with. Trade it at the issuer's token endpoint for an access token, an ID token and a refresh token. The phone now shows under the User's connected phones.
+5. **Find the App.** The ID token carries the claim `app_url`, the App's address, such as `https://notes.example.com`. Call the App there, and nowhere else. It comes with the first sign-in and every refresh: replace the address you stored with it each time. An update of the App may change its address, and another App may then take the old one, so a Sister App that keeps calling it would hand that App its access tokens.
+6. **Call the App's server** with `Authorization: Bearer <access token>`. The App checks the token at the issuer's introspection endpoint with its own client id and secret: the answer is active only for a live token issued for this App, and its `client_id` is `phone:<the App's id>` for one its Sister App holds. The fixture App's `/phone/me` in [`signin.go`](../test/fixtures/apps/notes/signin.go) does this.
+7. **Stay signed in.** Access tokens last 15 minutes. Get new ones from the token endpoint with `grant_type=refresh_token`, `refresh_token` and `client_id`. The refresh token rotates at every use and lasts 30 days from the last use; keep only the newest.
+8. **Sign out** by revoking the refresh token at the issuer's revocation endpoint, which disconnects the phone. The phone's browser stays signed in to the Hub, as after signing in to any App, so tell the User.
+
+Rules for every Sister App:
+
+- Open the sign-in page in the system's browser sheet, where the User can see the address. Never use a web view inside the app: it could read the password, and it would make a forged QR code harder to spot.
+- Scan from inside the app. Every Sister App shares `ollinone://`, so the phone's own camera may open the wrong one.
+- Check that `app` in the code is your own App.
+- Show the Hub's address before opening the sign-in page.
 
 Restricting a User out of the App stops their phone's tokens at once, as it does the App's. The User sees their phones under "Your security", and they or an Admin may disconnect one; its tokens stop working at once. A User signing out of the App in a browser does not disconnect their phones. Uninstalling the App disconnects every phone connected to it.
 
-A phone that is disconnected or goes unused for 30 days must pair again. So must one in these cases:
+On a phone that is disconnected or goes unused for 30 days, the User must sign in again. So must they in these cases:
 
 - the answer to its token refresh is lost, since the old refresh token is already used up;
-- the Hub moves to another domain, which ends every token and changes the addresses the phone knows.
+- the Hub moves to another domain, which ends every token and changes the addresses the phone knows. The User first scans the new code or types the new address.
 
-App store reviewers can sign in only by Pairing too. Give them a User on a Hub they can reach, and tell them to open "Connect phone" on a second screen and make their own QR code: one you send them will have expired.
+App store reviewers can sign in only by Pairing too. Give them the address of a Hub they can reach, to type into the Sister App, and the username and password of a User there without two-factor sign-in. They need no second screen. You can also send them the QR code, which never runs out.
 
 ## Notices and User Deletion
 

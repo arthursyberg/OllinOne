@@ -73,7 +73,7 @@ An optional phone app an **App Author** ships alongside an **App**, which a **Us
 _Avoid_: Mobile app, companion app, client
 
 **Pairing**:
-Connecting a **User**'s phone to one **App** by scanning a short-lived QR code the **Hub** shows, which signs the **Sister App** in as that **User**. Every **Sister App** connects this way and no other.
+Connecting a **User**'s phone to one **App**: the **Sister App** learns the **Hub**'s address by scanning a QR code the **Hub** shows, or the **User** types it, and the **User** signs in at the **Hub** as in any browser. Every **Sister App** connects this way and no other.
 _Avoid_: Linking, connecting, device login
 
 **First-party App**:

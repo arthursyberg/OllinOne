@@ -61,7 +61,7 @@ _Avoid_: Developer, publisher, maintainer
 ## Apps and the Shop
 
 **App**:
-A piece of software a **Hub** runs on behalf of its **Users**, reachable only through the **Hub**, using only the sign-in and databases the **Core** provides. Never part of the OllinOne repo itself.
+A piece of software a **Hub** runs on behalf of its **Users**, reachable only at the address the **Hub** gives it, using only the sign-in and databases the **Core** provides. Never part of the OllinOne repo itself.
 _Avoid_: Plugin, service, module
 
 **Notice**:

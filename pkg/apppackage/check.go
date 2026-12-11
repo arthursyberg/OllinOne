@@ -100,6 +100,15 @@ var (
 // Engines the Hub provisions databases with.
 var engines = []string{"postgres", "redis"}
 
+// Longest id and image name. An id is a domain name turned around, and also
+// names a folder in every backup, which holds at most 255 characters. An
+// image's name is the host name the App's other containers reach it by: one
+// DNS label.
+const (
+	maxID        = 253
+	maxImageName = 63
+)
+
 // systemVariables are environment variables a setting may not replace.
 var systemVariables = []string{"PATH", "HOME", "HOSTNAME", "USER", "PWD", "SHELL", "TERM", "LANG"}
 
@@ -114,6 +123,9 @@ var settingTypes = map[string]func(any) bool{
 
 func (c *checker) manifest(m *Manifest) {
 	c.identifier("id", m.ID, "org.example.notes")
+	if len(m.ID) > maxID {
+		c.add("id", "is %d characters long; it may be at most %d", len(m.ID), maxID)
+	}
 	c.required("name", m.Name)
 	c.required("version", m.Version)
 	if m.Version != "" && !semver.MatchString(m.Version) {
@@ -272,6 +284,9 @@ func (c *checker) images(images []Image, storage map[string]bool) {
 	for i, img := range images {
 		field := fmt.Sprintf("images[%d]", i)
 		c.name(field+".name", img.Name, names)
+		if len(img.Name) > maxImageName {
+			c.add(field+".name", "is %d characters long; it may be at most %d", len(img.Name), maxImageName)
+		}
 		if !digestPinned.MatchString(img.Image) {
 			c.add(field+".image", "%q must be pinned by digest, as name@sha256:<64 hex digits>", img.Image)
 		}

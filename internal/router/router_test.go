@@ -2,6 +2,7 @@ package router
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -179,5 +180,25 @@ func TestEveryRouteHasItsOwnID(t *testing.T) {
 			}
 			seen[id] = name
 		}
+	}
+}
+
+// Caddy refuses a config in which two routes share an @id, which would
+// take every App's route down with theirs.
+func TestAppsWhoseIDsDifferOnlyInPunctuationGetTheirOwnRouteIDs(t *testing.T) {
+	r := New(Config{CaddyAdmin: "/run/caddy.sock", HubHosts: []string{"hub.home.arpa"}, HubUpstream: "hub:8080"})
+	raw, err := json.Marshal(r.caddyConfig("hub.example.com", []AppRoute{
+		{AppID: "org.a-b", Host: "one.hub.home.arpa", TunnelHost: "one.example.com", Upstream: "one:80"},
+		{AppID: "org.a.b", Host: "two.hub.home.arpa", TunnelHost: "two.example.com", Upstream: "two:80"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, m := range regexp.MustCompile(`"@id":"([^"]*)"`).FindAllStringSubmatch(string(raw), -1) {
+		if seen[m[1]] {
+			t.Errorf("two routes have the @id %s", m[1])
+		}
+		seen[m[1]] = true
 	}
 }

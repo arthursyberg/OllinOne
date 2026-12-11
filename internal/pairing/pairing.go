@@ -60,7 +60,13 @@ type Tokens interface {
 // Restrictions say whether a User may use an App (see
 // internal/restrictions).
 type Restrictions interface {
-	Allowed(ctx context.Context, appID string, userID int64) (bool, error)
+	// Allowed asks through db: the pool or a transaction.
+	Allowed(ctx context.Context, db queryRower, appID string, userID int64) (bool, error)
+}
+
+// queryRower is the pool or a transaction.
+type queryRower = interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 // Pairing issues Pairing codes, trades them for tokens and keeps the list
@@ -80,8 +86,8 @@ func New(db *pgxpool.Pool, tokens Tokens, restrictions Restrictions, codeLifetim
 	return &Pairing{db: db, tokens: tokens, restrictions: restrictions, codeLifetime: codeLifetime}
 }
 
-func (p *Pairing) allowed(ctx context.Context, appID string, userID int64) error {
-	ok, err := p.restrictions.Allowed(ctx, appID, userID)
+func (p *Pairing) allowed(ctx context.Context, db queryRower, appID string, userID int64) error {
+	ok, err := p.restrictions.Allowed(ctx, db, appID, userID)
 	if err == nil && !ok {
 		return ErrNotAllowed
 	}
@@ -107,7 +113,7 @@ func (c Code) URI() string {
 // Start issues a Pairing code for userID and appID, replacing any code the
 // User still had for the App.
 func (p *Pairing) Start(ctx context.Context, userID int64, appID string) (Code, error) {
-	if err := p.allowed(ctx, appID, userID); err != nil {
+	if err := p.allowed(ctx, p.db, appID, userID); err != nil {
 		return Code{}, err
 	}
 	code := newSecret()
@@ -179,7 +185,7 @@ func (p *Pairing) Exchange(ctx context.Context, code, deviceName string) (Paired
 		}
 		// An Admin may have restricted the User out since the code was
 		// shown.
-		if err := p.allowed(ctx, c.AppID, userID); err != nil {
+		if err := p.allowed(ctx, tx, c.AppID, userID); err != nil {
 			if errors.Is(err, ErrNotAllowed) {
 				refused = err
 				return nil

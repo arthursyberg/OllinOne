@@ -113,10 +113,15 @@ func (a *Restrictions) Set(ctx context.Context, appID string, r Restriction) (Re
 	return a.Get(ctx, appID)
 }
 
-// Allowed says whether the User userID may open appID.
-func (a *Restrictions) Allowed(ctx context.Context, appID string, userID int64) (bool, error) {
+// Allowed says whether the User userID may open appID. It asks through db:
+// the transaction the caller holds, or else the pool. Asking the pool while
+// holding a transaction takes a second connection, and when everyone holding
+// one waits for another, none is ever free.
+func (a *Restrictions) Allowed(ctx context.Context, db interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, appID string, userID int64) (bool, error) {
 	var ok bool
-	err := a.db.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM app_restrictions WHERE app_id = $1)
+	err := db.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM app_restrictions WHERE app_id = $1)
 		OR EXISTS (SELECT 1 FROM app_restriction_users WHERE app_id = $1 AND user_id = $2)`,
 		appID, userID).Scan(&ok)
 	if err != nil {

@@ -20,6 +20,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      # checkout points the tag at its commit, which loses the tag's message:
+      # the Release notes Admins see.
+      - name: Fetch the tag's message
+        run: |
+          git fetch --force --depth=1 origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          [[ $(git cat-file -t "refs/tags/$GITHUB_REF_NAME") == tag ]] || {
+            echo "::error::$GITHUB_REF_NAME has no message for Admins: make it with git tag -a (docs/RELEASING.md)."
+            exit 1
+          }
       - name: The Core has OllinOne's release key
         run: |
           grep -Eq '^OLLINONE_RELEASE_KEY=.+' core/image/core-overlay/etc/ollinone/update.env || {
